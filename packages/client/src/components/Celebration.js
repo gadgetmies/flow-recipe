@@ -1,8 +1,10 @@
-// Celebration popup, food particle animation and the GO popup, unchanged from v1.
+// The "dinner is served" screen, the food particle animation and the "Let's cook!" popup shown when cooking starts.
 
 import { useEffect, useRef } from 'react'
-import { Button, Dialog, DialogContent, DialogTitle, Stack, Typography } from '@mui/material'
+import { Box, Button, Dialog, Stack, Typography } from '@mui/material'
+import CheckIcon from '@mui/icons-material/Check'
 import confetti from 'canvas-confetti'
+import { tokens } from '../theme'
 
 const foodEmojis = ['🍰', '🍪', '🎂', '🍕', '🌮', '🍔', '🥐', '🍓', '🍇', '🍎', '🥑', '🍉', '🍌', '🥝', '🍑', '🥨', '🧁', '🥧']
 
@@ -60,34 +62,42 @@ export function FoodParticleAnimation({ active, restartKey }) {
   return null
 }
 
-export function CelebrationPopup({ open, onClose, onRestartAnimation }) {
+export function CelebrationPopup({ open, onClose, onRestartAnimation, summary = null }) {
   const handleClose = (event, reason) => {
     if (reason === 'backdropClick') return
     onClose()
   }
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 4, textAlign: 'center', padding: 2, position: 'relative', zIndex: 1500 } }}>
-      <DialogTitle>
-        <Typography component="div" sx={{ fontWeight: 'bold', color: 'primary.main', fontSize: { xs: '1.1rem', sm: '2rem', md: '2.5rem' }, whiteSpace: 'nowrap', px: { xs: 0.5, sm: 2 } }}>
-          🎉 Congratulations! 🎉
+    <Dialog open={open} onClose={handleClose} fullScreen aria-labelledby="celebration-title" PaperProps={{ sx: { bgcolor: tokens.success, color: '#fff', borderRadius: 0, zIndex: 1500 } }}>
+      <Stack spacing={2.5} sx={{ minHeight: '100%', boxSizing: 'border-box', px: 3, pt: 9, pb: 4, maxWidth: 560, mx: 'auto', width: '100%' }}>
+        <Box sx={{ width: 88, height: 88, borderRadius: 44, bgcolor: '#fff', color: tokens.success, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <CheckIcon sx={{ fontSize: 52 }} />
+        </Box>
+        <Typography id="celebration-title" variant="h3" component="h1" sx={{ fontSize: { xs: 44, sm: 52 }, lineHeight: 1.05 }}>
+          Dinner is served.
         </Typography>
-      </DialogTitle>
-      <DialogContent>
-        <Typography variant="h5" sx={{ mb: 2 }}>
-          All tasks completed!
+        <Typography sx={{ fontSize: 19, lineHeight: 1.45 }}>
+          {summary?.dishes ? `${summary.dishes}, ` : 'Every step is done, '}
+          {summary?.cooks ? `cooked by ${summary.cooks}.` : 'great teamwork!'}
         </Typography>
-        <Typography variant="body1" sx={{ mb: 3 }}>
-          Great teamwork! You've successfully completed the meal together.
-        </Typography>
-        <Stack direction="row" spacing={2} justifyContent="center">
-          <Button variant="contained" color="primary" onClick={() => onRestartAnimation && onRestartAnimation()} size="large">
-            Celebrate!
-          </Button>
-          <Button variant="outlined" color="primary" onClick={handleClose} size="large">
-            Dismiss
-          </Button>
-        </Stack>
-      </DialogContent>
+        {summary?.stats?.length > 0 && (
+          <Box sx={{ display: 'grid', gridTemplateColumns: `repeat(${summary.stats.length}, minmax(0, 1fr))`, gap: 1 }}>
+            {summary.stats.map((s) => (
+              <Box key={s.label} sx={{ bgcolor: 'rgba(255,255,255,.14)', borderRadius: 3.5, p: 1.5 }}>
+                <Typography sx={{ fontSize: 26, fontWeight: 700 }}>{s.value}</Typography>
+                <Typography sx={{ fontSize: 13 }}>{s.label}</Typography>
+              </Box>
+            ))}
+          </Box>
+        )}
+        <Box sx={{ flex: 1 }} />
+        <Button size="large" variant="contained" onClick={() => onRestartAnimation && onRestartAnimation()} sx={{ bgcolor: '#fff', color: tokens.success, '&:hover': { bgcolor: tokens.successSoft } }}>
+          Celebrate!
+        </Button>
+        <Button size="large" variant="outlined" onClick={handleClose} sx={{ bgcolor: 'transparent', color: '#fff', borderColor: 'rgba(255,255,255,.7)', borderWidth: 2, '&:hover': { borderWidth: 2, borderColor: '#fff' } }}>
+          Back to the plan
+        </Button>
+      </Stack>
     </Dialog>
   )
 }
@@ -96,44 +106,32 @@ export function GoPopup({ open }) {
   return (
     <Dialog
       open={open}
-      maxWidth="sm"
+      maxWidth="xs"
       fullWidth
       disableEscapeKeyDown
       PaperProps={{
         sx: {
-          borderRadius: 4,
+          borderRadius: 6,
           textAlign: 'center',
-          padding: 4,
-          position: 'relative',
+          p: 4,
           zIndex: 1500,
-          background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+          bgcolor: tokens.accent,
+          color: '#fff',
           animation: open ? 'goBounce 0.6s ease-out' : 'none',
           '@keyframes goBounce': {
             '0%': { transform: 'scale(0.3)', opacity: 0 },
             '50%': { transform: 'scale(1.1)' },
-            '70%': { transform: 'scale(0.9)' },
+            '70%': { transform: 'scale(0.95)' },
             '100%': { transform: 'scale(1)', opacity: 1 },
           },
+          '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
         },
       }}
     >
-      <DialogContent sx={{ padding: 0 }}>
-        <Typography
-          variant="h1"
-          component="div"
-          sx={{
-            fontWeight: 'bold',
-            color: 'white',
-            fontSize: { xs: '4rem', sm: '6rem', md: '8rem' },
-            textShadow: '0 4px 20px rgba(0,0,0,0.3)',
-            letterSpacing: '0.1em',
-            animation: open ? 'goPulse 1s ease-in-out infinite' : 'none',
-            '@keyframes goPulse': { '0%, 100%': { transform: 'scale(1)' }, '50%': { transform: 'scale(1.05)' } },
-          }}
-        >
-          GO!
-        </Typography>
-      </DialogContent>
+      <Typography component="div" sx={{ fontFamily: tokens.display, fontWeight: 700, fontSize: { xs: '3.5rem', sm: '4.5rem' }, lineHeight: 1 }}>
+        Let's cook!
+      </Typography>
+      <Typography sx={{ mt: 1.5, fontSize: 18 }}>Your first step is on screen.</Typography>
     </Dialog>
   )
 }

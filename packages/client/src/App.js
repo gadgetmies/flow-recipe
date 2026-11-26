@@ -3,37 +3,27 @@ import './App.css'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Routes, Route } from 'react-router-dom'
 import { v4 as uuidV4 } from 'uuid'
-import { Alert, BottomNavigation, BottomNavigationAction, Box, Card, CardContent, Chip, Container, CssBaseline, Paper, Stack, ThemeProvider, Typography } from '@mui/material'
-import SettingsIcon from '@mui/icons-material/Settings'
-import ShoppingCartIcon from '@mui/icons-material/ShoppingCart'
-import ChecklistIcon from '@mui/icons-material/Checklist'
-import CheckCircleIcon from '@mui/icons-material/CheckCircle'
-import AccountTreeIcon from '@mui/icons-material/AccountTree'
-import ShareIcon from '@mui/icons-material/Share'
-import InsightsIcon from '@mui/icons-material/Insights'
-import theme from './theme'
+import { Alert, Badge, BottomNavigation, BottomNavigationAction, Box, Button, Container, CssBaseline, Paper, ThemeProvider, Typography } from '@mui/material'
+import SettingsIcon from '@mui/icons-material/TuneOutlined'
+import ShoppingCartIcon from '@mui/icons-material/ShoppingCartOutlined'
+import SoupKitchenIcon from '@mui/icons-material/SoupKitchenOutlined'
+import GroupsIcon from '@mui/icons-material/GroupsOutlined'
+import theme, { tokens } from './theme'
 import { getQueryParams, isMockMode, HOST_ID } from './config'
 import useSession, { appendSessionSettings, getGlobalSettings, getSettings, setGlobalSettings } from './hooks/useSession'
+import useWakeLock from './hooks/useWakeLock'
 import GraphViewPage from './GraphViewPage'
 import HostSettings from './components/HostSettings'
 import ShoppingList from './components/ShoppingList'
-import Invite from './components/Invite'
 import InitDialog from './components/InitDialog'
 import DraftPlan from './components/DraftPlan'
-import PlanLanes from './components/PlanLanes'
-import TaskCard from './components/TaskCard'
-import Timers from './components/Timers'
+import CookView, { NAV_HEIGHT } from './components/CookView'
 import InterruptAlert from './components/InterruptAlert'
 import { CelebrationPopup, FoodParticleAnimation, GoPopup } from './components/Celebration'
-import { allDone, allItems, currentItem, describeChange, diffFor, laneFor, laneItems } from './utils/plan'
+import { allDone, allItems, diffFor } from './utils/plan'
 
 const GraphView = lazy(() => import('./components/GraphView'))
 const DemoPage = lazy(() => import('./demo/DemoPage'))
-
-const scrollToTask = (uuid) => {
-  document.getElementById('lane-item-' + uuid)?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
-  window.setTimeout(() => document.getElementById('task-' + uuid)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 100)
-}
 
 function MainApp() {
   const queryParams = useMemo(() => getQueryParams(), [])
@@ -60,7 +50,10 @@ function MainApp() {
   const [name, setName] = useState(settings.name || getGlobalSettings().defaultName || '')
   const [isSpectator, setIsSpectator] = useState(settings.isSpectator)
   const [nameSet, setNameSet] = useState(name !== '' && settings.isSpectator !== undefined)
-  const [tab, setTab] = useState(settings.tab || (isHost ? 'settings' : 'cooking'))
+  const [tab, setTab] = useState(() => {
+    const stored = settings.tab === 'invite' ? 'settings' : settings.tab
+    return stored || (isHost ? 'settings' : 'cooking')
+  })
   const [selected, setSelected] = useState(null) // { uuid, participantId }
   const [dismissedDiff, setDismissedDiff] = useState(null)
   const [celebrationShown, setCelebrationShown] = useState(false)
@@ -110,17 +103,20 @@ function MainApp() {
   const status = session?.status || 'draft'
   const isRunning = status === 'running' || status === 'done'
 
-  // GO popup when the host starts the session (cooks only)
+  // when cooking starts: everyone who cooks lands on their first step, with a short "Let's cook!" popup
   useEffect(() => {
     const previous = previousStatusRef.current
     previousStatusRef.current = status
-    if (previous === 'draft' && status === 'running' && !isHost && !isSpectator) {
+    if (previous === 'draft' && status === 'running' && !isSpectator) {
+      setTab('cooking')
+      appendSessionSettings(sessionId, { tab: 'cooking' })
       setShowGoPopup(true)
       const t = setTimeout(() => setShowGoPopup(false), 2500)
       return () => clearTimeout(t)
     }
     return undefined
-  }, [status, isHost, isSpectator])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, isSpectator])
 
   // celebration when every lane item is done
   const everythingDone = allDone(plan)
@@ -144,33 +140,44 @@ function MainApp() {
     updateName(newName)
   }
 
-  const handleSelect = useCallback((item, laneParticipantId) => {
-    setSelected({ uuid: item.uuid, participantId: laneParticipantId })
-    scrollToTask(item.uuid)
-  }, [])
+  // tapping an item in the Team view opens it in the Cook view
+  const handleSelect = useCallback(
+    (item, laneParticipantId) => {
+      setSelected({ uuid: item.uuid, participantId: laneParticipantId })
+      setTab('cooking')
+      appendSessionSettings(sessionId, { tab: 'cooking' })
+      window.scrollTo?.({ top: 0 })
+    },
+    [sessionId]
+  )
 
-  const ownLane = laneFor(plan, participantId)
-  const ownCurrent = currentItem(ownLane)
-  const seesAllLanes = isHost || isSpectator
-  const listedItems = useMemo(() => {
-    if (seesAllLanes) return allItems(plan)
-    return laneItems(ownLane).map((i) => ({ ...i, participantId }))
-  }, [plan, ownLane, seesAllLanes, participantId])
-  const expandedUuid = selected?.uuid && listedItems.some((i) => i.uuid === selected.uuid) ? selected.uuid : ownCurrent?.uuid || listedItems.find((i) => i.status !== 'done')?.uuid
+  useWakeLock(isRunning && !everythingDone)
 
   const myDiff = diffFor(plan, participantId)
   const diffKey = plan ? `${plan.computedAt}` : null
   const showDiff = myDiff && myDiff.changes?.length > 0 && dismissedDiff !== diffKey
 
   const joinSessionLink = `${baseUrl}?session=${sessionId}${mock ? '&mock=1' : ''}`
-  const ownAllDone = ownLane && laneItems(ownLane).length > 0 && laneItems(ownLane).every((i) => i.status === 'done')
+  const othersNeedHelp = helpRequests.filter((id) => id !== participantId).length
+  const celebrationSummary = useMemo(() => {
+    const cooks = (session?.participants || []).filter((p) => !p.isSpectator && !p.placeholder).map((p) => p.name || p.id)
+    const cooksText = cooks.length > 1 ? `${cooks.slice(0, -1).join(', ')} and ${cooks[cooks.length - 1]}` : cooks[0]
+    return {
+      dishes: (session?.dishes || []).map((d) => d.title || d.recipeId).join(' and '),
+      cooks: cooksText,
+      stats: [
+        { label: 'steps done', value: allItems(plan).length },
+        { label: cooks.length === 1 ? 'cook' : 'cooks', value: cooks.length },
+      ],
+    }
+  }, [session, plan])
 
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <Container sx={{ minHeight: '100vh' }}>
+      <Container maxWidth="sm" disableGutters sx={{ minHeight: '100vh' }}>
         {error && (
-          <Box sx={{ mt: 2, mb: 2 }}>
+          <Box sx={{ px: 2, pt: 2 }}>
             <Alert severity="error" onClose={clearError}>
               {error}
             </Alert>
@@ -182,7 +189,9 @@ function MainApp() {
             name={name}
             setName={setName}
             isSpectator={isSpectator}
+            isHost={isHost}
             onJoin={({ name: newName, isSpectator: spectator }) => {
+              setName(newName)
               setIsSpectator(spectator)
               setNameSet(true)
               appendSessionSettings(sessionId, { name: newName, isSpectator: spectator })
@@ -193,158 +202,112 @@ function MainApp() {
           />
         ) : (
           <>
-            <Box sx={{ pt: 2 }}>
-              {tab === 'settings' && (
-                <HostSettings
-                  session={session}
+            {tab === 'settings' && (
+              <HostSettings
+                session={session}
+                plan={plan}
+                ownParticipantId={participantId}
+                isHost={isHost}
+                mock={mock}
+                name={name}
+                onNameChange={handleNameChange}
+                baseUrl={baseUrl}
+                joinSessionLink={joinSessionLink}
+                onUpdateParticipant={(id, patch) => {
+                  if (id === participantId && patch.isSpectator !== undefined) {
+                    setIsSpectator(patch.isSpectator)
+                    appendSessionSettings(sessionId, { isSpectator: patch.isSpectator })
+                  }
+                  updateParticipant(id, patch)
+                }}
+                onAddPlaceholder={addPlaceholder}
+                onRemovePlaceholder={removePlaceholder}
+                onUpdateDishes={updateDishes}
+                onUpdateInventory={updateInventory}
+                onUpdatePolicy={updatePolicy}
+                onStart={startSession}
+                onRestart={() => {
+                  celebrationDismissedRef.current = false
+                  setCelebrationShown(false)
+                  setSelected(null)
+                  restart()
+                }}
+              />
+            )}
+            {tab === 'shopping' && <ShoppingList shoppingList={plan?.shoppingList} sessionId={sessionId} />}
+            {tab === 'plan' && (
+              <Box sx={{ px: 2, pt: 1.75, pb: `${NAV_HEIGHT + 24}px` }}>
+                <DraftPlan
                   plan={plan}
+                  session={session}
                   ownParticipantId={participantId}
-                  isHost={isHost}
-                  mock={mock}
-                  name={name}
-                  onNameChange={handleNameChange}
-                  baseUrl={baseUrl}
-                  onUpdateParticipant={(id, patch) => {
-                    if (id === participantId && patch.isSpectator !== undefined) {
-                      setIsSpectator(patch.isSpectator)
-                      appendSessionSettings(sessionId, { isSpectator: patch.isSpectator })
-                    }
-                    updateParticipant(id, patch)
-                  }}
-                  onAddPlaceholder={addPlaceholder}
-                  onRemovePlaceholder={removePlaceholder}
-                  onUpdateDishes={updateDishes}
-                  onUpdateInventory={updateInventory}
-                  onUpdatePolicy={updatePolicy}
-                  onStart={startSession}
-                  onRestart={() => {
-                    celebrationDismissedRef.current = false
-                    setCelebrationShown(false)
-                    setSelected(null)
-                    restart()
-                  }}
+                  selectedUuid={selected?.uuid}
+                  onSelect={handleSelect}
+                  helpRequests={helpRequests}
+                  showPeople={isRunning}
                 />
-              )}
-              {tab === 'shopping' && <ShoppingList shoppingList={plan?.shoppingList} />}
-              {tab === 'invite' && <Invite joinSessionLink={joinSessionLink} />}
-              {tab === 'plan' && <DraftPlan plan={plan} session={session} ownParticipantId={participantId} selectedUuid={selected?.uuid} onSelect={handleSelect} />}
-              {tab === 'graph' && (
+                {isHost && plan && (
+                  <Button variant="outlined" fullWidth sx={{ mt: 1.5 }} onClick={() => selectTab('graph')}>
+                    Show the dependency graph
+                  </Button>
+                )}
+              </Box>
+            )}
+            {tab === 'graph' && (
+              <Box sx={{ pb: `${NAV_HEIGHT + 8}px` }}>
+                <Button sx={{ m: 1 }} onClick={() => selectTab('plan')}>
+                  ← Back to the team plan
+                </Button>
                 <Suspense fallback={<Typography sx={{ p: 2 }}>Loading graph…</Typography>}>
                   <GraphView plan={plan} onSelect={(uuid) => setSelected({ uuid })} />
                 </Suspense>
-              )}
-              {tab === 'cooking' && (
-                <>
-                  <Box sx={{ pb: `${(plan?.lanes?.length || 1) * 34 + 120}px` }}>
-                    <Stack spacing={2}>
-                      {showDiff && (
-                        <Alert severity="info" onClose={() => setDismissedDiff(diffKey)}>
-                          <Stack spacing={0.5}>
-                            {myDiff.changes.map((c, i) => (
-                              <span key={`${c.uuid}-${c.field}-${i}`}>{describeChange(c)}</span>
-                            ))}
-                          </Stack>
-                        </Alert>
-                      )}
-                      <Card>
-                        <CardContent>
-                          <Typography variant="h4" gutterBottom>
-                            Instructions
-                          </Typography>
-                          <Stack spacing={2}>
-                            <p>
-                              Your task is to create something wonderful with your friends by following the steps below. Please note that this is not a
-                              test of speed or skills, but of collaboration.
-                            </p>
-                            <p>In case you need assistance, you can raise your hand virtually by pressing the ✋ -button in the bottom right corner.</p>
-                            <p>Remember to wash your hands before starting 💦👏😊!</p>
-                            <p>Happy cooking, have fun! 🧑‍🍳</p>
-                          </Stack>
-                        </CardContent>
-                      </Card>
-                      {!plan && (
-                        <Card>
-                          <CardContent>
-                            <Typography>Waiting for the plan…</Typography>
-                          </CardContent>
-                        </Card>
-                      )}
-                      {plan && !isRunning && (
-                        <Card>
-                          <CardContent>
-                            <Stack spacing={1} alignItems="center">
-                              <Typography variant="h5" gutterBottom>
-                                {isHost ? 'This is the draft plan' : 'Waiting for the host to start the session…'}
-                              </Typography>
-                              <Typography variant="body1" color="text.secondary">
-                                {isHost ? 'Press Start in Settings when everyone is here.' : 'You can already read your tasks below.'}
-                              </Typography>
-                              <Chip size="small" label="draft" />
-                            </Stack>
-                          </CardContent>
-                        </Card>
-                      )}
-                      {listedItems.map((item) => {
-                        const own = item.participantId === participantId
-                        const canAct = isHost || (own && isRunning && !isSpectator)
-                        return (
-                          <TaskCard
-                            key={item.uuid}
-                            item={item}
-                            session={session}
-                            ownParticipantId={participantId}
-                            laneParticipantId={item.participantId}
-                            isCurrent={own && ownCurrent?.uuid === item.uuid}
-                            expanded={item.uuid === expandedUuid}
-                            canAct={canAct}
-                            actAs={isHost && !own ? item.participantId : null}
-                            onToggle={() => setSelected({ uuid: item.uuid, participantId: item.participantId })}
-                            onEvent={sendEvent}
-                          />
-                        )
-                      })}
-                      {ownAllDone && (
-                        <Card sx={{ bgcolor: 'success.light', color: 'success.contrastText' }}>
-                          <CardContent>
-                            <Stack direction="row" spacing={2} alignItems="center">
-                              <CheckCircleIcon sx={{ fontSize: 40 }} />
-                              <Typography variant="h5">You've completed all your tasks!</Typography>
-                            </Stack>
-                          </CardContent>
-                        </Card>
-                      )}
-                    </Stack>
-                  </Box>
-                  <PlanLanes plan={plan} session={session} ownParticipantId={participantId} selectedUuid={selected?.uuid} onSelect={handleSelect} />
-                  <Timers
-                    lane={ownLane}
-                    session={session}
-                    ownParticipantId={participantId}
-                    isHost={isHost}
-                    helpRequests={helpRequests}
-                    onAskForHelp={askForHelp}
-                    onScrollTo={(uuid) => {
-                      setSelected({ uuid, participantId })
-                      scrollToTask(uuid)
-                    }}
-                  />
-                </>
-              )}
-            </Box>
+              </Box>
+            )}
+            {tab === 'cooking' && (
+              <CookView
+                plan={plan}
+                session={session}
+                participantId={participantId}
+                name={name}
+                isHost={isHost}
+                isSpectator={!!isSpectator}
+                isRunning={isRunning}
+                helpRequests={helpRequests}
+                onAskForHelp={askForHelp}
+                onEvent={sendEvent}
+                selected={selected}
+                onSelect={setSelected}
+                diff={showDiff ? myDiff : null}
+                onDismissDiff={() => setDismissedDiff(diffKey)}
+                onGoToSession={() => selectTab('settings')}
+              />
+            )}
 
-            <Paper sx={{ position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 4 }} elevation={3}>
+            <Paper
+              component="nav"
+              aria-label="Sections"
+              square
+              elevation={0}
+              sx={{ position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 4, borderTop: `1px solid ${tokens.border}`, pb: 'env(safe-area-inset-bottom, 0px)' }}
+            >
               <BottomNavigation
-                sx={{ '& .Mui-selected': { '& .MuiSvgIcon-root, & .MuiBottomNavigationAction-label': { color: 'primary.main' } } }}
                 showLabels
-                value={tab}
+                value={tab === 'graph' ? 'plan' : tab}
                 onChange={(event, newValue) => selectTab(newValue)}
+                sx={{ height: NAV_HEIGHT, maxWidth: 600, mx: 'auto' }}
               >
-                <BottomNavigationAction label="Settings" value="settings" icon={<SettingsIcon />} />
-                <BottomNavigationAction label="Shopping" value="shopping" icon={<ShoppingCartIcon />} />
-                <BottomNavigationAction label="Invite" value="invite" icon={<ShareIcon />} />
-                <BottomNavigationAction label="Plan" value="plan" icon={<InsightsIcon />} />
-                <BottomNavigationAction label="Tasks" value="cooking" icon={<ChecklistIcon />} />
-                {isHost && <BottomNavigationAction label="Graph" value="graph" icon={<AccountTreeIcon />} />}
+                <BottomNavigationAction label="Cook" value="cooking" icon={<SoupKitchenIcon />} />
+                <BottomNavigationAction
+                  label="Team"
+                  value="plan"
+                  icon={
+                    <Badge color="warning" variant="dot" invisible={othersNeedHelp === 0}>
+                      <GroupsIcon />
+                    </Badge>
+                  }
+                />
+                <BottomNavigationAction label="Shop" value="shopping" icon={<ShoppingCartIcon />} />
+                <BottomNavigationAction label="Session" value="settings" icon={<SettingsIcon />} />
               </BottomNavigation>
             </Paper>
           </>
@@ -358,6 +321,7 @@ function MainApp() {
           celebrationDismissedRef.current = true
         }}
         onRestartAnimation={() => setAnimationRestartKey((k) => k + 1)}
+        summary={celebrationSummary}
       />
       <GoPopup open={showGoPopup} />
       <FoodParticleAnimation active={everythingDone && celebrationShown} restartKey={animationRestartKey} />

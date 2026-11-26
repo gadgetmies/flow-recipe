@@ -7,8 +7,8 @@ import { Box, Typography } from '@mui/material'
 import { fmtClock } from '../utils/time'
 import { itemColor, KIND_COLORS, participantName } from '../utils/plan'
 
-const LANE_HEIGHT = 34
-const AXIS_HEIGHT = 18
+const LANE_HEIGHT = 40
+const AXIS_HEIGHT = 20
 const LABEL_WIDTH = 88
 const PX_PER_MIN = 10
 
@@ -120,8 +120,8 @@ export default function PlanLanes({
                 display: 'flex',
                 alignItems: 'center',
                 pr: 1,
-                fontSize: 12,
-                fontWeight: own ? 700 : 400,
+                fontSize: 13,
+                fontWeight: own ? 700 : 500,
                 color: own ? 'primary.main' : 'text.primary',
                 overflow: 'hidden',
                 whiteSpace: 'nowrap',
@@ -151,15 +151,15 @@ export default function PlanLanes({
                 y={AXIS_HEIGHT + i * LANE_HEIGHT}
                 width={width}
                 height={LANE_HEIGHT}
-                fill="rgba(233, 30, 99, 0.08)"
+                fill="rgba(194, 65, 12, 0.07)"
               />
             ) : null
           )}
           {/* axis */}
           {ticks.map((ms) => (
             <g key={ms}>
-              <line x1={x(ms)} y1={AXIS_HEIGHT - 4} x2={x(ms)} y2={height} stroke="#eee" />
-              <text x={x(ms) + 2} y={AXIS_HEIGHT - 6} fontSize={10} fill="#666">
+              <line x1={x(ms)} y1={AXIS_HEIGHT - 4} x2={x(ms)} y2={height} stroke="#E3E5DF" />
+              <text x={x(ms) + 2} y={AXIS_HEIGHT - 6} fontSize={11} fill="#59625C">
                 {fmtClock(ms)}
               </text>
             </g>
@@ -191,12 +191,12 @@ export default function PlanLanes({
                     rx={item.kind === 'appointment' || item.kind === 'check' ? h / 2 : 5}
                     fill={fillFor(item)}
                     opacity={opacityFor(item)}
-                    stroke={selected ? '#111' : item.status === 'started' ? '#111' : item.kind === 'blocked' ? '#9e9e9e' : 'none'}
+                    stroke={selected ? '#1A1F1C' : item.status === 'started' ? '#1A1F1C' : item.kind === 'blocked' ? '#9e9e9e' : 'none'}
                     strokeWidth={selected ? 2.5 : 1.5}
                     strokeDasharray={item.status === 'paused' ? '4 2' : undefined}
                   />
                   {w > 28 && (
-                    <text x={ix + 4} y={y + h / 2 + 4} fontSize={10} fill={item.status === 'done' ? '#124' : '#fff'} style={{ pointerEvents: 'none' }}>
+                    <text x={ix + 4} y={y + h / 2 + 4} fontSize={10} fill={item.kind === 'appointment' && item.status !== 'done' ? '#1A1F1C' : '#fff'} style={{ pointerEvents: 'none' }}>
                       {item.title.slice(0, Math.max(1, Math.floor(w / 6)))}
                     </text>
                   )}
@@ -207,8 +207,8 @@ export default function PlanLanes({
           {/* now line */}
           {nowVisible && (
             <g>
-              <line x1={nowX} y1={0} x2={nowX} y2={height} stroke="#d32f2f" strokeWidth={2} />
-              <text x={nowX + 3} y={10} fontSize={9} fill="#d32f2f">
+              <line x1={nowX} y1={0} x2={nowX} y2={height} stroke="#B91C1C" strokeWidth={2} />
+              <text x={nowX + 3} y={10} fontSize={10} fontWeight={700} fill="#B91C1C">
                 now
               </text>
             </g>
@@ -231,7 +231,7 @@ export default function PlanLanes({
         pt: 1,
         px: 1,
         background: 'white',
-        borderTop: '1px solid #eee',
+        borderTop: '1px solid #E3E5DF',
         boxShadow: 3,
         zIndex: 2,
       }}

@@ -1,3 +1,5 @@
+import { fmtClock } from './time'
+
 // Pure helpers over the Plan / SessionView shapes (scheduler README §6, server API.md).
 
 export const ACTIONABLE_KINDS = ['work', 'cleaning', 'appointment', 'check', 'setup', 'resume', 'blocked']
@@ -12,7 +14,10 @@ export function laneFor(plan, participantId) {
 
 /** Lane items in time order, idle items dropped. */
 export function laneItems(lane) {
-  return (lane?.items || []).filter((i) => !isIdle(i)).slice().sort((a, b) => a.start - b.start)
+  return (lane?.items || [])
+    .filter((i) => !isIdle(i))
+    .slice()
+    .sort((a, b) => a.start - b.start)
 }
 
 /** All non-idle items across lanes with their lane's participantId attached, sorted by start. */
@@ -33,7 +38,9 @@ export function findItem(plan, uuid) {
 /** The first item on a lane that is not done: started/paused beats planned. */
 export function currentItem(lane) {
   const items = laneItems(lane)
-  return items.find((i) => i.status === 'started' || i.status === 'paused') || items.find((i) => i.status !== 'done') || null
+  return (
+    items.find((i) => i.status === 'started' || i.status === 'paused') || items.find((i) => i.status !== 'done') || null
+  )
 }
 
 export function allDone(plan) {
@@ -70,10 +77,11 @@ export function diffFor(plan, participantId) {
 export function describeChange(change) {
   const { field, from, to, reason } = change
   const why = reason ? `: ${reason}` : ''
-  if (field === 'next' || field === 'nextTask' || field === 'title') return `Your next task changed from ${from} to ${to}${why}`
+  if (field === 'next' || field === 'nextTask' || field === 'title')
+    return `Your next task changed from ${from} to ${to}${why}`
   if (field === 'start' || field === 'end') {
-    const f = typeof from === 'number' ? new Date(from).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : from
-    const t = typeof to === 'number' ? new Date(to).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : to
+    const f = typeof from === 'number' ? fmtClock(from) : from
+    const t = typeof to === 'number' ? fmtClock(to) : to
     return `${field === 'start' ? 'Start' : 'End'} moved from ${f} to ${t}${why}`
   }
   if (field === 'participantId' || field === 'holder') return `Reassigned from ${from} to ${to}${why}`
@@ -88,17 +96,36 @@ export function diagnosticSeverity(diag) {
 }
 
 export const KIND_COLORS = {
-  work: '#e91e63',
-  cleaning: '#607d8b',
-  check: '#00897b',
-  resume: '#8e24aa',
-  setup: '#3f51b5',
-  blocked: '#9e9e9e',
+  work: '#C2410C',
+  cleaning: '#64748B',
+  check: '#0F766E',
+  resume: '#7C3AED',
+  setup: '#1D4ED8',
+  blocked: '#9CA3AF',
   idle: 'transparent',
-  appointment: '#ffb300',
-  appointmentCritical: '#d32f2f',
-  appointmentTimed: '#ffb300',
-  done: '#1ee9a5',
+  appointment: '#F59E0B',
+  appointmentCritical: '#B91C1C',
+  appointmentTimed: '#F59E0B',
+  done: '#15803D',
+}
+
+/** Stable colours for dishes, by their position in the session's dish list. */
+export const DISH_COLORS = ['#C2410C', '#7C3AED', '#0F766E', '#1D4ED8', '#BE185D', '#A16207']
+
+export function dishColor(session, dishId) {
+  const i = (session?.dishes || []).findIndex((d) => d.id === dishId)
+  return i < 0 ? '#64748B' : DISH_COLORS[i % DISH_COLORS.length]
+}
+
+/** Human label for an item kind, as shown on task cards. */
+export const KIND_LABELS = {
+  work: 'Cook',
+  cleaning: 'Clean up',
+  check: 'Check',
+  resume: 'Continue',
+  setup: 'Set up',
+  blocked: 'Waiting',
+  appointment: 'Timed step',
 }
 
 export function itemColor(item) {
@@ -109,6 +136,18 @@ export function itemColor(item) {
 }
 
 export function kindLabel(item) {
-  if (item.kind === 'appointment') return item.urgency === 'critical' ? 'critical appointment' : 'appointment'
-  return item.kind
+  if (item.kind === 'appointment') return item.urgency === 'critical' ? 'Urgent timed step' : 'Timed step'
+  return KIND_LABELS[item.kind] || item.kind
+}
+
+/** First letter of a participant's name, for avatars. */
+export function initial(name) {
+  return (String(name || '?').trim()[0] || '?').toUpperCase()
+}
+
+/** Ordered, non-idle items of a lane with their 1-based step number and the lane's total. */
+export function stepInfo(lane, uuid) {
+  const items = laneItems(lane)
+  const index = items.findIndex((i) => i.uuid === uuid)
+  return { index: index + 1, total: items.length, done: items.filter((i) => i.status === 'done').length }
 }

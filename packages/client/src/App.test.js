@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 
@@ -10,40 +10,65 @@ beforeEach(() => {
   window.localStorage.setItem('mock-session', JSON.stringify({ participantId: '0', name: 'Tester', isSpectator: false }))
 })
 
-test('renders the app with the Settings tab', async () => {
+const renderApp = () =>
   render(
     <MemoryRouter initialEntries={['/?mock=1']}>
       <App />
     </MemoryRouter>
   )
-  expect(await screen.findByText('Settings')).toBeInTheDocument()
-  expect(await screen.findByText(/Buns \+ Rum Negroni/)).toBeInTheDocument()
+
+test('the host lands on the Session tab with the meal setup', async () => {
+  renderApp()
+  expect(await screen.findByText('What are we making?')).toBeInTheDocument()
+  expect(screen.getByText('Session')).toBeInTheDocument()
+  expect(await screen.findByText('Plan preview')).toBeInTheDocument()
+  expect(screen.getByText('Start cooking')).toBeInTheDocument()
 })
 
-test('renders the task list from the mock plan', async () => {
+test('a new participant sees the join screen first', async () => {
+  window.localStorage.setItem('mock-session', JSON.stringify({ participantId: '0' }))
+  window.localStorage.removeItem('global-settings')
+  renderApp()
+  expect(await screen.findByText("I'm cooking")).toBeInTheDocument()
+  const join = screen.getByText('Continue').closest('button')
+  expect(join).toBeDisabled()
+  fireEvent.change(screen.getByPlaceholderText('e.g. Alice'), { target: { value: 'Alice' } })
+  expect(join).not.toBeDisabled()
+  fireEvent.click(join)
+  expect(await screen.findByText('What are we making?')).toBeInTheDocument()
+})
+
+test('the Cook tab shows the current step large with what comes next', async () => {
   window.localStorage.setItem('mock-session', JSON.stringify({ participantId: '0', name: 'Tester', isSpectator: false, tab: 'cooking' }))
-  render(
-    <MemoryRouter initialEntries={['/?mock=1']}>
-      <App />
-    </MemoryRouter>
-  )
-  expect(await screen.findByText('Instructions')).toBeInTheDocument()
-  expect((await screen.findAllByText('Roll buns')).length).toBeGreaterThan(0)
+  renderApp()
+  expect(await screen.findByText('Cut orange peel')).toBeInTheDocument()
+  expect(screen.getByText('Up next')).toBeInTheDocument()
+  expect(screen.getByText(/Preview\./)).toBeInTheDocument()
+  // "All steps" lists the whole lane
+  fireEvent.click(screen.getByText('All steps'))
+  expect(await screen.findByText('Mix the dough')).toBeInTheDocument()
 })
 
-test('host can start the mock session and complete a task', async () => {
-  const { fireEvent } = require('@testing-library/react')
-  render(
-    <MemoryRouter initialEntries={['/?mock=1']}>
-      <App />
-    </MemoryRouter>
-  )
-  fireEvent.click(await screen.findByText('Start session'))
-  expect(await screen.findByText('Session started')).toBeInTheDocument()
-  fireEvent.click(screen.getByText('Tasks'))
-  const start = await screen.findByText('Start')
-  fireEvent.click(start)
+test('host can start the mock session and complete a task from the action bar', async () => {
+  renderApp()
+  fireEvent.click(await screen.findByText('Start cooking'))
+  // starting moves everyone who cooks to their first step
+  expect(await screen.findByText('Up next')).toBeInTheDocument()
+  fireEvent.click(await screen.findByText('Start'))
   expect(await screen.findByText('Pause')).toBeInTheDocument()
-  fireEvent.click(screen.getByText('Done, next!'))
-  expect((await screen.findAllByText('done')).length).toBeGreaterThan(0)
+  expect(screen.getByText(/IN PROGRESS/)).toBeInTheDocument()
+  fireEvent.click(screen.getByText('Done — next task'))
+  // the next step becomes the focus
+  expect(await screen.findByText('Measure dough ingredients', { selector: 'h2' })).toBeInTheDocument()
+  fireEvent.click(screen.getByText('All steps'))
+  expect(screen.getByText(/1 of \d+ done/)).toBeInTheDocument()
+})
+
+test('the Team tab shows dishes and lanes, the Shop tab a tickable list', async () => {
+  renderApp()
+  fireEvent.click(await screen.findByText('Team'))
+  expect(await screen.findByText('Draft plan')).toBeInTheDocument()
+  expect(screen.getByText('Lanes')).toBeInTheDocument()
+  fireEvent.click(screen.getByText('Shop'))
+  expect(await screen.findByText('Shopping list')).toBeInTheDocument()
 })
