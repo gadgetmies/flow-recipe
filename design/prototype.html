@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Flow Recipe prototype</title>
+<style>
+/* ===== Tokens ===== */
+:root{
+  --bg:#FBF8F3; --surface:#FFFFFF; --surface-2:#F1ECE3; --ink:#16140F; --ink-2:#4B463D; --line:#D6CEBF;
+  --accent:#17603F; --on-accent:#FFFFFF; --accent-soft:#DDEFE4; --on-accent-soft:#0E3B27;
+  --change:#FFE6A8; --on-change:#382600; --change-line:#9A6A00;
+  --due:#FFB21F; --on-due:#1A1100;
+  --urgent:#B0101C; --on-urgent:#FFFFFF;
+  --help:#DCE6FF; --on-help:#0B214D; --help-line:#3557A8;
+  --ok:#17603F; --late:#A3261A;
+  --buns:#A86A12; --soup:#C0392B; --clean:#6B6B6B;
+  --focus:#1D4ED8;
+  --r:18px; --r-sm:12px;
+  --shadow:0 1px 2px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.06);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#11110F; --surface:#1C1B18; --surface-2:#282723; --ink:#F6F3EC; --ink-2:#CBC5B8; --line:#403D36;
+    --accent:#7FDCAE; --on-accent:#06231A; --accent-soft:#183528; --on-accent-soft:#C8F2DC;
+    --change:#4A3500; --on-change:#FFE6A8; --change-line:#E0A526;
+    --help:#1A2B55; --on-help:#DCE6FF; --help-line:#8FB0FF;
+    --ok:#7FDCAE; --late:#FF8A7A;
+    --buns:#E2A64B; --soup:#FF7B6B; --clean:#A8A8A8;
+    --focus:#8FB0FF; --shadow:none;
+  }
+}
+:root[data-theme="dark"]{
+    --bg:#11110F; --surface:#1C1B18; --surface-2:#282723; --ink:#F6F3EC; --ink-2:#CBC5B8; --line:#403D36;
+    --accent:#7FDCAE; --on-accent:#06231A; --accent-soft:#183528; --on-accent-soft:#C8F2DC;
+    --change:#4A3500; --on-change:#FFE6A8; --change-line:#E0A526;
+    --help:#1A2B55; --on-help:#DCE6FF; --help-line:#8FB0FF;
+    --ok:#7FDCAE; --late:#FF8A7A;
+    --buns:#E2A64B; --soup:#FF7B6B; --clean:#A8A8A8;
+    --focus:#8FB0FF; --shadow:none;
+}
+/* ===== Base ===== */
+*{box-sizing:border-box}
+html{font-size:100%;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.35;overflow-x:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:4px solid var(--focus);outline-offset:3px}
+.ic{width:1.15em;height:1.15em;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:-.18em}
+.num{font-variant-numeric:tabular-nums}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.screen{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;max-width:640px;margin:0 auto;padding:0 16px calc(16px + env(safe-area-inset-bottom))}
+.wide{max-width:1100px}
+.muted{color:var(--ink-2)}
+h1,h2,h3,p{margin:0}
+/* ===== Top bar ===== */
+.top{display:flex;align-items:center;gap:8px;padding:10px 0;min-height:72px}
+.top .clock{flex:1;text-align:center;font-weight:700;font-size:1.25rem}
+.tbtn{display:inline-flex;align-items:center;gap:8px;min-height:56px;padding:0 16px;border-radius:999px;border:2px solid var(--line);background:var(--surface);font-weight:700;font-size:1.05rem;white-space:nowrap}
+.tbtn.help-on{background:var(--help);color:var(--on-help);border-color:var(--help-line)}
+.tbtn.back{padding-left:10px}
+.title-sm{font-size:1.4rem;font-weight:800;flex:1}
+/* ===== Buttons ===== */
+.btn{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:64px;padding:12px 20px;border-radius:var(--r);border:2px solid var(--line);background:var(--surface);font-weight:700;font-size:1.2rem;text-align:center}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.huge{min-height:96px;font-size:clamp(1.6rem,7vw,2.2rem);border-radius:24px}
+.btn.quiet{background:transparent}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:12px}
+.row>*{flex:1}
+.link{background:none;border:0;padding:12px 4px;font-weight:700;font-size:1.1rem;text-decoration:underline;text-underline-offset:4px;min-height:48px}
+/* ===== Timers ===== */
+.timers{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.tpill{display:inline-flex;align-items:center;gap:10px;min-height:56px;padding:6px 16px;border-radius:16px;background:var(--surface-2);border:2px solid var(--line);font-weight:700;font-size:1.1rem}
+.tpill b{font-size:1.6rem}
+.tpill.due{background:var(--due);color:var(--on-due);border-color:var(--on-due)}
+/* ===== Task card ===== */
+.task{background:var(--surface);border-radius:24px;padding:20px 20px 22px;border:2px solid var(--line);box-shadow:var(--shadow);position:relative;overflow:hidden}
+.task::before{content:"";position:absolute;left:0;top:0;bottom:0;width:10px;background:var(--dish,var(--clean))}
+.dish{display:flex;align-items:center;gap:10px;font-weight:800;font-size:1.35rem;color:var(--ink-2);margin-bottom:6px}
+.dish .sw{width:22px;height:22px;border-radius:6px;background:var(--dish,var(--clean))}
+.k-buns{--dish:var(--buns)} .k-soup{--dish:var(--soup)} .k-clean{--dish:var(--clean)}
+.t-title{font-size:clamp(2.6rem,12vw,4rem);line-height:1.02;font-weight:850;letter-spacing:-.02em;margin:2px 0 12px;hyphens:auto;overflow-wrap:break-word}
+.t-time{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.t-time b{font-size:clamp(2.4rem,11vw,3.6rem);line-height:1;font-weight:850}
+.t-time span{font-size:1.35rem;font-weight:700;color:var(--ink-2)}
+.t-key{font-size:clamp(1.45rem,6.2vw,1.9rem);line-height:1.25;font-weight:600;margin-bottom:14px}
+.t-meta{display:flex;flex-direction:column;gap:6px;font-size:1.3rem;font-weight:600}
+.t-meta .lbl{color:var(--ink-2);font-weight:700}
+.hand{margin:0 0 14px;border-radius:16px;padding:14px 16px;font-size:1.35rem;font-weight:700;display:flex;gap:12px;align-items:flex-start;border:3px solid var(--ink);background:var(--surface-2)}
+.hand .ic{width:1.6em;height:1.6em;margin-top:-2px}
+.hand small{display:block;font-size:1.1rem;font-weight:600;color:var(--ink-2)}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-weight:800;font-size:1rem;background:var(--surface-2);border:2px solid var(--line)}
+.badge.urgent{background:var(--urgent);color:var(--on-urgent);border-color:var(--urgent)}
+.badge.wait{background:var(--change);color:var(--on-change);border-color:var(--change-line)}
+.badge.done{background:var(--accent-soft);color:var(--on-accent-soft);border-color:transparent}
+.actions{position:sticky;bottom:0;padding:14px 0 8px;background:linear-gradient(transparent,var(--bg) 18px);display:flex;flex-direction:column;gap:10px;margin-top:auto}
+.actions .row .btn{min-height:60px;font-size:1.1rem}
+.next{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:18px;background:var(--surface-2);font-size:1.2rem;font-weight:700;border:0;width:100%;text-align:left;min-height:64px}
+.next .when{font-size:1.25rem}
+.next .what{flex:1}
+.next .lbl{color:var(--ink-2);font-weight:700}
+.grow{flex:1 1 auto;display:flex;flex-direction:column;gap:12px;padding-bottom:4px}
+/* Pieces */
+.pieces{display:flex;align-items:center;gap:14px;margin:6px 0 14px}
+.pieces .count{font-size:clamp(4rem,22vw,6.5rem);font-weight:850;line-height:.9}
+.pieces .of{font-size:1.5rem;font-weight:700;color:var(--ink-2);line-height:1.2}
+.pbar{height:16px;border-radius:999px;background:var(--surface-2);overflow:hidden;border:2px solid var(--line);margin-bottom:12px}
+.pbar i{display:block;height:100%;background:var(--accent)}
+.prow{display:grid;grid-template-columns:1fr 2fr 1fr;gap:10px}
+.prow .btn{min-height:84px;font-size:1.8rem}
+/* ===== Banners ===== */
+.banner{border-radius:20px;padding:16px;margin-bottom:12px;display:flex;flex-direction:column;gap:10px}
+.banner h2{font-size:1.45rem;font-weight:850;display:flex;gap:10px;align-items:center}
+.banner p{font-size:1.2rem;font-weight:600}
+.banner .why{font-weight:700}
+.banner.change{background:var(--change);color:var(--on-change);border:3px solid var(--change-line)}
+.banner.change .btn{background:var(--on-change);color:var(--change);border-color:var(--on-change);min-height:60px}
+.banner.help{background:var(--help);color:var(--on-help);border:3px solid var(--help-line);flex-direction:row;align-items:center}
+.banner.help p{flex:1;font-size:1.3rem;font-weight:800}
+.banner.help .btn{width:auto;min-height:56px;background:transparent;border-color:var(--help-line);color:inherit}
+.banner.off{background:var(--surface-2);border:3px dashed var(--ink-2)}
+.banner.off h2{font-size:1.3rem}
+.banner.info{background:var(--surface-2);border:2px solid var(--line)}
+/* ===== Full-screen alerts ===== */
+.alert{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;padding:20px 20px calc(20px + env(safe-area-inset-bottom));overflow-y:auto}
+.alert .inner{max-width:720px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:14px;flex:1}
+.alert .kicker{display:flex;align-items:center;gap:12px;font-size:1.35rem;font-weight:900;letter-spacing:.02em}
+.alert .kicker .ic{width:2.2rem;height:2.2rem}
+.alert h1{font-size:clamp(2.6rem,12vw,4.4rem);line-height:1.02;font-weight:900;letter-spacing:-.02em}
+.alert .big{font-size:clamp(3.6rem,21vw,7rem);font-weight:900;line-height:.9}
+.alert p{font-size:1.4rem;font-weight:650}
+.alert .card{border-radius:18px;padding:14px 16px;font-size:1.25rem;font-weight:700}
+.alert .go{margin-top:auto;display:flex;flex-direction:column;gap:10px}
+.alert .go .btn{min-height:104px;font-size:2.2rem;border-radius:28px;border-width:4px}
+.alert.due{background:var(--due);color:var(--on-due)}
+.alert.due .card{background:rgba(255,255,255,.55)}
+.alert.due .go .btn.primary{background:var(--on-due);color:var(--due);border-color:var(--on-due)}
+.alert.due .go .btn.quiet{border-color:var(--on-due);min-height:64px;font-size:1.3rem}
+.alert.int{background:var(--urgent);color:var(--on-urgent);border:12px solid transparent;border-image:repeating-linear-gradient(45deg,#FFD400 0 18px,#111 18px 36px) 12;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+.alert.int .inner{gap:10px}
+.alert.int .card{background:rgba(0,0,0,.28)}
+.alert.int .go .btn.primary{background:#fff;color:#7A0010;border-color:#fff}
+.alert.int .go .btn.quiet{border-color:#fff;color:#fff;min-height:64px;font-size:1.3rem}
+.ring{text-align:center;font-size:1.2rem!important;font-weight:700}
+@media (prefers-reduced-motion:no-preference){
+  .alert.int{animation:pulseR 1s ease-in-out infinite alternate}
+  .alert.due{animation:pulseD 1.2s ease-in-out infinite alternate}
+  .toast{animation:dn .2s ease-out}
+  .sheet .panel{animation:up .22s ease-out}
+}
+@keyframes pulseR{from{background:#B0101C}to{background:#D3192A}}
+@keyframes pulseD{from{background:#FFB21F}to{background:#FFC94D}}
+@keyframes up{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
+@keyframes dn{from{opacity:0;margin-top:-16px}to{opacity:1;margin-top:0}}
+/* ===== Toast / sheet ===== */
+.toast.inline{position:static;transform:none;width:100%;box-shadow:none}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom));z-index:40;background:var(--ink);color:var(--bg);border-radius:18px;padding:10px 10px 10px 20px;display:flex;align-items:center;gap:14px;font-size:1.15rem;font-weight:700;width:min(560px,calc(100% - 32px));box-shadow:0 8px 30px rgba(0,0,0,.3)}
+.toast span{flex:1}
+.toast button{min-height:52px;padding:0 18px;border-radius:12px;border:2px solid var(--bg);background:transparent;color:var(--bg);font-weight:800;font-size:1.1rem}
+.sheet{position:fixed;inset:0;z-index:45;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center}
+.sheet .panel{background:var(--bg);width:100%;max-width:640px;max-height:92dvh;overflow-y:auto;border-radius:28px 28px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom))}
+.sheet .grab{display:flex;justify-content:space-between;align-items:center;padding:8px 0 12px;position:sticky;top:0;background:var(--bg);z-index:1}
+.sheet .grab h2{font-size:1.5rem;font-weight:850}
+/* ===== Lists & forms ===== */
+.list{display:flex;flex-direction:column;gap:10px}
+.item{display:flex;align-items:center;gap:14px;padding:14px 16px;min-height:68px;border-radius:18px;background:var(--surface);border:2px solid var(--line);font-size:1.15rem;font-weight:650;text-align:left;width:100%}
+.item .grow2{flex:1;min-width:0}
+.item small{display:block;color:var(--ink-2);font-weight:600;font-size:1rem}
+.item .ic{width:1.5em;height:1.5em}
+.item.done{opacity:.7}
+.item.cur{border-color:var(--accent);border-width:3px}
+.avatar{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-weight:850;font-size:1.2rem;background:var(--surface-2);border:2px solid var(--line);flex:none;position:relative}
+.avatar.on::after,.avatar.offl::after{content:"";position:absolute;right:-2px;bottom:-2px;width:14px;height:14px;border-radius:50%;border:2px solid var(--surface)}
+.avatar.on::after{background:var(--ok)} .avatar.offl::after{background:var(--ink-2)}
+.sec{margin:22px 0 10px;font-size:1.35rem;font-weight:850}
+.lead{font-size:1.15rem;color:var(--ink-2);font-weight:550}
+label.field{display:block;font-weight:800;font-size:1.15rem;margin-bottom:8px}
+input.text{width:100%;min-height:68px;font-size:1.5rem;font-weight:700;padding:0 18px;border-radius:18px;border:3px solid var(--line);background:var(--surface)}
+.choice{display:grid;gap:12px}
+.choice button{display:flex;align-items:center;gap:16px;text-align:left;padding:18px;border-radius:20px;border:3px solid var(--line);background:var(--surface);min-height:96px}
+.choice button b{display:block;font-size:1.45rem}
+.choice button span{display:block;font-size:1.05rem;color:var(--ink-2);font-weight:600}
+.choice button .ic{width:2.2rem;height:2.2rem}
+.choice button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--on-accent-soft);box-shadow:inset 0 0 0 2px var(--accent)}
+.choice button[aria-pressed="true"] span{color:inherit}
+.radio{position:relative;margin-left:auto;width:30px;height:30px;border-radius:50%;border:3px solid currentColor;flex:none}
+[aria-pressed="true"] .radio::after{content:"";position:absolute;inset:5px;border-radius:50%;background:currentColor}
+.card{background:var(--surface);border:2px solid var(--line);border-radius:20px;padding:16px}
+.stepper{display:flex;align-items:center;gap:10px}
+.stepper button{width:56px;height:56px;border-radius:16px;border:2px solid var(--line);background:var(--surface-2);font-size:1.6rem;font-weight:800}
+.stepper output{min-width:64px;text-align:center;font-size:1.3rem;font-weight:800}
+.kv{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:1.1rem}
+.kv:first-of-type{border-top:0}
+.kv b{font-weight:800}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:52px;padding:0 16px;border-radius:999px;border:2px solid var(--line);background:var(--surface);font-weight:700;font-size:1.05rem}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.check{display:flex;align-items:center;gap:14px;min-height:60px;font-size:1.15rem;font-weight:700}
+.check input{width:32px;height:32px;accent-color:var(--accent)}
+input[type=range]{width:100%;height:44px;accent-color:var(--accent)}
+.status{display:inline-flex;align-items:center;gap:8px;font-weight:800}
+.status.ok{color:var(--ok)} .status.late{color:var(--late)}
+.sticky-bottom{position:sticky;bottom:0;padding:12px 0 4px;background:linear-gradient(transparent,var(--bg) 16px);margin-top:16px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:4px 0 10px;scrollbar-width:none}
+.tabs button{flex:none;min-height:52px;padding:0 18px;border-radius:999px;border:2px solid var(--line);background:var(--surface);font-weight:800;font-size:1.05rem}
+.tabs button[aria-selected="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.hero{font-size:clamp(2.2rem,10vw,3.2rem);font-weight:900;line-height:1.05;letter-spacing:-.02em}
+/* timeline */
+.tl{overflow-x:auto;border:2px solid var(--line);border-radius:18px;background:var(--surface);-webkit-overflow-scrolling:touch}
+.tl-in{position:relative;padding:8px 0 10px}
+.tl-axis{position:relative;height:28px;margin-left:84px;font-size:.95rem;font-weight:700;color:var(--ink-2)}
+.tl-axis span{position:absolute;top:4px;transform:translateX(-50%)}
+.tl-lane{display:flex;align-items:center;height:64px}
+.tl-name{width:84px;flex:none;padding-left:12px;font-weight:800;font-size:1.05rem;position:sticky;left:0;background:var(--surface);z-index:2;height:100%;display:flex;align-items:center}
+.tl-track{position:relative;height:52px}
+.tl-b{position:absolute;top:2px;height:48px;border-radius:10px;padding:4px 8px;font-size:.9rem;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:2px solid var(--dish,var(--clean));background:var(--surface-2);color:var(--ink);text-align:left;line-height:1.15;border-left-width:8px}
+.tl-b.done{opacity:.55}
+.tl-b.cl{background:repeating-linear-gradient(135deg,var(--surface-2) 0 6px,var(--surface) 6px 12px)}
+.tl-b.ap{border-radius:24px;border-style:solid;border-width:3px;font-weight:850}
+.tl-b.wt{border-style:dashed;background:transparent}
+.tl-now{position:absolute;top:0;bottom:0;width:3px;background:var(--late);z-index:1}
+.tl-now::before{content:"now";position:absolute;top:-2px;left:6px;font-size:.85rem;font-weight:900;color:var(--late)}
+.legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;font-size:1rem;font-weight:650;color:var(--ink-2)}
+.legend i{display:inline-block;width:28px;height:16px;border-radius:6px;vertical-align:-3px;margin-right:6px;border:2px solid var(--ink-2)}
+.vt{border:2px solid var(--line);border-radius:18px;background:var(--surface);padding:0 8px 12px 0}
+.vt-head,.vt-body{display:grid;grid-template-columns:52px repeat(3,1fr);gap:6px}
+.vt-head{position:sticky;top:0;background:var(--surface);z-index:3;padding:10px 0;border-radius:18px 18px 0 0;font-size:1.1rem}
+.vt-body{position:relative}
+.vt-axis{position:relative;font-size:.9rem;font-weight:700;color:var(--ink-2)}
+.vt-axis span{position:absolute;left:6px;margin-top:-2px}
+.vt-axis span::before{content:'';position:absolute;left:-6px;top:0;width:52px;border-top:1px solid var(--line)}
+.vt-lane{position:relative;border-left:1px dashed var(--line)}
+.vt .tl-b{left:3px;right:0;width:auto;white-space:normal;top:0;font-size:.88rem;line-height:1.1;padding:3px 6px}
+.vt .tl-now{left:52px;right:0;top:0;bottom:auto;width:auto;height:3px}
+.vt .tl-now::before{top:-10px;left:-52px;background:var(--surface);padding:0 6px;border-radius:6px}
+/* qr */
+.qr{width:220px;height:220px;background:#fff;padding:10px;border-radius:16px;margin:0 auto;display:block}
+/* ===== Kitchen (landscape) layout ===== */
+.kitchen{max-width:none;padding:0 24px 12px;height:100vh;height:100dvh;min-height:0}
+.kitchen .prow .btn{min-height:72px}
+.kitchen .kside .btn{min-height:60px}
+.kitchen .kgrid{display:grid;grid-template-columns:1.35fr 1fr;gap:20px;flex:1;min-height:0}
+.kitchen .task{display:flex;flex-direction:column}
+.kitchen .t-title{font-size:clamp(3rem,7.5vw,5.6rem)}
+.kitchen .t-key{font-size:clamp(1.6rem,3vw,2.2rem)}
+.kitchen .kside{display:flex;flex-direction:column;gap:14px}
+.kitchen .bigtime{background:var(--surface);border:2px solid var(--line);border-radius:24px;padding:18px 20px;flex:1;display:flex;flex-direction:column;justify-content:center}
+.kitchen .bigtime b{font-size:clamp(4rem,11vw,8rem);line-height:.95;font-weight:900}
+.kitchen .bigtime span{font-size:1.5rem;font-weight:700;color:var(--ink-2)}
+.kitchen .top{min-height:64px}
+@media (orientation:landscape) and (max-height:560px){
+  .kitchen .top{min-height:52px;padding:6px 0}
+  .kitchen .tbtn{min-height:48px}
+}
+/* tablet portrait/landscape for regular cook screen */
+@media (min-width:900px){
+  .screen.cook:not(.kitchen){display:grid;grid-template-columns:1.5fr 1fr;align-content:start;column-gap:24px;max-width:1100px}
+  .screen.cook:not(.kitchen)>.top,.screen.cook:not(.kitchen)>.timers{grid-column:1/-1}
+  .screen.cook:not(.kitchen)>.actions{position:static;margin-top:0;padding-top:0;background:none}
+  .screen.cook:not(.kitchen) .actions .row{flex-direction:column}
+}
+/* ===== Prototype chrome (NOT part of the design) ===== */
+#pt{position:fixed;left:0;top:50%;transform:translateY(-50%);z-index:100;writing-mode:vertical-rl;background:#2b2b2b;color:#ffde59;border:2px dashed #ffde59;border-left:0;border-radius:0 10px 10px 0;padding:10px 4px;font:700 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;opacity:.8}
+#pp{position:fixed;left:0;top:0;bottom:0;width:min(300px,86vw);z-index:101;background:#1d1d1d;color:#eee;font:13px/1.35 ui-monospace,Menlo,monospace;overflow-y:auto;padding:12px;border-right:3px dashed #ffde59}
+#pp h4{margin:14px 0 6px;color:#ffde59;font-size:12px;letter-spacing:.1em}
+#pp button{display:block;width:100%;text-align:left;background:#2b2b2b;color:#eee;border:1px solid #444;border-radius:6px;padding:7px 9px;margin:3px 0;font:inherit}
+#pp button.on{background:#ffde59;color:#111}
+#pp .x{display:flex;justify-content:space-between;align-items:center}
+#pp .x b{color:#ffde59}
+#pp .note{color:#aaa;font-size:11px;margin-top:10px}
+#pp .thm{display:flex;gap:4px}#pp .thm button{text-align:center}
+.clean #pt{display:none}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<button id="pt" aria-label="Prototype controls: jump between screens">PROTOTYPE &#9656; SCREENS</button>
+<div id="pp" hidden></div>
+<script>
+"use strict";
+/* ===== Icons (stroke, 24 grid). Always paired with a text label. ===== */
+const I={
+menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+help:'<path d="M7 11V5.5a1.5 1.5 0 0 1 3 0V10M10 9.5V4a1.5 1.5 0 0 1 3 0v6M13 10V5.5a1.5 1.5 0 0 1 3 0V12M16 8.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-4.8-2.4L3.4 14.3a1.6 1.6 0 0 1 2.5-2L7 13.6"/>',
+clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+back:'<path d="M19 12H5M11 6l-6 6 6 6"/>',
+pause:'<path d="M9 6v12M15 6v12"/>',
+bell:'<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>',
+alert:'<path d="M12 3l10 18H2zM12 10v5M12 18h.01"/>',
+wifi:'<path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01M3 3l18 18"/>',
+share:'<path d="M12 3v12M7 8l5-5 5 5M5 13v7h14v-7"/>',
+x:'<path d="M6 6l12 12M18 6L6 18"/>',
+list:'<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+people:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
+cart:'<path d="M3 4h2l2.5 11h11L21 7H6.5M9 20h.01M18 20h.01"/>',
+eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+pot:'<path d="M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h2M20 10h2M9 7c0-1 1-1 1-2.5M14 7c0-1 1-1 1-2.5"/>',
+give:'<path d="M4 12h12M11 6l6 6-6 6M20 5v14"/>',
+get:'<path d="M20 12H8M13 6l-6 6 6 6M4 5v14"/>',
+tv:'<rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/>',
+cog:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+map:'<circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 6h4l6 5M7 18h4l6-5"/>',
+plus:'<path d="M12 5v14M5 12h14"/>',
+copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+undo:'<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
+star:'<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>'
+};
+const ic=n=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${I[n]||''}</svg>`;
+/* ===== Sample data ===== */
+const DISH={buns:{name:'Soft buns',cls:'k-buns'},soup:{name:'Tomato soup',cls:'k-soup'},clean:{name:'Cleaning up',cls:'k-clean'}};
+const T={
+ chop:{dish:'soup',title:'Chop the onions',key:'Peel and finely chop 2 onions (300 g) and 3 garlic cloves.',full:['Peel 2 onions (300 g in total).','Cut in half, then chop finely.','Peel 3 garlic cloves and chop finely.','Put both in bowl 2.'],at:'Counter',use:'Big knife · board 1 · bowl 2',left:'4 min',until:'18:26',give:{to:'Chloe',what:'chopped onion & garlic',by:'18:28',where:'at the hob'}},
+ shape:{dish:'buns',title:'Shape the buns',key:'Roll each piece into a tight ball. Put them on baking sheet 2.',at:'Counter',use:'Baking sheet 2 · scale',left:'12 min',until:'18:42',pieces:{from:17,to:32,n:16},get:{from:'Anna',what:'half the bun dough',by:'18:30'}},
+ oven:{dish:'buns',title:'Put the buns in the oven',key:'Slide baking sheet 2 onto the middle shelf. Oven is at 200 °C.',at:'Oven',use:'Oven gloves · baking sheet 2',left:'2 min',until:'18:44',timer:'15 min'},
+ wash:{dish:'clean',title:'Wash bowl 1',key:'Wash and dry the big mixing bowl. Chloe needs it next.',at:'Sink',use:'Bowl 1',left:'3 min',until:'18:55',give:{to:'Chloe',what:'clean bowl 1',by:'18:56',where:'at the counter'}},
+ stir:{dish:'soup',title:'Stir the soup',key:'Give it a good stir from the bottom. Lid back on.',at:'Hob',use:'Wooden spoon',left:'1 min',until:'19:02'},
+ out:{dish:'buns',title:'Take the buns out',key:'Sheet 2 out of the oven, onto the cooling rack.',at:'Oven',use:'Oven gloves · rack',when:'18:59'}
+};
+const LANE=[
+ ['Gather soup things','18:10','done','soup'],['Chop the onions','18:16','cur','soup'],['Shape the buns (17–32)','18:30','','buns'],
+ ['Put the buns in the oven','18:42','','buns'],['Wash bowl 1','18:52','','clean'],['Take the buns out','18:59','ap','buns'],['Stir the soup','19:01','','soup'],['Set the table','19:15','','clean']];
+const PEOPLE=[{n:'Anna',tag:'Host · cooking',st:'on'},{n:'Ben',tag:'You · cooking',st:'on'},{n:'Chloe',tag:'Cooking',st:'on'},{n:'Dev',tag:'Watching',st:'offl'}];
+/* ===== State ===== */
+const SCREENS=[
+ ['Cook',[['join','1 Join'],['preparing','2 Plan being prepared'],['lobby','3 Waiting (draft)'],['starting','4 Host starts: "Let’s cook"'],['now','5 Current task (distance)'],['handoff','6 Hand-off: give to'],['next','7 After Done: next + undo'],['blocked','8 Waiting for an input'],['pieces','9 Per-piece progress'],['timer','10 Timer running'],['due','11 Timer finished'],['change','12 Plan-change notice'],['overrun','13 “Still chopping?”'],['interrupt','14 Interrupt (full)'],['forwarded','15 Interrupt passed on'],['help','16 I asked for help'],['helpOthers','17 Someone needs help'],['offline','18 Offline / error'],['kitchen','19 Kitchen view (landscape)'],['menu','20 Menu'],['mylist','21 My list'],['partDone','22 My part is done'],['allDone','23 Everything ready']]],
+ ['Host',[['setup','H1 Setup (draft)'],['person','H2 Person details'],['kitchenInv','H3 Kitchen equipment'],['prefs','H4 How we cook'],['invite','H5 Invite (QR)'],['plan','H6 Plan: dishes'],['planTl','H7 Plan: who does what'],['planNotes','H8 Plan: notes'],['shopping','H9 Shopping list'],['stepmap','H10 Step map (host)'],['live','H11 Host: live overview'],['restart','H12 Start over (undo)']]],
+ ['Watcher',[['watch','W1 Watching']]]
+];
+const st={s:'join',name:'Ben',choice:null,pieces:5,help:false,toast:null,interruptLeft:15,timerSec:12*60+40,dueSec:0,tab:'dishes',scale:{buns:1,soup:1},role:'cook',restartLeft:10};
+let tick=null;
+const $=s=>document.querySelector(s);
+/* ===== Building blocks ===== */
+function topBar(opts={}){
+  const helpBtn=opts.noHelp?'':`<button class="tbtn ${st.help?'help-on':''}" data-a="help">${ic('help')}${st.help?'Help asked':'Ask for help'}</button>`;
+  const left=opts.back?`<button class="tbtn back" data-go="${opts.back}">${ic('back')}Back</button>`:`<button class="tbtn" data-go="menu">${ic('menu')}Menu</button>`;
+  const mid=opts.title?`<div class="title-sm">${opts.title}</div>`:`<div class="clock num" aria-label="Time now">18:24</div>`;
+  return `<header class="top">${left}${mid}${helpBtn}</header>`;
+}
+function dishLine(k){const d=DISH[k];return `<div class="dish"><span class="sw"></span>${d.name}</div>`}
+function timers(kind){
+  if(kind==='run')return `<div class="timers"><button class="tpill" data-go="due" aria-label="Timer: buns in the oven">${ic('clock')}Buns in oven <b class="num" data-t="timer">${fmt(st.timerSec)}</b></button></div>`;
+  if(kind==='due')return `<div class="timers"><button class="tpill due" data-go="due">${ic('bell')}Buns: <b>take out now</b></button></div>`;
+  return '';
+}
+function fmt(s){s=Math.max(0,s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function hand(t){
+  if(t.give)return `<div class="hand">${ic('give')}<div>Then give to <u>${t.give.to}</u>: ${t.give.what}<small>by ${t.give.by}, ${t.give.where}</small></div></div>`;
+  if(t.get)return `<div class="hand">${ic('get')}<div>Get from <u>${t.get.from}</u>: ${t.get.what}<small>by ${t.get.by}</small></div></div>`;
+  return '';
+}
+function taskCard(t,o={}){
+  const time=o.time!==undefined?o.time:`<div class="t-time"><b class="num">${t.left}</b><span>left · until ${t.until}</span></div>`;
+  return `<section class="task ${DISH[t.dish].cls}" aria-label="Your task now">
+    ${dishLine(t.dish)}${o.badge||''}
+    <h1 class="t-title">${t.title}</h1>
+    ${time}
+    ${o.middle||''}
+    ${o.noHand?'':hand(t)}
+    <p class="t-key">${t.key}</p>
+    <div class="t-meta"><div><span class="lbl">Where:</span> ${t.at}</div><div><span class="lbl">Use:</span> ${t.use}</div></div>
+  </section>`;
+}
+function nextUp(t,when){return `<button class="next" data-go="mylist"><span class="lbl">Next</span><span class="when num">${when}</span><span class="what">${t}</span>${ic('arrow')}</button>`}
+let inlineToast=false;
+function cookScreen({banner='',timer='',card,actions,next=''}){
+  const tz=st.toast?`<div class="toast inline" role="status"><span>${st.toast.msg}</span>${st.toast.undo?`<button data-a="undo">${ic('undo')} Undo</button>`:`<button data-a="closeToast">OK</button>`}</div>`:'';inlineToast=!!st.toast;
+  return `<div class="screen cook">${topBar()}${timer}<div class="grow">${tz}${banner}${card}</div><div class="actions">${actions}${next}</div></div>`;
+}
+function doneBtn(label='Done',go='next'){return `<button class="btn primary huge" data-go="${go}">${ic('check')}${label}</button>`}
+function secRow(...b){return `<div class="row">${b.join('')}</div>`}
+const pauseBtn=`<button class="btn" data-toast="Paused. The rest is saved for later (someone may take it over).">${ic('pause')}Pause</button>`;
+const stepsBtn=`<button class="btn" data-sheet="steps">${ic('list')}All steps</button>`;
+function toastHtml(){if(!st.toast||inlineToast)return'';return `<div class="toast" role="status"><span>${st.toast.msg}</span>${st.toast.undo?`<button data-a="undo">${ic('undo')} Undo</button>`:`<button data-a="closeToast">OK</button>`}</div>`}
+function sheet(title,body){return `<div class="sheet" data-a="closeSheet"><div class="panel" role="dialog" aria-modal="true" aria-label="${title}"><div class="grab"><h2>${title}</h2><button class="tbtn" data-a="closeSheet">${ic('x')}Close</button></div>${body}</div></div>`}
+function people(extra=true){
+  return `<div class="list">${PEOPLE.map(p=>`<div class="item"><span class="avatar ${p.st}">${p.n[0]}</span><div class="grow2">${p.n}<small>${p.tag}${p.st==='offl'?' · offline':''}</small></div></div>`).join('')}
+  ${extra?`<div class="item" style="border-style:dashed"><span class="avatar">?</span><div class="grow2">Cook 4<small>Not here yet · has a spot in the plan</small></div></div>`:''}</div>`;
+}
+/* ===== QR placeholder (deterministic pattern, not a real code) ===== */
+function qr(){let n=25,c=9,s='';let x=7;const f=(a,b)=>{for(let i=0;i<7;i++)for(let j=0;j<7;j++){const e=i==0||j==0||i==6||j==6||(i>1&&i<5&&j>1&&j<5);if(e)s+=`<rect x="${a+j}" y="${b+i}" width="1" height="1"/>`}};
+  f(0,0);f(n-7,0);f(0,n-7);
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++){if((i<8&&j<8)||(i<8&&j>n-9)||(i>n-9&&j<8))continue;x=(x*1103515245+12345)&0x7fffffff;if(x%7<3)s+=`<rect x="${j}" y="${i}" width="1" height="1"/>`}
+  return `<svg class="qr" viewBox="-1 -1 ${n+2} ${n+2}" role="img" aria-label="QR code to join this session" shape-rendering="crispEdges" fill="#000">${s}</svg>`}
+/* ===== Screens ===== */
+const V={};
+V.join=()=>`<div class="screen">
+  <header class="top"><div class="title-sm">Flow Recipe</div></header>
+  <p class="lead">Anna invited you to cook</p>
+  <h1 class="hero" style="margin:6px 0 4px">Soft buns &amp; Tomato soup</h1>
+  <p class="lead">Ready at 19:30 · 3 people cooking</p>
+  <div style="margin-top:28px"><label class="field" for="nm">Your name</label>
+  <input id="nm" class="text" value="${st.name}" autocomplete="given-name" data-in="name"></div>
+  <p class="field" style="margin:26px 0 10px;font-weight:800;font-size:1.15rem">What would you like to do?</p>
+  <div class="choice" role="radiogroup">
+    <button aria-pressed="${st.choice==='cook'}" data-choice="cook">${ic('pot')}<div><b>Cook</b><span>I’ll get my own list of things to do</span></div><i class="radio"></i></button>
+    <button aria-pressed="${st.choice==='watch'}" data-choice="watch">${ic('eye')}<div><b>Watch</b><span>Follow along, no tasks</span></div><i class="radio"></i></button>
+  </div>
+  <div class="sticky-bottom"><button class="btn primary huge" data-a="join" ${st.choice&&st.name.trim()?'':'disabled'}>Join ${ic('arrow')}</button>
+  <p class="muted" style="text-align:center;margin-top:8px">You can switch between cooking and watching later.</p></div>
+</div>`;
+V.preparing=()=>`<div class="screen">${topBar({noHelp:true})}
+  <div style="margin:auto 0;text-align:center;padding:40px 0">
+   <p class="hero">Working out who does what…</p>
+   <p class="lead" style="margin-top:14px">This takes a moment. Nobody needs to do anything.</p>
+  </div></div>`;
+V.lobby=()=>`<div class="screen">${topBar()}
+  <h1 class="hero" style="margin-top:4px">Hi ${st.name}! We’ll start together.</h1>
+  <p class="lead" style="margin-top:8px">Waiting for Anna to press Start. Your list may still change while she sets things up.</p>
+  <div class="banner info" style="margin-top:16px;flex-direction:row;align-items:center">${ic('pot')} <p><b>Your first task:</b> Chop the onions (Tomato soup), about 10 min.</p></div>
+  <div class="card"><div class="kv"><span>Your tasks</span><b>8</b></div><div class="kv"><span>You’re busy until about</span><b>19:20</b></div><div class="kv"><span>Dinner ready</span><b>19:30</b></div></div>
+  <h2 class="sec">Who’s here</h2>${people()}
+  <div class="sticky-bottom"><div class="row"><button class="btn" data-go="invite">${ic('share')}Invite</button><button class="btn" data-go="plan">${ic('list')}Whole plan</button></div></div>
+</div>`;
+V.starting=()=>`<div class="alert" style="background:var(--accent);color:var(--on-accent)"><div class="inner" style="justify-content:center;text-align:center">
+  <p class="kicker" style="justify-content:center">${ic('bell')} Anna pressed Start</p><h1>Let’s cook!</h1>
+  <p>Your first task: <b>Chop the onions</b></p>
+  <div class="go"><button class="btn primary huge" style="background:var(--on-accent);color:var(--accent);border-color:var(--on-accent)" data-go="now">Show my task ${ic('arrow')}</button></div></div></div>`;
+V.now=()=>cookScreen({card:taskCard(T.chop,{noHand:true}),actions:doneBtn()+secRow(pauseBtn,stepsBtn),next:nextUp('Give onions to Chloe, then shape the buns','18:26')});
+V.handoff=()=>cookScreen({card:taskCard({...T.chop,left:'1 min',until:'18:26'}),actions:doneBtn('Done & handed over')+secRow(pauseBtn,stepsBtn),next:nextUp('Shape the buns','18:30')});
+V.next=()=>{if(!st.toast)st.toast={msg:'Done: Chop the onions',undo:true};return cookScreen({card:taskCard(T.shape,{time:`<div class="t-time"><b class="num">in 4 min</b><span>starts 18:30 · about 12 min</span></div>`}),actions:`<button class="btn primary huge" data-go="pieces">${ic('arrow')}Start now</button>`+secRow(stepsBtn),next:nextUp('Put the buns in the oven','18:42')})};
+V.blocked=()=>cookScreen({card:taskCard(T.shape,{badge:`<span class="badge wait">${ic('clock')} Waiting</span>`,time:`<div class="t-time"><b>Waiting for Anna</b><span>She’s bringing half the bun dough · expected 18:30</span></div>`,noHand:true}),
+  actions:`<button class="btn primary huge" data-go="pieces">${ic('check')}I’ve got the dough</button>`+secRow(stepsBtn),next:nextUp('Put the buns in the oven','18:42')});
+V.pieces=()=>{const p=T.shape.pieces,n=st.pieces,pct=Math.round(n/p.n*100);
+  return cookScreen({card:taskCard(T.shape,{noHand:true,time:'',middle:`<div class="pieces"><span class="count num" aria-live="polite">${n}</span><span class="of">of ${p.n} buns done<br><span class="muted">(buns ${p.from}–${p.to})</span></span></div><div class="pbar" aria-hidden="true"><i style="width:${pct}%"></i></div><div class="t-time"><span>About 8 min left · until 18:42</span></div>`}),
+  actions:`<div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>`+(n>=p.n?doneBtn('All buns done','timer')+secRow(pauseBtn):secRow(`<button class="btn" data-go="timer">${ic('check')}All done</button>`,pauseBtn)),
+  next:nextUp('Put the buns in the oven','18:42')})};
+V.timer=()=>cookScreen({timer:timers('run'),card:taskCard(T.wash),actions:doneBtn('Done & handed over','due')+secRow(stepsBtn),next:nextUp('Take the buns out (don’t miss it)','18:59')});
+V.due=()=>V.timer().replace('<div class="screen cook">','<div class="screen cook" aria-hidden="true">')+`<div class="alert due" role="alertdialog" aria-labelledby="dh">
+ <div class="inner"><p class="kicker">${ic('bell')} TIME’S UP</p><h1 id="dh">Take the buns out of the oven</h1>
+ <p class="big">Now</p>
+ <div class="card">Sheet 2 → onto the cooling rack. Use oven gloves.</div>
+ <p>Soft buns · timer ended 18:59 · ringing until you tap</p>
+ <div class="go"><button class="btn primary" data-a="ackDue">${ic('check')}I’m on it</button><button class="btn quiet" data-a="snooze">Not ready yet: 2 more minutes</button></div></div></div>`;
+V.change=()=>cookScreen({banner:`<div class="banner change" role="status"><h2>${ic('alert')}Your plan changed</h2>
+  <p><b>Wash bowl 1</b> moved to <b>18:52</b> (was 18:40), because the oven is running late.</p>
+  <div class="row"><button class="btn" data-a="okChange">OK</button><button class="btn quiet" style="background:transparent;color:inherit" data-sheet="changes">1 more change</button></div></div>`,card:taskCard(T.shape,{noHand:true,time:`<div class="t-time"><b class="num">8 min</b><span>left · until 18:42</span></div>`}),actions:doneBtn('Done','timer')+secRow(pauseBtn,stepsBtn),next:nextUp('Put the buns in the oven','18:42')});
+V.overrun=()=>cookScreen({banner:`<div class="banner info" role="status"><h2>${ic('clock')}Still chopping?</h2><p>No rush — this was planned to end at 18:26. Just tell us when it’s done.</p></div>`,
+  card:taskCard({...T.chop,left:'+3 min',until:'18:26'},{noHand:true,time:`<div class="t-time"><b class="num">3 min</b><span>longer than planned</span></div>`}),actions:doneBtn('Done now')+secRow(`<button class="btn" data-a="closeBanner">Still at it</button>`,stepsBtn),next:nextUp('Shape the buns','18:30')});
+V.interrupt=()=>V.pieces().replace('<div class="screen cook">','<div class="screen cook" aria-hidden="true">')+`<div class="alert int" role="alertdialog" aria-labelledby="ih">
+ <div class="inner"><p class="kicker">${ic('alert')} QUICK! CAN YOU?</p>
+ <h1 id="ih">Take the onion pan off the heat</h1>
+ <p class="big num" aria-label="in 45 seconds"><span style="font-size:.4em">in </span>0:45</p>
+ <div class="card">Tomato soup · back left ring → slide onto a cold ring. Chloe is busy.<br>${ic('pause')} Your shaping pauses (<b>${16-st.pieces} buns left</b>).</div>
+ <div class="go"><button class="btn primary" data-a="ackInt">${ic('check')}I’m on it</button>
+ <button class="btn quiet" data-go="forwarded">I can’t right now</button>
+ <p class="ring">${ic('clock')} No answer in <b class="num" data-t="int">${st.interruptLeft}</b> s? Then we ask Anna.</p></div></div></div>`;
+V.forwarded=()=>cookScreen({banner:`<div class="banner info" role="status"><h2>${ic('people')}We asked Anna instead</h2><p>Nothing to do. Carry on with your buns.</p><button class="btn" data-a="closeBanner">OK</button></div>`,card:taskCard(T.shape,{noHand:true,time:`<div class="t-time"><b class="num">8 min</b><span>left · until 18:42</span></div>`}),actions:doneBtn('Done','timer'),next:nextUp('Put the buns in the oven','18:42')});
+V.help=()=>{st.help=true;return cookScreen({banner:`<div class="banner help" role="status"><p>Everyone can see you asked for help.</p><button class="btn" data-a="help">Cancel</button></div>`,card:taskCard(T.shape,{noHand:true,time:`<div class="t-time"><b class="num">8 min</b><span>left · until 18:42</span></div>`}),actions:doneBtn('Done','timer')+secRow(pauseBtn,stepsBtn),next:nextUp('Put the buns in the oven','18:42')})};
+V.helpOthers=()=>cookScreen({banner:`<div class="banner help" role="status">${ic('help')}<p>Chloe needs a hand</p><button class="btn" data-a="closeBanner">OK</button></div>`,card:taskCard(T.wash),actions:doneBtn('Done & handed over','due')+secRow(stepsBtn),next:nextUp('Take the buns out (don’t miss it)','18:59')});
+V.offline=()=>cookScreen({banner:`<div class="banner off" role="status"><h2>${ic('wifi')}No connection — trying again…</h2><p>Keep cooking. Your taps are kept and sent when you’re back. Others may not see your updates yet.</p></div>`,card:taskCard(T.chop,{noHand:true}),actions:doneBtn()+secRow(pauseBtn,stepsBtn),next:nextUp('Shape the buns','18:30')});
+V.kitchen=()=>{const t=T.shape,n=st.pieces;return `<div class="screen kitchen cook"><header class="top"><button class="tbtn" data-go="menu">${ic('menu')}Menu</button><div class="clock"><span class="tpill" style="min-height:48px">${ic('clock')}Soup <b class="num" data-t="timer">${fmt(st.timerSec)}</b></span></div><button class="tbtn ${st.help?'help-on':''}" data-a="help">${ic('help')}${st.help?'Help asked':'Ask for help'}</button></header>
+ <div class="kgrid"><section class="task ${DISH[t.dish].cls}">${dishLine(t.dish)}<h1 class="t-title">${t.title}</h1><p class="t-key">${t.key}</p><div class="t-meta"><div><span class="lbl">Next:</span> 18:42 Put the buns in the oven</div></div></section>
+ <div class="kside"><div class="bigtime"><b class="num">${n} / 16</b><span>buns done · until 18:42</span></div>
+ <div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>
+ <button class="btn" data-go="timer">${ic('check')}All done</button>
+ </div></div></div>`};
+V.menu=()=>V.now()+sheet('Menu',`<div class="list">
+ <button class="item" data-go="mylist">${ic('list')}<div class="grow2">My list<small>All my tasks, with times</small></div></button>
+ <button class="item" data-go="plan">${ic('people')}<div class="grow2">Whole plan<small>Everyone’s tasks and the dishes</small></div></button>
+ <button class="item" data-go="kitchen">${ic('tv')}<div class="grow2">Kitchen view<small>Extra big, screen stays on. Turn the phone sideways.</small></div></button>
+ <button class="item" data-go="shopping">${ic('cart')}<div class="grow2">Shopping list</div></button>
+ <button class="item" data-go="invite">${ic('share')}<div class="grow2">Invite someone<small>Show a code or copy the link</small></div></button>
+ <button class="item" data-sheet="me">${ic('cog')}<div class="grow2">Me &amp; display<small>Name, cook or watch, dark mode, sounds</small></div></button>
+ ${st.role==='host'?`<button class="item" data-go="live">${ic('star')}<div class="grow2">Host controls</div></button>`:''}
+</div>`);
+V.mylist=()=>`<div class="screen">${topBar({back:'now',title:'My list'})}<div class="list">${LANE.map(([t,w,s,d])=>`<div class="item ${s==='done'?'done':''} ${s==='cur'?'cur':''} ${DISH[d].cls}"><span class="num" style="min-width:3.2em;font-weight:800">${w}</span><span class="sw" style="width:14px;height:40px;border-radius:5px;background:var(--dish)"></span><div class="grow2">${t}<small>${DISH[d].name}${s==='ap'?' · on the dot':''}</small></div>${s==='done'?`<span class="badge done">${ic('check')} Done</span>`:s==='cur'?'<span class="badge">Now</span>':''}</div>`).join('')}</div>
+  <p class="muted" style="margin:16px 4px">Times are a guide and update by themselves. “On the dot” tasks can’t wait — you’ll get an alarm.</p></div>`;
+V.partDone=()=>`<div class="screen"><div style="margin:auto 0;padding:40px 0;text-align:center">
+ <p style="font-size:4rem" aria-hidden="true">${ic('check')}</p><h1 class="hero">Nice work, ${st.name}!</h1><p class="lead" style="margin-top:12px">Your part is done. Others are still finishing up.</p></div>
+ <div class="card"><div class="kv"><span>Soft buns</span><span class="status ok">${ic('check')} Ready</span></div><div class="kv"><span>Tomato soup</span><span class="status">Blending · about 6 min</span></div></div>
+ <div class="sticky-bottom list"><button class="btn primary" data-go="plan">${ic('people')}See how others are doing</button><button class="btn" data-go="allDone">Prototype: everyone finishes</button></div></div>`;
+V.allDone=()=>`<div class="alert" style="background:var(--accent);color:var(--on-accent)"><div class="inner" style="text-align:center;justify-content:center">
+ <p class="kicker" style="justify-content:center">${ic('star')} ALL DONE</p><h1>Dinner is ready!</h1><p>Thanks for cooking together, Anna, Ben and Chloe.</p>
+ <div class="card" style="background:rgba(0,0,0,.15);text-align:left">Soft buns · ready 19:28<br>Tomato soup · ready 19:31</div>
+ <div class="go"><button class="btn" style="background:var(--on-accent);color:var(--accent);border-color:var(--on-accent);min-height:72px;font-size:1.3rem" data-go="plan">How it went</button>
+ <button class="btn quiet" style="border-color:var(--on-accent);color:var(--on-accent);min-height:64px;font-size:1.15rem" data-go="setup">Host: cook this again</button></div></div></div>`;
+/* --- Host --- */
+function dishCard(k,serves){const s=st.scale[k];return `<div class="card ${DISH[k].cls}" style="border-left:10px solid var(--dish)">
+ <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><b style="font-size:1.35rem">${DISH[k].name}</b><div class="muted">${serves(s)}</div></div><button class="link" data-toast="${DISH[k].name} removed" data-undo="1">Remove</button></div>
+ <div class="kv"><span>Amount</span><div class="stepper"><button data-scale="${k}:-1" aria-label="Less">−</button><output class="num">×${fr(s)}</output><button data-scale="${k}:1" aria-label="More">+</button></div></div>
+ <div class="kv"><span>Ready at</span><button class="chip num">19:30</button></div>
+ <div class="kv"><span>OK if it’s<br><span class="muted">on time to 5 min late</span></span><button class="chip">Change</button></div></div>`}
+function fr(s){const w=Math.floor(s),r=s-w;const m={0:'',0.25:'¼',0.5:'½',0.75:'¾'}[r];return (w||!m?w:'')+m}
+V.setup=()=>`<div class="screen">${topBar({noHelp:true,title:'Get ready'})}
+ <div class="banner info" style="flex-direction:row;align-items:center;gap:12px;background:var(--accent-soft);color:var(--on-accent-soft);border-color:var(--accent)"><div style="flex:1"><b style="font-size:1.2rem">Forecast: both dishes ready 19:30</b><div>Start 18:10 · work shared evenly · 1 note</div></div><button class="tbtn" data-go="plan">See</button></div>
+ <h2 class="sec">1 · What we’re cooking</h2><div class="list">${dishCard('buns',s=>`${Math.round(32*s)} buns`)}${dishCard('soup',s=>`serves ${Math.round(6*s)}`)}
+ <button class="btn quiet" style="border-style:dashed">${ic('plus')}Add a dish</button></div>
+ <h2 class="sec">2 · Who’s cooking</h2>
+ <div class="list">${PEOPLE.map(p=>`<button class="item" data-go="person"><span class="avatar ${p.st}">${p.n[0]}</span><div class="grow2">${p.n}<small>${p.tag}${p.st==='offl'?' · offline':''}</small></div>${ic('arrow')}</button>`).join('')}
+ <button class="item" data-go="person" style="border-style:dashed"><span class="avatar">?</span><div class="grow2">Cook 4<small>Not here yet · gets tasks until someone joins</small></div>${ic('arrow')}</button>
+ <div class="row"><button class="btn quiet" style="border-style:dashed">${ic('plus')}Save a spot</button><button class="btn" data-go="invite">${ic('share')}Invite</button></div></div>
+ <h2 class="sec">3 · Kitchen &amp; preferences <span class="muted" style="font-weight:600;font-size:1rem">(optional)</span></h2>
+ <div class="list"><button class="item" data-go="kitchenInv">${ic('pot')}<div class="grow2">Kitchen equipment<small>Typical home kitchen · oven fits 2 sheets</small></div>${ic('arrow')}</button>
+ <button class="item" data-go="prefs">${ic('cog')}<div class="grow2">How we cook<small>Everyone cleans · no prep-first · balanced</small></div>${ic('arrow')}</button></div>
+ <div class="sticky-bottom"><button class="btn primary huge" data-go="starting">Start cooking ${ic('arrow')}</button><p class="muted" style="text-align:center;margin-top:6px">3 cooks here · Cook 4 hasn’t joined (their tasks will be shared out)</p></div></div>`;
+V.person=()=>V.setup()+sheet('Chloe',`<label class="field" for="pn">Name</label><input id="pn" class="text" value="Chloe">
+ <h3 class="sec">Taking part as</h3><div class="chips"><button class="chip" aria-pressed="true">Cook</button><button class="chip" aria-pressed="false">Cleaner (does the washing up)</button><button class="chip" aria-pressed="false">Watching</button></div>
+ <h3 class="sec">Can safely use</h3><label class="check"><input type="checkbox" checked> Sharp knives</label><label class="check"><input type="checkbox" checked> Hot pans</label><label class="check"><input type="checkbox" checked> The oven</label>
+ <h3 class="sec">Pace</h3><div class="chips">${['Much slower','Slower','Usual','Quicker','Much quicker'].map((x,i)=>`<button class="chip" aria-pressed="${i==2}">${x}</button>`).join('')}</div>
+ <h3 class="sec">How much to do</h3><div class="chips">${['A little','Less','Normal','More','Lots'].map((x,i)=>`<button class="chip" aria-pressed="${i==2}">${x}</button>`).join('')}</div>
+ <p class="muted" style="margin-top:14px">Changes update everyone’s plan straight away.</p>
+ <div class="sticky-bottom"><button class="btn" data-a="closeSheet">Done</button></div>`);
+V.kitchenInv=()=>`<div class="screen">${topBar({back:'setup',title:'Kitchen equipment',noHelp:true})}<p class="lead">Tell us what you have, so nobody waits for a bowl.</p>
+ <h2 class="sec">Big appliances</h2><div class="card">${[['Oven','sheets at once',2],['Hob','rings',4],['Microwave','',1],['Stand mixer','',0]].map(([a,u,n])=>`<div class="kv"><span>${a} <span class="muted">${u}</span></span><div class="stepper"><button>−</button><output class="num">${n}</output><button>+</button></div></div>`).join('')}</div>
+ <h2 class="sec">Places to work</h2><div class="card">${[['Sinks',1],['Counter spaces',2]].map(([a,n])=>`<div class="kv"><span>${a}</span><div class="stepper"><button>−</button><output class="num">${n}</output><button>+</button></div></div>`).join('')}</div>
+ <h2 class="sec">Tools</h2><div class="card">${[['Baking sheets','holds 16 buns',2],['Mixing bowls','',3],['Big knives','',2],['Chopping boards','',2],['Pots','',2]].map(([a,u,n])=>`<div class="kv"><span>${a} ${u?`<button class="link" style="min-height:auto;padding:0;font-size:1rem;display:block">${u}</button>`:''}</span><div class="stepper"><button>−</button><output class="num">${n}</output><button>+</button></div></div>`).join('')}</div>
+ <p class="muted" style="margin:12px 0 20px">Every change updates the plan. You can change this while cooking too.</p></div>`;
+V.prefs=()=>`<div class="screen">${topBar({back:'setup',title:'How we cook',noHelp:true})}
+ <h2 class="sec">Washing up</h2><div class="choice">${[['Everyone','Whoever used it, if possible',1],['Cleaners only','People marked “Cleaner” do it',0],['Only when needed','Wash a thing just before it’s needed again',0]].map(([a,b,on])=>`<button aria-pressed="${!!on}"><div><b>${a}</b><span>${b}</span></div><i class="radio"></i></button>`).join('')}</div>
+ <label class="check" style="margin-top:12px"><input type="checkbox" checked> Tidy up everything at the end</label>
+ <label class="check"><input type="checkbox"> Get everything ready first <span class="muted" style="font-weight:600">(weigh and set out all ingredients before cooking)</span></label>
+ <details style="margin:14px 0 24px"><summary class="sec" style="cursor:pointer;min-height:48px">What matters most (advanced)</summary>
+ ${[['Share the work evenly',10],['Keep everyone busy',8],['Fewer switches between jobs',6],['Finish as early as possible',4]].map(([a,v])=>`<label class="field" style="margin-top:12px">${a}</label><input type="range" min="0" max="20" value="${v}" aria-label="${a}"><div class="muted" style="display:flex;justify-content:space-between"><span>Doesn’t matter</span><span>Matters a lot</span></div>`).join('')}</details></div>`;
+V.invite=()=>`<div class="screen">${topBar({back:'lobby',title:'Invite',noHelp:true})}
+ <p class="lead" style="text-align:center;margin:6px 0 16px">Point a phone camera at this code</p>${qr()}
+ <p style="text-align:center;font-size:1.25rem;font-weight:800;margin:16px 0 6px">flowrecipe.app/s/basil-otter-42</p>
+ <div class="list" style="margin-top:14px"><button class="btn primary" data-toast="Link copied">${ic('copy')}Copy link</button><button class="btn">${ic('share')}Send…</button></div></div>`;
+function planTabs(cur){const tabs=[['plan','Dishes'],['planTl','Who does what'],['planNotes','Notes (2)'],['shopping','Shopping'],['stepmap','Step map']];
+ return `<div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button role="tab" aria-selected="${k===cur}" data-go="${k}">${l}</button>`).join('')}</div>`}
+function planShell(cur,body){return `<div class="screen ${cur==='planTl'?'wide':''}">${topBar({back:'now',title:'Whole plan',noHelp:true})}${planTabs(cur)}${body}</div>`}
+V.plan=()=>planShell('plan',`<div class="list">
+ <div class="card k-buns" style="border-left:10px solid var(--dish)"><b style="font-size:1.3rem">Soft buns</b><div class="kv"><span>Wanted</span><b class="num">19:30</b></div><div class="kv"><span>Will be ready</span><span class="status ok">${ic('check')} 19:28 · on time</span></div><div class="kv"><span>Waits after baking</span><b>2 min</b></div></div>
+ <div class="card k-soup" style="border-left:10px solid var(--dish)"><b style="font-size:1.3rem">Tomato soup</b><div class="kv"><span>Wanted</span><b class="num">19:30</b></div><div class="kv"><span>Will be ready</span><span class="status late">${ic('alert')} 19:33 · 3 min late</span></div><div class="kv"><span>Waits</span><b>0 min</b></div></div>
+ <h2 class="sec">Sharing the work</h2><div class="card"><p style="font-size:1.2rem;font-weight:800;margin-bottom:6px">Shared evenly (92%)</p>
+ ${[['Anna',62,58],['Ben',55,58],['Chloe',57,58]].map(([n,w,f])=>`<div class="kv" style="display:block"><div style="display:flex;justify-content:space-between"><b>${n}</b><span class="muted">${w} min (fair share ${f})</span></div><div class="pbar" style="margin:6px 0 0;position:relative"><i style="width:${w/70*100}%"></i><span style="position:absolute;top:-4px;bottom:-4px;left:${f/70*100}%;width:3px;background:var(--ink)"></span></div></div>`).join('')}
+ <details style="margin-top:8px"><summary class="link" style="list-style:none">More numbers</summary><div class="kv"><span>Switches between jobs</span><b>Anna 6 · Ben 7 · Chloe 5</b></div><div class="kv"><span>Timers to watch</span><b>Anna 2 · Ben 1 · Chloe 2</b></div><div class="kv"><span>Chance someone is asked to step in</span><b>Low</b></div><div class="kv"><span>Cooking time</span><b>18:10–19:33</b></div></details></div></div>`);
+const LTL={Anna:[[0,5,'Gather bun things','buns','done'],[5,12,'Mix dough','buns','done'],[12,20,'Knead','buns',''],[20,32,'Shape 1–16','buns',''],[32,34,'Oven','buns',''],[36,44,'Wash','clean','cl'],[47,48,'Out!','buns','ap'],[51,58,'Glaze','buns',''],[70,80,'Tidy up','clean','cl']],
+ Ben:[[0,6,'Gather soup things','soup','done'],[6,16,'Chop onions','soup',''],[16,20,'Wait: dough','buns','wt'],[20,32,'Shape 17–32','buns',''],[32,34,'Oven','buns',''],[42,45,'Wash bowl','clean','cl'],[49,50,'Out!','buns','ap'],[53,55,'Stir','soup',''],[65,75,'Set table','clean','cl']],
+ Chloe:[[0,8,'Wash tomatoes','soup','done'],[8,18,'Cut tomatoes','soup',''],[18,28,'Fry onions','soup',''],[28,30,'Add stock','soup',''],[38,40,'Stir','soup',''],[60,70,'Blend','soup',''],[70,76,'Season','soup',''],[76,82,'Serve','soup','']]};
+V.planTl=()=>{const px=8,H=86*px,lab=['18:10','18:20','18:30','18:40','18:50','19:00','19:10','19:20','19:30'];
+ return planShell('planTl',`<p class="lead" style="margin-bottom:10px">Time runs down the page. Tap a task to see what it involves.</p><div class="vt">
+ <div class="vt-head"><span></span>${Object.keys(LTL).map(n=>`<b>${n}</b>`).join('')}</div>
+ <div class="vt-body" style="height:${H}px;margin-top:4px"><div class="vt-axis">${lab.map((l,i)=>`<span style="top:${i*10*px}px">${l}</span>`).join('')}</div>
+ ${Object.entries(LTL).map(([n,b])=>`<div class="vt-lane">${b.map(([a,e,t,d,k])=>`<button class="tl-b ${DISH[d].cls} ${k==='done'?'done':''} ${k==='cl'?'cl':''} ${k==='ap'?'ap':''} ${k==='wt'?'wt':''}" style="top:${a*px}px;height:${Math.max((e-a)*px-3,24)}px" data-sheet="task">${k==='done'?'✓ ':''}${t}</button>`).join('')}</div>`).join('')}
+ <div class="tl-now" style="top:${14*px}px"></div></div></div>
+ <div class="legend"><span><i style="background:var(--buns)"></i>Soft buns</span><span><i style="background:var(--soup)"></i>Tomato soup</span><span><i style="background:repeating-linear-gradient(135deg,var(--surface-2) 0 4px,var(--surface) 4px 8px)"></i>Washing up</span><span><i style="border-radius:10px;border-width:3px"></i>On the dot</span><span><i style="border-style:dashed"></i>Waiting</span><span>✓ Done</span></div><div style="height:20px"></div>`)};
+V.planNotes=()=>planShell('planNotes',`<div class="list">
+ <div class="item" style="border-color:var(--late)">${ic('alert')}<div class="grow2"><b>Tomato soup may be 3 minutes late</b><small>Ready about 19:33. Still inside the 5 minutes you allowed.</small></div></div>
+ <div class="item">${ic('alert')}<div class="grow2"><b>Busy moment around 18:38</b><small>Someone may be asked to quickly step in for the onion pan.</small></div></div>
+ <div class="item">${ic('pot')}<div class="grow2">The buns bake in two rounds<small>The oven fits 2 sheets; add more in Kitchen equipment if you can.</small></div></div></div>
+ <button class="link" style="margin-top:10px" data-toast="Opens the Rehearsal tool (separate page, not shown in this prototype)">Host: rehearse this plan</button>`);
+V.shopping=()=>planShell('shopping',`<div class="list">${[['Soft buns',['Flour · 1 kg','Milk · 500 ml','Butter · 80 g','Sugar · 60 g','Dry yeast · 14 g','Salt · 10 g','Egg · 1']],['Tomato soup',['Tomatoes · 1.5 kg','Onions · 2 (300 g)','Garlic · 3 cloves','Olive oil · 3 tbsp','Vegetable stock · 1 l','Basil · 1 bunch']]].map(([d,xs])=>`<h2 class="sec" style="margin-top:8px">${d}</h2>`+xs.map(x=>`<label class="item check" style="min-height:60px"><input type="checkbox"> ${x}</label>`).join('')).join('')}</div>
+ <p class="muted" style="margin:14px 4px 20px">Amounts already match the size you chose. Ticks are only on this phone.</p>`);
+V.stepmap=()=>{const N=[['Gather',0,1,1],['Mix',1,1,1],['Knead',2,1,0],['Rise',3,1,0],['Shape 1–16',4,0,0],['Shape 17–32',4,2,0],['Bake 1',5,0,0],['Bake 2',5,2,0],['Glaze',6,1,0]];
+ const E=[[0,1],[1,2],[2,3],[3,4],[3,5],[4,6],[5,7],[6,8],[7,8]];const X=r=>6+r*118,Y=c=>8+c*72,w=110,h=44;
+ return planShell('stepmap',`<p class="lead" style="margin-bottom:10px">Host only. What has to be finished before the next step can start (Soft buns shown). ✓ = done.</p>
+ <div class="card" style="padding:8px"><svg viewBox="0 0 360 ${Y(6)+h+8}" width="100%" role="img" aria-label="Step map for Soft buns" style="display:block;font:700 15px system-ui">
+ ${E.map(([a,b])=>{const x1=X(N[a][2])+w/2,y1=Y(N[a][1])+h,x2=X(N[b][2])+w/2,y2=Y(N[b][1]);return `<path d="M${x1} ${y1} C ${x1} ${y1+18}, ${x2} ${y2-18}, ${x2} ${y2}" fill="none" stroke="var(--ink-2)" stroke-width="2"/>`}).join('')}
+ ${N.map(([t,c,r,d])=>`<g><rect x="${X(r)}" y="${Y(c)}" width="${w}" height="${h}" rx="10" fill="${d?'var(--accent-soft)':'var(--surface-2)'}" stroke="var(--buns)" stroke-width="2.5"/><text x="${X(r)+w/2}" y="${Y(c)+28}" text-anchor="middle" fill="var(--ink)">${d?'✓ ':''}${t}</text></g>`).join('')}</svg></div>
+ <div class="chips" style="margin-top:12px"><button class="chip" aria-pressed="true">Soft buns</button><button class="chip" aria-pressed="false">Tomato soup</button></div>
+ <p class="muted" style="margin:12px 0 20px">Also opens on its own at …/s/basil-otter-42/steps.</p>`)};
+V.live=()=>`<div class="screen">${topBar({back:'now',title:'Host controls',noHelp:true})}
+ <div class="banner help" style="margin-top:4px">${ic('help')}<p>Chloe needs a hand</p></div>
+ <h2 class="sec" style="margin-top:6px">Everyone right now</h2><div class="list">
+ ${[['Anna','Shape the buns 1–16','on track','on'],['Ben','Wash bowl 1','offline for 2 min','offl'],['Chloe','Fry the onions','4 min behind','on']].map(([n,t,s,c])=>`<div class="card"><div style="display:flex;gap:12px;align-items:center"><span class="avatar ${c}">${n[0]}</span><div style="flex:1"><b style="font-size:1.2rem">${n}</b><div class="muted">${t} · ${s}</div></div></div><div class="row" style="margin-top:10px"><button class="btn" style="flex:2" data-toast="Marked done for ${n}" data-undo="1">${ic('check')}Done for ${n}</button><button class="btn" data-go="planTl">List</button></div></div>`).join('')}</div>
+ <h2 class="sec">Change things</h2><div class="list"><button class="item" data-go="kitchenInv">${ic('pot')}<div class="grow2">Kitchen equipment</div>${ic('arrow')}</button><button class="item" data-go="prefs">${ic('cog')}<div class="grow2">How we cook</div>${ic('arrow')}</button><button class="item" data-go="person">${ic('people')}<div class="grow2">People</div>${ic('arrow')}</button></div>
+ <h2 class="sec">Start over</h2><p class="lead" style="margin-bottom:10px">Clears all progress. Everyone goes back to the waiting screen.</p><button class="btn" data-go="restart" style="color:var(--late);border-color:var(--late)">${ic('undo')}Start over</button><div style="height:24px"></div></div>`;
+V.restart=()=>{st.toast={msg:`Starting over in <b class="num" data-t="rs">${st.restartLeft}</b> s…`,undo:true};return V.live()};
+V.watch=()=>`<div class="screen">${topBar()}
+ <p class="lead">You’re watching</p><h1 class="hero" style="margin:2px 0 14px">What’s happening</h1>
+ <div class="banner help">${ic('help')}<p>Chloe needs a hand</p></div>
+ <div class="list">${[['Anna','Shape the buns 1–16','buns','until 18:42'],['Ben','Chop the onions','soup','until 18:26'],['Chloe','Fry the onions','soup','until 18:38']].map(([n,t,d,u])=>`<div class="task ${DISH[d].cls}" style="padding:16px 16px 16px 24px"><div class="dish" style="font-size:1.1rem">${n} · ${DISH[d].name}</div><div style="font-size:1.7rem;font-weight:850;line-height:1.1">${t}</div><div class="muted" style="font-size:1.1rem;font-weight:700;margin-top:4px">${u}</div></div>`).join('')}</div>
+ <div class="card" style="margin-top:12px"><div class="kv"><span>Soft buns</span><span class="status ok">${ic('check')} on time · 19:28</span></div><div class="kv"><span>Tomato soup</span><span class="status late">${ic('alert')} 3 min late</span></div></div>
+ <div class="sticky-bottom row"><button class="btn primary" data-toast="You’re cooking now. Your list is being made.">${ic('pot')}Join in cooking</button><button class="btn" data-go="planTl">${ic('list')}Whole plan</button></div></div>`;
+/* sheets */
+const SHEETS={
+ steps:()=>sheet('Chop the onions',`<ol style="font-size:1.4rem;font-weight:600;line-height:1.4;padding-left:1.4em;margin:0 0 16px">${T.chop.full.map(x=>`<li style="margin-bottom:10px">${x}</li>`).join('')}</ol><div class="card"><div class="kv"><span>Where</span><b>Counter</b></div><div class="kv"><span>Use</span><b>Big knife, board 1, bowl 2</b></div><div class="kv"><span>Planned</span><b>18:16–18:26</b></div><div class="kv"><span>Can stop halfway?</span><b>Yes</b></div></div>`),
+ me:()=>sheet('Me & display',`<label class="field" for="mn">My name</label><input id="mn" class="text" value="${st.name}"><h3 class="sec">I’m</h3><div class="chips"><button class="chip" aria-pressed="true">Cooking</button><button class="chip" aria-pressed="false">Just watching</button></div>
+  <h3 class="sec">Display</h3><div class="chips">${['Auto','Light','Dark'].map(x=>`<button class="chip" data-theme="${x.toLowerCase()}" aria-pressed="${(document.documentElement.dataset.theme||'auto')===x.toLowerCase()}">${x}</button>`).join('')}</div>
+  <label class="check" style="margin-top:8px"><input type="checkbox" checked> Sounds and vibration</label><label class="check"><input type="checkbox" checked> Keep screen on while cooking</label>
+  <details><summary class="sec" style="cursor:pointer">More about me (optional)</summary><p class="lead">Pace, how much to do, and knives/hot pans/oven — the same choices the host sees.</p></details>`),
+changes:()=>sheet('Changes to your plan',`<div class="list"><div class="item">${ic('clock')}<div class="grow2"><b>Wash bowl 1: now 18:52</b><small>Was 18:40. The oven is running 10 minutes late.</small></div></div><div class="item">${ic('people')}<div class="grow2"><b>Stir the soup is now Chloe’s</b><small>So you can finish the buns.</small></div></div></div><div class="sticky-bottom"><button class="btn primary" data-a="closeSheetBanner">OK, got it</button></div>`),
+ task:()=>sheet('Shape the buns 17–32',`<div class="card"><div class="kv"><span>Who</span><b>Ben</b></div><div class="kv"><span>Dish</span><b>Soft buns</b></div><div class="kv"><span>Planned</span><b>18:30–18:42</b></div><div class="kv"><span>Needs first</span><b>Dough from Anna</b></div><div class="kv"><span>Status</span><b>Not started</b></div></div>${st.role==='host'?`<div class="list" style="margin-top:12px"><button class="btn" data-toast="Started for Ben" data-undo="1">Start for Ben</button><button class="btn primary" data-toast="Marked done for Ben" data-undo="1">Done for Ben</button></div>`:''}`)
+};
+/* ===== Render & events ===== */
+function render(){
+  clearInterval(tick);
+  inlineToast=false;let html=(V[st.s]||V.now)();
+  if(st.sheet)html+=SHEETS[st.sheet]();
+  html+=toastHtml();
+  $('#app').innerHTML=html;
+  document.title='Flow Recipe · '+st.s;
+  if(['timer','due','kitchen','interrupt','restart'].includes(st.s)||$('[data-t]'))tick=setInterval(onTick,1000);
+  buildPanel();
+  try{history.replaceState(null,'','#'+st.s+(location.hash.includes('clean')?'&clean':''))}catch(e){}
+}
+function onTick(){
+  st.timerSec=Math.max(0,st.timerSec-1);
+  document.querySelectorAll('[data-t="timer"]').forEach(e=>e.textContent=fmt(st.timerSec));
+  if(st.s==='interrupt'){st.interruptLeft--;const e=$('[data-t="int"]');if(e)e.textContent=st.interruptLeft;if(st.interruptLeft<=0){st.interruptLeft=15;go('forwarded')}}
+  if(st.s==='restart'){st.restartLeft--;const e=$('[data-t="rs"]');if(e)e.textContent=st.restartLeft;if(st.restartLeft<=0){st.restartLeft=10;st.toast=null;st.role='host';go('setup')}}
+}
+function go(s){st.s=s;st.sheet=null;if(!['next','restart'].includes(s))st.toast=null;if(s!=='interrupt')st.interruptLeft=15;if(s!=='restart')st.restartLeft=10;if(['setup','person','kitchenInv','prefs','live','restart','stepmap'].includes(s))st.role='host';if(s==='help')st.help=true;render();window.scrollTo(0,0)}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button,[data-a]');if(!b)return;
+  const d=b.dataset;
+  if(d.go){go(d.go);return}
+  if(d.sheet){st.sheet=d.sheet;render();return}
+  if(d.choice){st.choice=d.choice;render();return}
+  if(d.theme){setTheme(d.theme);render();return}
+  if(d.scale){const[k,v]=d.scale.split(':');st.scale[k]=Math.max(.25,st.scale[k]+.25*v);st.toast={msg:'Plan updated',undo:false};render();return}
+  if(d.toast){st.toast={msg:d.toast,undo:!!d.undo};render();return}
+  switch(d.a){
+    case 'join':go(st.choice==='watch'?'watch':'preparing');if(st.choice!=='watch')setTimeout(()=>{if(st.s==='preparing')go('lobby')},1600);break;
+    case 'help':st.help=!st.help;if(st.s==='help'&&!st.help){go('now');return}st.toast={msg:st.help?'Everyone can see you asked for help.':'Help request taken down.',undo:false};render();break;
+    case 'p+1':st.pieces=Math.min(16,st.pieces+1);render();break;
+    case 'p+4':st.pieces=Math.min(16,st.pieces+4);render();break;
+    case 'p-1':st.pieces=Math.max(0,st.pieces-1);render();break;
+    case 'ackDue':go('now');st.toast={msg:'Timer cleared. Take the buns out, then tap Done.',undo:false};render();break;
+    case 'snooze':st.timerSec=120;go('timer');break;
+    case 'ackInt':st.s='now';st.toast={msg:`Your shaping is paused (${16-st.pieces} left). Do the pan now.`,undo:false};render();break;
+    case 'okChange':case 'closeBanner':{const ban=document.querySelector('.banner');if(ban)ban.remove();break}
+    case 'undo':if(st.s==='restart'){st.toast={msg:'Kept cooking. Nothing was cleared.',undo:false};st.s='live';render();break}if(st.s==='next'){st.toast=null;go('now');break}st.toast={msg:'Undone',undo:false};render();break;
+    case 'closeSheetBanner':st.sheet=null;st.s='pieces';render();break;
+    case 'closeToast':st.toast=null;render();break;
+    case 'closeSheet':if(e.target===b||b.tagName==='BUTTON'){if(st.s==='person'){go('setup');break}if(st.s==='menu'){go('now');break}st.sheet=null;render()}break;
+  }
+});
+document.addEventListener('input',e=>{if(e.target.dataset.in==='name'){st.name=e.target.value;const j=$('[data-a="join"]');if(j)j.disabled=!(st.choice&&st.name.trim())}});
+function setTheme(t){if(t==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=t;try{localStorage.setItem('fr-theme',t)}catch(e){}}
+/* ===== Prototype panel (reviewer tool only) ===== */
+function buildPanel(){
+  const p=$('#pp');const cur=document.documentElement.dataset.theme||'auto';
+  p.innerHTML=`<div class="x"><b>PROTOTYPE CONTROLS</b><button style="width:auto" data-p="close">✕</button></div><div class="note">Not part of the design. Jump to any screen/state. ←/→ keys step through.</div>
+  <h4>THEME</h4><div class="thm">${['auto','light','dark'].map(t=>`<button data-p="theme:${t}" class="${cur===t?'on':''}">${t}</button>`).join('')}</div>
+  ${SCREENS.map(([g,xs])=>`<h4>${g.toUpperCase()}</h4>`+xs.map(([k,l])=>`<button data-p="go:${k}" class="${st.s===k?'on':''}">${l}</button>`).join('')).join('')}`;
+}
+$('#pt').onclick=()=>{$('#pp').hidden=false};
+$('#pp').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;e.stopPropagation();const[a,v]=b.dataset.p.split(':');
+  if(a==='close'){$('#pp').hidden=true;return}if(a==='theme'){setTheme(v);buildPanel();return}
+  if(a==='go'){st.toast=null;st.help=false;st.pieces=v==='interrupt'?5:st.pieces;go(v);if(v==='help'){st.help=true;render()}$('#pp').hidden=window.innerWidth<900}});
+const ALL=SCREENS.flatMap(g=>g[1].map(x=>x[0]));
+document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;const i=ALL.indexOf(st.s);if(e.key==='ArrowRight')go(ALL[(i+1)%ALL.length]);if(e.key==='ArrowLeft')go(ALL[(i-1+ALL.length)%ALL.length]);if(e.key==='Escape')$('#pp').hidden=true});
+/* ===== Init from hash: #screen[&clean][&dark|&light] ===== */
+(function(){try{const t=localStorage.getItem('fr-theme');if(t)setTheme(t)}catch(e){}
+ const h=location.hash.slice(1).split('&');if(h.includes('clean'))document.body.classList.add('clean');if(h.includes('dark'))setTheme('dark');if(h.includes('light'))setTheme('light');
+ if(h[0]&&V[h[0]])st.s=h[0];if(st.s==='help')st.help=true;if(['setup','person','kitchenInv','prefs','live','restart','stepmap'].includes(st.s))st.role='host';if(st.s==='lobby'||st.s==='now')st.choice='cook';render()})();
+</script>
+</body>
+</html>
