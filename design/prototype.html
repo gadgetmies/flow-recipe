@@ -353,7 +353,8 @@ function hand(t){
   return '';
 }
 function taskCard(t,o={}){
-  const time=o.time!==undefined?o.time:`<div class="t-time"><b class="num">${t.left}</b><span>left · until ${t.until}</span></div>`;
+  // No countdown or end time on ordinary steps: it adds pressure and isn't needed to do the step.
+  const time=o.time!==undefined?o.time:'';
   return `<section class="task ${DISH[t.dish].cls}" aria-label="Your task now">
     ${dishLine(t.dish)}${o.badge||''}
     <h1 class="t-title">${t.title}</h1>
@@ -425,7 +426,7 @@ V.next=()=>{if(!st.toast)st.toast={msg:'Done: Chop the onions',undo:true};return
 V.blocked=()=>cookScreen({card:taskCard(T.shape,{badge:`<span class="badge wait">${ic('clock')} Waiting</span>`,time:`<div class="t-time"><b>Waiting for Anna</b><span>She’s bringing half the bun dough · expected 18:30</span></div>`,noHand:true}),
   actions:`<button class="btn primary huge" data-go="pieces">${ic('check')}I’ve got the dough</button>`+secRow(stepsBtn),next:nextUp('Put the buns in the oven','18:42')});
 V.pieces=()=>{const p=T.shape.pieces,n=st.pieces,pct=Math.round(n/p.n*100);
-  return cookScreen({card:taskCard(T.shape,{noHand:true,time:'',middle:`<div class="pieces"><span class="count num" aria-live="polite">${n}</span><span class="of">of ${p.n} buns done<br><span class="muted">(buns ${p.from}–${p.to})</span></span></div><div class="pbar" aria-hidden="true"><i style="width:${pct}%"></i></div><div class="t-time"><span>About 8 min left · until 18:42</span></div>`}),
+  return cookScreen({card:taskCard(T.shape,{noHand:true,time:'',middle:`<div class="pieces"><span class="count num" aria-live="polite">${n}</span><span class="of">of ${p.n} buns done<br><span class="muted">(buns ${p.from}–${p.to})</span></span></div><div class="pbar" aria-hidden="true"><i style="width:${pct}%"></i></div>`}),
   actions:`<div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>`+(n>=p.n?doneBtn('All buns done','timer')+secRow(pauseBtn):secRow(`<button class="btn" data-go="timer">${ic('check')}All done</button>`,pauseBtn)),
   next:nextUp('Put the buns in the oven','18:42')})};
 V.timer=()=>cookScreen({timer:timers('run'),card:taskCard(T.wash),actions:doneBtn('Done & handed over','due')+secRow(stepsBtn),next:nextUp('Take the buns out (don’t miss it)','18:59')});
@@ -437,9 +438,9 @@ V.due=()=>V.timer().replace('<div class="screen cook">','<div class="screen cook
  <div class="go"><button class="btn primary" data-a="ackDue">${ic('check')}I’m on it</button><button class="btn quiet" data-a="snooze">Not ready yet: 2 more minutes</button></div></div></div>`;
 V.change=()=>cookScreen({banner:`<div class="banner change" role="status"><h2>${ic('alert')}Your plan changed</h2>
   <p><b>Wash bowl 1</b> moved to <b>18:52</b> (was 18:40), because the oven is running late.</p>
-  <div class="row"><button class="btn" data-a="okChange">OK</button><button class="btn quiet" style="background:transparent;color:inherit" data-sheet="changes">1 more change</button></div></div>`,card:taskCard(T.shape,{noHand:true,time:`<div class="t-time"><b class="num">8 min</b><span>left · until 18:42</span></div>`}),actions:doneBtn('Done','timer')+secRow(pauseBtn,stepsBtn),next:nextUp('Put the buns in the oven','18:42')});
-V.overrun=()=>cookScreen({banner:`<div class="banner info" role="status"><h2>${ic('clock')}Still chopping?</h2><p>No rush — this was planned to end at 18:26. Just tell us when it’s done.</p></div>`,
-  card:taskCard({...T.chop,left:'+3 min',until:'18:26'},{noHand:true,time:`<div class="t-time"><b class="num">3 min</b><span>longer than planned</span></div>`}),actions:doneBtn('Done now')+secRow(`<button class="btn" data-a="closeBanner">Still at it</button>`,stepsBtn),next:nextUp('Shape the buns','18:30')});
+  <div class="row"><button class="btn" data-a="okChange">OK</button><button class="btn quiet" style="background:transparent;color:inherit" data-sheet="changes">1 more change</button></div></div>`,card:taskCard(T.shape,{noHand:true,time:''}),actions:doneBtn('Done','timer')+secRow(pauseBtn,stepsBtn),next:nextUp('Put the buns in the oven','18:42')});
+V.overrun=()=>cookScreen({banner:`<div class="banner info" role="status"><h2>${ic('clock')}Still chopping?</h2><p>No rush. Just tell us when it’s done.</p></div>`,
+  card:taskCard({...T.chop,left:'+3 min',until:'18:26'},{noHand:true,time:''}),actions:doneBtn('Done now')+secRow(`<button class="btn" data-a="closeBanner">Still at it</button>`,stepsBtn),next:nextUp('Shape the buns','18:30')});
 V.interrupt=()=>V.pieces().replace('<div class="screen cook">','<div class="screen cook" aria-hidden="true">')+`<div class="alert int" role="alertdialog" aria-labelledby="ih">
  <div class="inner"><p class="kicker">${ic('alert')} QUICK! CAN YOU?</p>
  <h1 id="ih">Take the onion pan off the heat</h1>
@@ -448,13 +449,13 @@ V.interrupt=()=>V.pieces().replace('<div class="screen cook">','<div class="scre
  <div class="go"><button class="btn primary" data-a="ackInt">${ic('check')}I’m on it</button>
  <button class="btn quiet" data-go="forwarded">I can’t right now</button>
  <p class="ring">${ic('clock')} No answer in <b class="num" data-t="int">${st.interruptLeft}</b> s? Then we ask Anna.</p></div></div></div>`;
-V.forwarded=()=>cookScreen({banner:`<div class="banner info" role="status"><h2>${ic('people')}We asked Anna instead</h2><p>Nothing to do. Carry on with your buns.</p><button class="btn" data-a="closeBanner">OK</button></div>`,card:taskCard(T.shape,{noHand:true,time:`<div class="t-time"><b class="num">8 min</b><span>left · until 18:42</span></div>`}),actions:doneBtn('Done','timer'),next:nextUp('Put the buns in the oven','18:42')});
-V.help=()=>{st.help=true;return cookScreen({banner:`<div class="banner help" role="status"><p>Everyone can see you asked for help.</p><button class="btn" data-a="help">Cancel</button></div>`,card:taskCard(T.shape,{noHand:true,time:`<div class="t-time"><b class="num">8 min</b><span>left · until 18:42</span></div>`}),actions:doneBtn('Done','timer')+secRow(pauseBtn,stepsBtn),next:nextUp('Put the buns in the oven','18:42')})};
+V.forwarded=()=>cookScreen({banner:`<div class="banner info" role="status"><h2>${ic('people')}We asked Anna instead</h2><p>Nothing to do. Carry on with your buns.</p><button class="btn" data-a="closeBanner">OK</button></div>`,card:taskCard(T.shape,{noHand:true,time:''}),actions:doneBtn('Done','timer'),next:nextUp('Put the buns in the oven','18:42')});
+V.help=()=>{st.help=true;return cookScreen({banner:`<div class="banner help" role="status"><p>Everyone can see you asked for help.</p><button class="btn" data-a="help">Cancel</button></div>`,card:taskCard(T.shape,{noHand:true,time:''}),actions:doneBtn('Done','timer')+secRow(pauseBtn,stepsBtn),next:nextUp('Put the buns in the oven','18:42')})};
 V.helpOthers=()=>cookScreen({banner:`<div class="banner help" role="status">${ic('help')}<p>Chloe needs a hand</p><button class="btn" data-a="closeBanner">OK</button></div>`,card:taskCard(T.wash),actions:doneBtn('Done & handed over','due')+secRow(stepsBtn),next:nextUp('Take the buns out (don’t miss it)','18:59')});
 V.offline=()=>cookScreen({banner:`<div class="banner off" role="status"><h2>${ic('wifi')}No connection — trying again…</h2><p>Keep cooking. Your taps are kept and sent when you’re back. Others may not see your updates yet.</p></div>`,card:taskCard(T.chop,{noHand:true}),actions:doneBtn()+secRow(pauseBtn,stepsBtn),next:nextUp('Shape the buns','18:30')});
 V.kitchen=()=>{const t=T.shape,n=st.pieces;return `<div class="screen kitchen cook"><header class="top"><button class="tbtn" data-go="menu">${ic('menu')}Menu</button><div class="clock"><span class="tpill" style="min-height:48px">${ic('clock')}Soup <b class="num" data-t="timer">${fmt(st.timerSec)}</b></span></div><button class="tbtn ${st.help?'help-on':''}" data-a="help">${ic('help')}${st.help?'Help asked':'Ask for help'}</button></header>
  <div class="kgrid"><section class="task ${DISH[t.dish].cls}">${dishLine(t.dish)}<h1 class="t-title">${t.title}</h1><p class="t-key">${t.key}</p><div class="t-meta"><div><span class="lbl">Next:</span> 18:42 Put the buns in the oven</div></div></section>
- <div class="kside"><div class="bigtime"><b class="num">${n} / 16</b><span>buns done · until 18:42</span></div>
+ <div class="kside"><div class="bigtime"><b class="num">${n} / 16</b><span>buns done</span></div>
  <div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>
  <button class="btn" data-go="timer">${ic('check')}All done</button>
  </div></div></div>`};

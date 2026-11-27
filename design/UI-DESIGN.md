@@ -9,8 +9,8 @@ Status: proposal v1. Derived only from `PRODUCT.spec.md`. Companion file: `proto
 | # | Principle | What it means in practice | Goal it serves |
 |---|---|---|---|
 | P1 | **One screen, one job, one big button.** | While cooking, the cook sees one screen: the **Now** screen. It shows the current task as the single focal point and one dominant action (`Done`, `Start now`, `+1`, `I've got it`, `I'm on it`). Everything else is one tap away behind **Menu**. | Streamline cooking; novices |
-| P2 | **Readable from two metres.** | Task title is at least 42 px, time left is at least 38 px, and nothing on the Now screen is smaller than 20 px. Text is near-black on warm white, or warm white on near-black, at 17:1. A dedicated **Kitchen view** (landscape, screen kept on) makes the type larger still. | Distance |
-| P3 | **Say who, what, when, with what. Never say how the plan works.** | Every task answers *what* (title + key line), *when* ("4 min left · until 18:26"), *where/with what* ("Counter · big knife, board 1") and *from/to whom* ("Get from Anna", "Then give to Chloe"). Words like lane, appointment, diagnostics, policy, fairness and dependency never appear (§9). | Streamline; plain language |
+| P2 | **Readable from two metres.** | Task title is at least 42 px, piece counts are at least 38 px, and nothing on the Now screen is smaller than 20 px. Text is near-black on warm white, or warm white on near-black, at 17:1. A dedicated **Kitchen view** (landscape, screen kept on) makes the type larger still. | Distance |
+| P3 | **Say who, what, when, with what. Never say how the plan works.** | Every task answers *what* (title + key line), *when* only where it matters ("starts in 4 min", an on-the-dot moment); ordinary steps show no countdown or end time, which adds pressure without helping, *where/with what* ("Counter · big knife, board 1") and *from/to whom* ("Get from Anna", "Then give to Chloe"). Words like lane, appointment, diagnostics, policy, fairness and dependency never appear (§9). | Streamline; plain language |
 | P4 | **Loudness matches urgency.** | Four alert levels (§7). Each level has its own colour, shape, sound and vibration, so no level is told apart by colour alone. Only the top two levels take over the screen. Each one is cleared with a single large button. | Noisy kitchen |
 | P5 | **Forgive, don't interrogate.** | No "Are you sure?" dialogs. Reports take effect at once and offer **Undo** in a strip at the top of the screen. Destructive host actions (Start over, Remove dish) use a short countdown with Undo. Piece counts can always go down. | Messy hands, novices |
 | P6 | **Big, labelled, still targets.** | Touch targets are at least 56 px, and primary actions are 96–120 px tall and full width. Every icon has a text label. No swipe, long-press or double-tap is ever the only way to do something. Primary actions sit in the bottom half, where a thumb or knuckle can reach them. | Novices, messy hands |
@@ -110,8 +110,8 @@ Every screen supports these shared states:
 | **Working it out** | Draft plan not ready yet | "Working out who does what…" | — | none |
 | **Waiting (draft)** | Calm lobby before start | Greeting · "Waiting for Anna to press Start" · first task preview · your summary · who's here | Plan updated (level 0) · you were moved from "Cook 4" ("You've taken over Cook 4's tasks") · host started over | Invite · Whole plan · Ask for help · Menu |
 | **Let's cook!** | Synchronised start | Full green screen, first task | — | Show my task |
-| **Now: work task** | The core | Dish (colour swatch + name) · **Title** · **time left + until** · hand-off strip (get from / give to) · key instruction · Where · Use · Next strip | Not yet due ("in 4 min · starts 18:30" + **Start now**) · in progress (**Done**) · running long ("Still chopping? No rush…" + Done now / Still at it) · paused elsewhere | Done · Pause (only if the task can be paused) · All steps · Next (→ My list) |
-| **Now: per piece** | Repetitive work | Title · **5 of 16 buns done (buns 17–32)** · progress bar · time left | 0 done · partially done · all done (button becomes full-width **All buns done**) | −1 · **+1** · +4 (the step uses the tool capacity row, e.g. 4 per row) · All done · Pause |
+| **Now: work task** | The core | Dish (colour swatch + name) · **Title** · hand-off strip (get from / give to) · key instruction · Where · Use · Next strip | Not yet due ("in 4 min · starts 18:30" + **Start now**) · in progress (**Done**) · running long ("Still chopping? No rush…" + Done now / Still at it) · paused elsewhere | Done · Pause (only if the task can be paused) · All steps · Next (→ My list) |
+| **Now: per piece** | Repetitive work | Title · **5 of 16 buns done (buns 17–32)** · progress bar | 0 done · partially done · all done (button becomes full-width **All buns done**) | −1 · **+1** · +4 (the step uses the tool capacity row, e.g. 4 per row) · All done · Pause |
 | **Now: waiting for input** | Blocked | "Waiting" badge · **Waiting for Anna** · what and when expected · the task it is for | Input late ("Anna is running 3 min late") | **I've got the dough** (input arrived) |
 | **Now: waiting for a tool** | Blocked on tool | **Waiting for bowl 1** · who has it | — | **It's free now** |
 | **Now: on-the-dot task** | Appointment | Red-outlined "On the dot" badge · title · **countdown mm:ss** to the moment · window ("between 18:59 and 19:00") | Upcoming (≥1 min) · due (level 2 takeover) · overdue ("Now — 1 min over") | I'm on it (acknowledge) → Done |
@@ -144,7 +144,7 @@ On a 390 px phone a horizontal Gantt chart forces tiny blocks and sideways scrol
 |---|---|---|---|
 | Takeover word / countdown ("Now", "0:45") | 58–112 px (`clamp(3.6rem,21vw,7rem)`) | up to 128 px | 900 |
 | Task title | 42–64 px (`clamp(2.6rem,12vw,4rem)`) | 48–90 px | 850 |
-| Time left / piece counter | 38–58 px / 64–104 px | 64–128 px | 850 |
+| Piece counter / alert countdown | 38–58 px / 64–104 px | 64–128 px | 850 |
 | Key instruction | 23–30 px | 26–35 px | 600 |
 | Hand-off, Where/Use, dish name | 21–22 px | 22–24 px | 600–800 |
 | Primary button label | 26–35 px, button height 96 px | 24 px, height 72 px | 700 |
@@ -231,7 +231,7 @@ Green means "go / fine" and red means "act now". Warnings use amber and help use
 ## 9. Copy guidelines
 
 - Write as a friendly person in the kitchen would speak. Use short imperative titles ("Chop the onions"). Say "you" and use first names.
-- Put numbers first, in the form people use: "4 min left", "until 18:26", "5 of 16", "×1¼".
+- Put numbers first, in the form people use: "starts in 4 min", "5 of 16", "×1¼".
 - Always say **why** when the app changes something. Never blame anyone: "because the oven is running late", not "because Anna is late".
 - Lateness is "No rush"; idle time is "Nothing for you right now. Fancy helping Chloe?".
 
