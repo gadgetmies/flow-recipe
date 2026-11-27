@@ -427,7 +427,7 @@ V.blocked=()=>cookScreen({card:taskCard(T.shape,{badge:`<span class="badge wait"
   actions:`<button class="btn primary huge" data-go="pieces">${ic('check')}I’ve got the dough</button>`+secRow(stepsBtn),next:nextUp('Put the buns in the oven','18:42')});
 V.pieces=()=>{const p=T.shape.pieces,n=st.pieces,pct=Math.round(n/p.n*100);
   return cookScreen({card:taskCard(T.shape,{noHand:true,time:'',middle:`<div class="pieces"><span class="count num" aria-live="polite">${n}</span><span class="of">of ${p.n} buns done<br><span class="muted">(buns ${p.from}–${p.to})</span></span></div><div class="pbar" aria-hidden="true"><i style="width:${pct}%"></i></div>`}),
-  actions:`<div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>`+(n>=p.n?doneBtn('All buns done','timer')+secRow(pauseBtn):secRow(`<button class="btn" data-go="timer">${ic('check')}All done</button>`,pauseBtn)),
+  actions:`<p class="lead" style="text-align:center;font-weight:700;color:var(--ink)">Tap as you finish buns (optional)</p><div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1 bun</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>`+(n>=p.n?doneBtn('All buns done','timer')+secRow(pauseBtn):secRow(`<button class="btn" data-go="timer">${ic('check')}All done</button>`,pauseBtn)),
   next:nextUp('Put the buns in the oven','18:42')})};
 V.timer=()=>cookScreen({timer:timers('run'),card:taskCard(T.wash),actions:doneBtn('Done & handed over','due')+secRow(stepsBtn),next:nextUp('Take the buns out (don’t miss it)','18:59')});
 V.due=()=>V.timer().replace('<div class="screen cook">','<div class="screen cook" aria-hidden="true">')+`<div class="alert due" role="alertdialog" aria-labelledby="dh">
@@ -456,7 +456,7 @@ V.offline=()=>cookScreen({banner:`<div class="banner off" role="status"><h2>${ic
 V.kitchen=()=>{const t=T.shape,n=st.pieces;return `<div class="screen kitchen cook"><header class="top"><button class="tbtn" data-go="menu">${ic('menu')}Menu</button><div class="clock"><span class="tpill" style="min-height:48px">${ic('clock')}Soup <b class="num" data-t="timer">${fmt(st.timerSec)}</b></span></div><button class="tbtn ${st.help?'help-on':''}" data-a="help">${ic('help')}${st.help?'Help asked':'Ask for help'}</button></header>
  <div class="kgrid"><section class="task ${DISH[t.dish].cls}">${dishLine(t.dish)}<h1 class="t-title">${t.title}</h1><p class="t-key">${t.key}</p><div class="t-meta"><div><span class="lbl">Next:</span> 18:42 Put the buns in the oven</div></div></section>
  <div class="kside"><div class="bigtime"><b class="num">${n} / 16</b><span>buns done</span></div>
- <div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>
+ <div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1 bun</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>
  <button class="btn" data-go="timer">${ic('check')}All done</button>
  </div></div></div>`};
 V.menu=()=>V.now()+sheet('Menu',`<div class="list">
