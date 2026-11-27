@@ -9,10 +9,10 @@ Status: proposal v1. Derived only from `PRODUCT.spec.md`. Companion file: `proto
 | # | Principle | What it means in practice | Goal it serves |
 |---|---|---|---|
 | P1 | **One screen, one job, one big button.** | While cooking, the cook sees one screen: the **Now** screen. It shows the current task as the single focal point and one dominant action (`Done`, `Start now`, `+1`, `I've got it`, `I'm on it`). Everything else is one tap away behind **Menu**. | Streamline cooking; novices |
-| P2 | **Readable from two metres.** | Task title is at least 42 px, piece counts are at least 38 px, and nothing on the Now screen is smaller than 20 px. Text is near-black on warm white, or warm white on near-black, at 17:1. A dedicated **Kitchen view** (landscape, screen kept on) makes the type larger still. | Distance |
+| P2 | **Readable from two metres.** | Task title is at least 42 px, key counts are at least 38 px, and nothing on the Now screen is smaller than 20 px. Text is near-black on warm white, or warm white on near-black, at 17:1. A dedicated **Kitchen view** (landscape, screen kept on) makes the type larger still. | Distance |
 | P3 | **Say who, what, when, with what. Never say how the plan works.** | Every task answers *what* (title + key line), *when* only where it matters ("starts in 4 min", an on-the-dot moment); ordinary steps show no countdown or end time, which adds pressure without helping, *where/with what* ("Counter · big knife, board 1") and *from/to whom* ("Get from Anna", "Then give to Chloe"). Words like lane, appointment, diagnostics, policy, fairness and dependency never appear (§9). | Streamline; plain language |
 | P4 | **Loudness matches urgency.** | Four alert levels (§7). Each level has its own colour, shape, sound and vibration, so no level is told apart by colour alone. Only the top two levels take over the screen. Each one is cleared with a single large button. | Noisy kitchen |
-| P5 | **Forgive, don't interrogate.** | No "Are you sure?" dialogs. Reports take effect at once and offer **Undo** in a strip at the top of the screen. Destructive host actions (Start over, Remove dish) use a short countdown with Undo. Piece counts can always go down. | Messy hands, novices |
+| P5 | **Forgive, don't interrogate.** | No "Are you sure?" dialogs. Reports take effect at once and offer **Undo** in a strip at the top of the screen. Destructive host actions (Start over, Remove dish) use a short countdown with Undo. | Messy hands, novices |
 | P6 | **Big, labelled, still targets.** | Touch targets are at least 56 px, and primary actions are 96–120 px tall and full width. Every icon has a text label. No swipe, long-press or double-tap is ever the only way to do something. Primary actions sit in the bottom half, where a thumb or knuckle can reach them. | Novices, messy hands |
 | P7 | **Calm by default.** | Warm neutral palette, one green for "go", no red unless something is really urgent. Planned work shows minutes ("about 8 min"), not a ticking stopwatch. Only real timers count seconds. Celebrations are generous; lateness is described kindly ("No rush"). | Relaxed, social |
 | P8 | **Host stuff stays with the host.** | Cooks never see kitchen equipment counts, priority sliders or other people's pace and share. Hosts find them under "optional" or "advanced" sections. Insight views (plan report, step map) sit behind Menu. They are never on the cooking path. | Progressive disclosure |
@@ -111,7 +111,7 @@ Every screen supports these shared states:
 | **Waiting (draft)** | Calm lobby before start | Greeting · "Waiting for Anna to press Start" · first task preview · your summary · who's here | Plan updated (level 0) · you were moved from "Cook 4" ("You've taken over Cook 4's tasks") · host started over | Invite · Whole plan · Ask for help · Menu |
 | **Let's cook!** | Synchronised start | Full green screen, first task | — | Show my task |
 | **Now: work task** | The core | Dish (colour swatch + name) · **Title** · hand-off strip (get from / give to) · key instruction · Where · Use · Next strip | Not yet due ("in 4 min · starts 18:30" + **Start now**) · in progress (**Done**) · running long ("Still chopping? No rush…" + Done now / Still at it) · paused elsewhere | Done · Pause (only if the task can be paused) · All steps · Next (→ My list) |
-| **Now: per piece** | Repetitive work | Title · **5 of 16 buns done (buns 17–32)** · progress bar | 0 done · partially done · all done (button becomes full-width **All buns done**) | −1 · **+1** · +4 (the step uses the tool capacity row, e.g. 4 per row) · All done · Pause |
+| **Now: filling a sheet** | Repetitive work | Title · **16 buns onto baking sheet 2 (4 rows of 4)** · key line. No per-piece counting: tracking single buns is extra work with no benefit. The meaningful milestone is a full carrier (sheet, tray), because that is what unblocks the next step (into the oven). Follow-ups such as brushing run off the sheet, not off a bun count. A task covering several sheets shows one **Sheet N is full** action per sheet, in order. | sheet in progress · sheet full | **Sheet 2 is full** · Pause · All steps |
 | **Now: waiting for input** | Blocked | "Waiting" badge · **Waiting for Anna** · what and when expected · the task it is for | Input late ("Anna is running 3 min late") | **I've got the dough** (input arrived) |
 | **Now: waiting for a tool** | Blocked on tool | **Waiting for bowl 1** · who has it | — | **It's free now** |
 | **Now: on-the-dot task** | Appointment | Red-outlined "On the dot" badge · title · **countdown mm:ss** to the moment · window ("between 18:59 and 19:00") | Upcoming (≥1 min) · due (level 2 takeover) · overdue ("Now — 1 min over") | I'm on it (acknowledge) → Done |
@@ -120,7 +120,7 @@ Every screen supports these shared states:
 | **Timers row** | Waiting phases | Pills above the task: "Buns in oven **12:40**". Shown from 30 min before the end, or once the task has started. Up to 2 side by side. | Running · last minute (amber outline) · due (solid amber "take out now") | Tap → that timer's task (sheet) · clear finished timer |
 | **Menu** (sheet) | Everything else | My list · Whole plan · Kitchen view · Shopping list · Invite · Me & display · Host controls (host only) | — | — |
 | **My list** | Own lane | Every task: time, dish swatch + name, title, "on the dot" marker, Done/Now badges | — | Back · tap → details |
-| **Kitchen view** | At-a-distance mode | Landscape. Left: dish, title, key line, next. Right: giant time or piece counter, primary action(s). Timer pill in the top bar centre. | Same as Now | Same as Now |
+| **Kitchen view** | At-a-distance mode | Landscape. Left: dish, title, key line, next. Right: the giant key fact (e.g. 16 buns onto sheet 2) and the primary action. Timer pill in the top bar centre. | Same as Now | Same as Now |
 | **Me & display** (sheet) | Own profile and settings | Name · Cooking / Just watching · Display Auto/Light/Dark · Sounds and vibration · Keep screen on · Text size (follows the system, plus a "Larger" option) · More about me (pace, how much, can use) | — | — |
 | **Your part is done** | Personal finish | "Nice work, Ben!" · dish status | — | See how others are doing |
 | **Dinner is ready!** | Group finish | Celebration · actual ready time per dish · thanks by name | — | How it went · Host: cook this again / start over |
@@ -144,7 +144,7 @@ On a 390 px phone a horizontal Gantt chart forces tiny blocks and sideways scrol
 |---|---|---|---|
 | Takeover word / countdown ("Now", "0:45") | 58–112 px (`clamp(3.6rem,21vw,7rem)`) | up to 128 px | 900 |
 | Task title | 42–64 px (`clamp(2.6rem,12vw,4rem)`) | 48–90 px | 850 |
-| Piece counter / alert countdown | 38–58 px / 64–104 px | 64–128 px | 850 |
+| Key count / alert countdown | 38–58 px / 64–104 px | 64–128 px | 850 |
 | Key instruction | 23–30 px | 26–35 px | 600 |
 | Hand-off, Where/Use, dish name | 21–22 px | 22–24 px | 600–800 |
 | Primary button label | 26–35 px, button height 96 px | 24 px, height 72 px | 700 |
@@ -340,7 +340,7 @@ Green means "go / fine" and red means "act now". Warnings use amber and help use
 | §8.2 Contents: title, instruction, dish, planned times/window, status, station, tools, pieces, inputs, outputs, timer, urgency, pausability, blocked reason | Cook | Task card fields (dish, title, time, hand-off, key line, Where, Use), All steps sheet (full text, planned times, can stop halfway?), Pause shown only when pausable | 5, 6, 8, 9, "All steps" |
 | §8.3 Current & next | Cook | Now + Next strip + My list | 5, 21 |
 | §8.4 Started | Cook | "Start now" (tasks not yet due or with a timer; otherwise Done infers start) | 7 |
-| §8.4 Done / Paused / Resumed / Pieces / Acknowledged / Input arrived | Cook | Done · Pause · "Finish: …" + Start · −1/+1/+4 · I'm on it · I've got the dough / It's free now | 5–9, 11, 14 |
+| §8.4 Done / Paused / Resumed / Pieces / Acknowledged / Input arrived | Cook | Done · Pause · "Finish: …" + Start · Sheet N is full (per-piece counts are not asked for; a full sheet is reported as the task's progress) · I'm on it · I've got the dough / It's free now | 5–9, 11, 14 |
 | §8.5 Cook finished / all finished | Cook / all | Your part is done / Dinner is ready! | 22, 23 |
 | §9 Re-plan, stability | System | Invisible; only effects shown | — |
 | §9 Running long flag | Cook | "Still chopping?" level 1 | 13 |
@@ -381,3 +381,4 @@ Green means "go / fine" and red means "act now". Warnings use amber and help use
     - No defined behaviour when the host leaves or goes offline mid-session (who can restart?).
     - No way to transfer the host role.
     - The meaning of "how far apart the portions of the dish finish" needs a plain label. The design uses "Portions finish within N min".
+    - Progress on repetitive work: the spec lets cooks report a count of pieces done. The design asks only for whole carriers ("Sheet 2 is full"), since that is what unblocks the next step. The spec should allow progress per carrier (or batch) and drop per-piece counting from the cook's view.

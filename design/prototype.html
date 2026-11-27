@@ -108,8 +108,6 @@ h1,h2,h3,p{margin:0}
 .pieces .of{font-size:1.5rem;font-weight:700;color:var(--ink-2);line-height:1.2}
 .pbar{height:16px;border-radius:999px;background:var(--surface-2);overflow:hidden;border:2px solid var(--line);margin-bottom:12px}
 .pbar i{display:block;height:100%;background:var(--accent)}
-.prow{display:grid;grid-template-columns:1fr 2fr 1fr;gap:10px}
-.prow .btn{min-height:84px;font-size:1.8rem}
 /* ===== Banners ===== */
 .banner{border-radius:20px;padding:16px;margin-bottom:12px;display:flex;flex-direction:column;gap:10px}
 .banner h2{font-size:1.45rem;font-weight:850;display:flex;gap:10px;align-items:center}
@@ -239,7 +237,6 @@ input[type=range]{width:100%;height:44px;accent-color:var(--accent)}
 .qr{width:220px;height:220px;background:#fff;padding:10px;border-radius:16px;margin:0 auto;display:block}
 /* ===== Kitchen (landscape) layout ===== */
 .kitchen{max-width:none;padding:0 24px 12px;height:100vh;height:100dvh;min-height:0}
-.kitchen .prow .btn{min-height:72px}
 .kitchen .kside .btn{min-height:60px}
 .kitchen .kgrid{display:grid;grid-template-columns:1.35fr 1fr;gap:20px;flex:1;min-height:0}
 .kitchen .task{display:flex;flex-direction:column}
@@ -314,7 +311,7 @@ const ic=n=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${I[n]||''}<
 const DISH={buns:{name:'Soft buns',cls:'k-buns'},soup:{name:'Tomato soup',cls:'k-soup'},clean:{name:'Cleaning up',cls:'k-clean'}};
 const T={
  chop:{dish:'soup',title:'Chop the onions',key:'Peel and finely chop 2 onions (300 g) and 3 garlic cloves.',full:['Peel 2 onions (300 g in total).','Cut in half, then chop finely.','Peel 3 garlic cloves and chop finely.','Put both in bowl 2.'],at:'Counter',use:'Big knife · board 1 · bowl 2',left:'4 min',until:'18:26',give:{to:'Chloe',what:'chopped onion & garlic',by:'18:28',where:'at the hob'}},
- shape:{dish:'buns',title:'Shape the buns',key:'Roll each piece into a tight ball. Put them on baking sheet 2.',at:'Counter',use:'Baking sheet 2 · scale',left:'12 min',until:'18:42',pieces:{from:17,to:32,n:16},get:{from:'Anna',what:'half the bun dough',by:'18:30'}},
+ shape:{dish:'buns',title:'Shape the buns',key:'Roll each piece into a tight ball. Put them on baking sheet 2.',at:'Counter',use:'Baking sheet 2 · scale',left:'12 min',until:'18:42',get:{from:'Anna',what:'half the bun dough',by:'18:30'}},
  oven:{dish:'buns',title:'Put the buns in the oven',key:'Slide baking sheet 2 onto the middle shelf. Oven is at 200 °C.',at:'Oven',use:'Oven gloves · baking sheet 2',left:'2 min',until:'18:44',timer:'15 min'},
  wash:{dish:'clean',title:'Wash bowl 1',key:'Wash and dry the big mixing bowl. Chloe needs it next.',at:'Sink',use:'Bowl 1',left:'3 min',until:'18:55',give:{to:'Chloe',what:'clean bowl 1',by:'18:56',where:'at the counter'}},
  stir:{dish:'soup',title:'Stir the soup',key:'Give it a good stir from the bottom. Lid back on.',at:'Hob',use:'Wooden spoon',left:'1 min',until:'19:02'},
@@ -326,11 +323,11 @@ const LANE=[
 const PEOPLE=[{n:'Anna',tag:'Host · cooking',st:'on'},{n:'Ben',tag:'You · cooking',st:'on'},{n:'Chloe',tag:'Cooking',st:'on'},{n:'Dev',tag:'Watching',st:'offl'}];
 /* ===== State ===== */
 const SCREENS=[
- ['Cook',[['join','1 Join'],['preparing','2 Plan being prepared'],['lobby','3 Waiting (draft)'],['starting','4 Host starts: "Let’s cook"'],['now','5 Current task (distance)'],['handoff','6 Hand-off: give to'],['next','7 After Done: next + undo'],['blocked','8 Waiting for an input'],['pieces','9 Per-piece progress'],['timer','10 Timer running'],['due','11 Timer finished'],['change','12 Plan-change notice'],['overrun','13 “Still chopping?”'],['interrupt','14 Interrupt (full)'],['forwarded','15 Interrupt passed on'],['help','16 I asked for help'],['helpOthers','17 Someone needs help'],['offline','18 Offline / error'],['kitchen','19 Kitchen view (landscape)'],['menu','20 Menu'],['mylist','21 My list'],['partDone','22 My part is done'],['allDone','23 Everything ready']]],
+ ['Cook',[['join','1 Join'],['preparing','2 Plan being prepared'],['lobby','3 Waiting (draft)'],['starting','4 Host starts: "Let’s cook"'],['now','5 Current task (distance)'],['handoff','6 Hand-off: give to'],['next','7 After Done: next + undo'],['blocked','8 Waiting for an input'],['pieces','9 Filling a baking sheet'],['timer','10 Timer running'],['due','11 Timer finished'],['change','12 Plan-change notice'],['overrun','13 “Still chopping?”'],['interrupt','14 Interrupt (full)'],['forwarded','15 Interrupt passed on'],['help','16 I asked for help'],['helpOthers','17 Someone needs help'],['offline','18 Offline / error'],['kitchen','19 Kitchen view (landscape)'],['menu','20 Menu'],['mylist','21 My list'],['partDone','22 My part is done'],['allDone','23 Everything ready']]],
  ['Host',[['setup','H1 Setup (draft)'],['person','H2 Person details'],['kitchenInv','H3 Kitchen equipment'],['prefs','H4 How we cook'],['invite','H5 Invite (QR)'],['plan','H6 Plan: dishes'],['planTl','H7 Plan: who does what'],['planNotes','H8 Plan: notes'],['shopping','H9 Shopping list'],['stepmap','H10 Step map (host)'],['live','H11 Host: live overview'],['restart','H12 Start over (undo)']]],
  ['Watcher',[['watch','W1 Watching']]]
 ];
-const st={s:'join',name:'Ben',choice:null,pieces:5,help:false,toast:null,interruptLeft:15,timerSec:12*60+40,dueSec:0,tab:'dishes',scale:{buns:1,soup:1},role:'cook',restartLeft:10};
+const st={s:'join',name:'Ben',choice:null,help:false,toast:null,interruptLeft:15,timerSec:12*60+40,dueSec:0,tab:'dishes',scale:{buns:1,soup:1},role:'cook',restartLeft:10};
 let tick=null;
 const $=s=>document.querySelector(s);
 /* ===== Building blocks ===== */
@@ -425,10 +422,10 @@ V.handoff=()=>cookScreen({card:taskCard({...T.chop,left:'1 min',until:'18:26'}),
 V.next=()=>{if(!st.toast)st.toast={msg:'Done: Chop the onions',undo:true};return cookScreen({card:taskCard(T.shape,{time:`<div class="t-time"><b class="num">in 4 min</b><span>starts 18:30 · about 12 min</span></div>`}),actions:`<button class="btn primary huge" data-go="pieces">${ic('arrow')}Start now</button>`+secRow(stepsBtn),next:nextUp('Put the buns in the oven','18:42')})};
 V.blocked=()=>cookScreen({card:taskCard(T.shape,{badge:`<span class="badge wait">${ic('clock')} Waiting</span>`,time:`<div class="t-time"><b>Waiting for Anna</b><span>She’s bringing half the bun dough · expected 18:30</span></div>`,noHand:true}),
   actions:`<button class="btn primary huge" data-go="pieces">${ic('check')}I’ve got the dough</button>`+secRow(stepsBtn),next:nextUp('Put the buns in the oven','18:42')});
-V.pieces=()=>{const p=T.shape.pieces,n=st.pieces,pct=Math.round(n/p.n*100);
-  return cookScreen({card:taskCard(T.shape,{noHand:true,time:'',middle:`<div class="pieces"><span class="count num" aria-live="polite">${n}</span><span class="of">of ${p.n} buns done<br><span class="muted">(buns ${p.from}–${p.to})</span></span></div><div class="pbar" aria-hidden="true"><i style="width:${pct}%"></i></div>`}),
-  actions:`<p class="lead" style="text-align:center;font-weight:700;color:var(--ink)">Tap as you finish buns (optional)</p><div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1 bun</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>`+(n>=p.n?doneBtn('All buns done','timer')+secRow(pauseBtn):secRow(`<button class="btn" data-go="timer">${ic('check')}All done</button>`,pauseBtn)),
-  next:nextUp('Put the buns in the oven','18:42')})};
+// No per-bun counting: the sheet is the meaningful unit. Marking it full is what unblocks the oven step.
+V.pieces=()=>cookScreen({card:taskCard(T.shape,{noHand:true,time:'',middle:`<div class="pieces"><span class="count num">16</span><span class="of">buns onto<br>baking sheet 2<br><span class="muted">4 rows of 4</span></span></div>`}),
+  actions:doneBtn('Sheet 2 is full','timer')+secRow(pauseBtn,stepsBtn),
+  next:nextUp('Put the buns in the oven','18:42')});
 V.timer=()=>cookScreen({timer:timers('run'),card:taskCard(T.wash),actions:doneBtn('Done & handed over','due')+secRow(stepsBtn),next:nextUp('Take the buns out (don’t miss it)','18:59')});
 V.due=()=>V.timer().replace('<div class="screen cook">','<div class="screen cook" aria-hidden="true">')+`<div class="alert due" role="alertdialog" aria-labelledby="dh">
  <div class="inner"><p class="kicker">${ic('bell')} TIME’S UP</p><h1 id="dh">Take the buns out of the oven</h1>
@@ -445,7 +442,7 @@ V.interrupt=()=>V.pieces().replace('<div class="screen cook">','<div class="scre
  <div class="inner"><p class="kicker">${ic('alert')} QUICK! CAN YOU?</p>
  <h1 id="ih">Take the onion pan off the heat</h1>
  <p class="big num" aria-label="in 45 seconds"><span style="font-size:.4em">in </span>0:45</p>
- <div class="card">Tomato soup · back left ring → slide onto a cold ring. Chloe is busy.<br>${ic('pause')} Your shaping pauses (<b>${16-st.pieces} buns left</b>).</div>
+ <div class="card">Tomato soup · back left ring → slide onto a cold ring. Chloe is busy.<br>${ic('pause')} Your bun shaping pauses. Finish sheet 2 afterwards.</div>
  <div class="go"><button class="btn primary" data-a="ackInt">${ic('check')}I’m on it</button>
  <button class="btn quiet" data-go="forwarded">I can’t right now</button>
  <p class="ring">${ic('clock')} No answer in <b class="num" data-t="int">${st.interruptLeft}</b> s? Then we ask Anna.</p></div></div></div>`;
@@ -453,11 +450,10 @@ V.forwarded=()=>cookScreen({banner:`<div class="banner info" role="status"><h2>$
 V.help=()=>{st.help=true;return cookScreen({banner:`<div class="banner help" role="status"><p>Everyone can see you asked for help.</p><button class="btn" data-a="help">Cancel</button></div>`,card:taskCard(T.shape,{noHand:true,time:''}),actions:doneBtn('Done','timer')+secRow(pauseBtn,stepsBtn),next:nextUp('Put the buns in the oven','18:42')})};
 V.helpOthers=()=>cookScreen({banner:`<div class="banner help" role="status">${ic('help')}<p>Chloe needs a hand</p><button class="btn" data-a="closeBanner">OK</button></div>`,card:taskCard(T.wash),actions:doneBtn('Done & handed over','due')+secRow(stepsBtn),next:nextUp('Take the buns out (don’t miss it)','18:59')});
 V.offline=()=>cookScreen({banner:`<div class="banner off" role="status"><h2>${ic('wifi')}No connection — trying again…</h2><p>Keep cooking. Your taps are kept and sent when you’re back. Others may not see your updates yet.</p></div>`,card:taskCard(T.chop,{noHand:true}),actions:doneBtn()+secRow(pauseBtn,stepsBtn),next:nextUp('Shape the buns','18:30')});
-V.kitchen=()=>{const t=T.shape,n=st.pieces;return `<div class="screen kitchen cook"><header class="top"><button class="tbtn" data-go="menu">${ic('menu')}Menu</button><div class="clock"><span class="tpill" style="min-height:48px">${ic('clock')}Soup <b class="num" data-t="timer">${fmt(st.timerSec)}</b></span></div><button class="tbtn ${st.help?'help-on':''}" data-a="help">${ic('help')}${st.help?'Help asked':'Ask for help'}</button></header>
+V.kitchen=()=>{const t=T.shape;return `<div class="screen kitchen cook"><header class="top"><button class="tbtn" data-go="menu">${ic('menu')}Menu</button><div class="clock"><span class="tpill" style="min-height:48px">${ic('clock')}Soup <b class="num" data-t="timer">${fmt(st.timerSec)}</b></span></div><button class="tbtn ${st.help?'help-on':''}" data-a="help">${ic('help')}${st.help?'Help asked':'Ask for help'}</button></header>
  <div class="kgrid"><section class="task ${DISH[t.dish].cls}">${dishLine(t.dish)}<h1 class="t-title">${t.title}</h1><p class="t-key">${t.key}</p><div class="t-meta"><div><span class="lbl">Next:</span> 18:42 Put the buns in the oven</div></div></section>
- <div class="kside"><div class="bigtime"><b class="num">${n} / 16</b><span>buns done</span></div>
- <div class="prow"><button class="btn" data-a="p-1" aria-label="One less">−1</button><button class="btn primary" data-a="p+1" aria-label="One more done">+1 bun</button><button class="btn" data-a="p+4" aria-label="Four more done">+4</button></div>
- <button class="btn" data-go="timer">${ic('check')}All done</button>
+ <div class="kside"><div class="bigtime"><b class="num">16</b><span>buns onto sheet 2 · 4 rows of 4</span></div>
+ <button class="btn primary" style="min-height:76px;font-size:1.6rem" data-go="timer">${ic('check')}Sheet 2 is full</button>
  </div></div></div>`};
 V.menu=()=>V.now()+sheet('Menu',`<div class="list">
  <button class="item" data-go="mylist">${ic('list')}<div class="grow2">My list<small>All my tasks, with times</small></div></button>
@@ -608,12 +604,9 @@ document.addEventListener('click',e=>{
   switch(d.a){
     case 'join':go(st.choice==='watch'?'watch':'preparing');if(st.choice!=='watch')setTimeout(()=>{if(st.s==='preparing')go('lobby')},1600);break;
     case 'help':st.help=!st.help;if(st.s==='help'&&!st.help){go('now');return}st.toast={msg:st.help?'Everyone can see you asked for help.':'Help request taken down.',undo:false};render();break;
-    case 'p+1':st.pieces=Math.min(16,st.pieces+1);render();break;
-    case 'p+4':st.pieces=Math.min(16,st.pieces+4);render();break;
-    case 'p-1':st.pieces=Math.max(0,st.pieces-1);render();break;
     case 'ackDue':go('now');st.toast={msg:'Timer cleared. Take the buns out, then tap Done.',undo:false};render();break;
     case 'snooze':st.timerSec=120;go('timer');break;
-    case 'ackInt':st.s='now';st.toast={msg:`Your shaping is paused (${16-st.pieces} left). Do the pan now.`,undo:false};render();break;
+    case 'ackInt':st.s='now';st.toast={msg:'Bun shaping paused. Do the pan now, then finish sheet 2.',undo:false};render();break;
     case 'okChange':case 'closeBanner':{const ban=document.querySelector('.banner');if(ban)ban.remove();break}
     case 'undo':if(st.s==='restart'){st.toast={msg:'Kept cooking. Nothing was cleared.',undo:false};st.s='live';render();break}if(st.s==='next'){st.toast=null;go('now');break}st.toast={msg:'Undone',undo:false};render();break;
     case 'closeSheetBanner':st.sheet=null;st.s='pieces';render();break;
@@ -633,7 +626,7 @@ function buildPanel(){
 $('#pt').onclick=()=>{$('#pp').hidden=false};
 $('#pp').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;e.stopPropagation();const[a,v]=b.dataset.p.split(':');
   if(a==='close'){$('#pp').hidden=true;return}if(a==='theme'){setTheme(v);buildPanel();return}
-  if(a==='go'){st.toast=null;st.help=false;st.pieces=v==='interrupt'?5:st.pieces;go(v);if(v==='help'){st.help=true;render()}$('#pp').hidden=window.innerWidth<900}});
+  if(a==='go'){st.toast=null;st.help=false;go(v);if(v==='help'){st.help=true;render()}$('#pp').hidden=window.innerWidth<900}});
 const ALL=SCREENS.flatMap(g=>g[1].map(x=>x[0]));
 document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;const i=ALL.indexOf(st.s);if(e.key==='ArrowRight')go(ALL[(i+1)%ALL.length]);if(e.key==='ArrowLeft')go(ALL[(i-1+ALL.length)%ALL.length]);if(e.key==='Escape')$('#pp').hidden=true});
 /* ===== Init from hash: #screen[&clean][&dark|&light] ===== */
