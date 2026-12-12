@@ -10,8 +10,9 @@ import { switchSeconds, assignmentCost } from './cost.js'
 import { tightenForHold } from './windows.js'
 
 const INF = Number.POSITIVE_INFINITY
-const MEASURING_OPS = new Set(['measure', 'gather'])
-function isMeasuringTask(task) { return !!task && MEASURING_OPS.has(task.operation) }
+// Gathering (taking ingredients out) and measuring are separate activities: one person can gather while another measures.
+function isMeasuringTask(task) { return !!task && task.operation === 'measure' }
+function isGatheringTask(task) { return !!task && task.operation === 'gather' }
 const URGENCY_RANK = { critical: 0, timed: 1, relaxed: 2 }
 const APPOINTMENT_MAX_ACTIVE = 180
 
@@ -144,7 +145,7 @@ export function dispatch(graph, session, windows, opts = {}) {
 
   function contextOf(task) {
     const c = task.context || {}
-    return { dish: c.dish || task.dishId, station: c.station || 'counter', tool: c.tool || null, task: task.id, soil: task.tools?.some((x) => x.soil === 'wash') ? 'wash' : null, activity: isMeasuringTask(task) ? 'measure' : null }
+    return { dish: c.dish || task.dishId, station: c.station || 'counter', tool: c.tool || null, task: task.id, soil: task.tools?.some((x) => x.soil === 'wash') ? 'wash' : null, activity: isMeasuringTask(task) ? 'measure' : isGatheringTask(task) ? 'gather' : null }
   }
 
   // ---- measuring ownership (spec §5.5): one measurer; sharing only a whole dish, and only for fairness ----
@@ -227,7 +228,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     const u = r.task.completion ? URGENCY_RANK[r.task.completion.urgency] ?? 2 : 2
     const anchoredBoost = r.window.anchored ? 0 : 1
     // mise en place: gathering and measuring of shelf-stable ingredients comes first
-    const mise = policy.miseEnPlace && isMeasuringTask(r.task) && !r.window.anchored ? 0 : 1
+    const mise = policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task)) && !r.window.anchored ? 0 : 1
     return [r.fixedStart !== null ? 0 : r.isCleaning ? 1 : 2, mise, u, r.window.LS + (priorityOffsets[r.id] || 0), anchoredBoost, -(r.task.tedium || 1), r.id]
   }
   function cmpKey(a, b) {

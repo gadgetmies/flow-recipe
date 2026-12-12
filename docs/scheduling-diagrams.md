@@ -464,7 +464,8 @@ flowchart LR
   sum --> cost(["cost"])
 ```
 
-Switching time (policy `switchMatrix`, seconds): same task 0; measuring after measuring for any dish 10; same dish,
+Switching time (policy `switchMatrix`, seconds): same task 0; measuring after measuring, or gathering after
+gathering, for any dish 10; same dish,
 station and tool 10; otherwise 10 plus 15 (same dish, same station), 30 (same dish, other station) or 60 (other dish),
 plus 30 right after cleaning.
 
@@ -922,8 +923,9 @@ gantt
 
 ### D36. Mise en place: buns and a negroni for two cooks
 
-From the real plan with mise en place on. Ada gathers the pantry items and measures shelf-stable ingredients for both
-dishes. Fridge and freezer items come out just before use: milk at 16:31 for the buns, vermouth at 17:40 and ice at
+From the real plan with mise en place on. Gathering and measuring are separate activities: Bea fetches the pantry
+items for both dishes while Ada takes the buns' fridge items out and starts measuring, and Ada then measures for both
+dishes. Fridge and freezer items come out just before use: milk at 16:24 for the buns, vermouth at 17:40 and ice at
 17:51 and 17:59 for the negroni served at 18:10.
 
 ```mermaid
@@ -932,24 +934,25 @@ gantt
   dateFormat HH:mm
   axisFormat %H:%M
   section Ada
-  gather pantry, both dishes   :a1, 16:22, 2m
-  measure sugar, flour, cardamom :a2, 16:24, 3m
-  measure bitters, Campari, rum :a3, 16:27, 4m
-  gather from fridge (buns)    :crit, a4, 16:31, 1m
-  measure milk, yeast, eggs, butter :a5, 16:32, 6m
-  roll buns                    :a6, 17:05, 16m
-  stir and strain negroni      :a7, 17:59, 2m
+  gather from fridge (buns)    :crit, a1, 16:24, 1m
+  measure milk, cardamom, flour, sugar :a2, 16:26, 4m
+  measure rum, bitters, Campari :a3, 16:30, 4m
+  measure yeast, dissolve yeast :a4, 16:34, 3m
+  measure eggs and butter, beat egg :a5, 16:38, 4m
+  split dough, place on sheets :a6, 17:05, 20m
+  gather from fridge (negroni) :crit, a7, 17:40, 1m
+  measure vermouth             :a8, 17:41, 1m
+  gather ice cubes             :crit, a9, 17:51, 1m
+  fill glass, build drink      :a10, 17:52, 2m
+  gather large ice cube        :crit, a11, 17:59, 1m
   section Bea
-  line sheets                  :b1, 16:22, 4m
-  peel orange                  :b2, 16:27, 2m
-  heat milk to knead in butter :b3, 16:35, 8m
-  split dough, place on sheets :b4, 17:04, 24m
-  gather from fridge (negroni) :crit, b5, 17:40, 1m
-  measure vermouth             :b6, 17:41, 1m
-  gather ice cubes             :crit, b7, 17:51, 1m
-  fill glass, build drink      :b8, 17:52, 2m
-  gather large ice cube        :crit, b9, 17:59, 1m
-  garnish                      :b10, 18:06, 3m
+  gather pantry, both dishes   :b1, 16:24, 2m
+  line sheets                  :b2, 16:27, 3m
+  peel orange                  :b3, 16:34, 2m
+  mix and knead dough          :b4, 16:40, 3m
+  roll buns                    :b5, 17:06, 16m
+  stir negroni                 :b6, 17:59, 1m
+  garnish                      :b7, 18:06, 3m
 ```
 
 Without mise en place there are no gathering steps; measuring still goes to one person per dish and perishable

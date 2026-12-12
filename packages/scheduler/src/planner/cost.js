@@ -1,8 +1,13 @@
 // Switching cost (spec §3.7) and assignment cost (spec §5.5 step 4c).
 
-/** True for the measuring activity (gathering and measuring ingredients, for any dish). */
+/** True for the measuring activity (measuring ingredients, for any dish). Gathering is a separate activity. */
 export function isMeasuringContext(c) {
   return !!c && c.activity === 'measure'
+}
+
+/** True when both contexts are the same dish-independent activity (measuring, or gathering). */
+function sameActivity(a, b) {
+  return !!a && !!b && !!a.activity && a.activity === b.activity
 }
 
 /** Setup seconds for a participant moving from context a to context b. */
@@ -10,8 +15,9 @@ export function switchSeconds(a, b, matrix) {
   if (!b) return 0
   if (!a) return matrix.any
   if (a.task && a.task === b.task) return matrix.sameContext
-  // measuring for one dish after another is one continuous activity: no dish-switch penalty (spec §3.7)
-  if (isMeasuringContext(a) && isMeasuringContext(b)) return matrix.measuring ?? matrix.any
+  // measuring for one dish after another, or gathering for one dish after another, is one continuous activity: no
+  // dish-switch penalty (spec §3.7)
+  if (sameActivity(a, b)) return matrix.measuring ?? matrix.any
   // same dish, station and tool: only reading the next instruction
   if (a.dish === b.dish && a.station === b.station && (a.tool || null) === (b.tool || null)) return matrix.any
   let s = matrix.any
@@ -25,7 +31,7 @@ export function switchSeconds(a, b, matrix) {
 /** True when two contexts count as the same for the switch count in the objective. */
 export function sameContext(a, b) {
   if (!a || !b) return false
-  if (isMeasuringContext(a) && isMeasuringContext(b)) return true
+  if (sameActivity(a, b)) return true
   return a.dish === b.dish && a.station === b.station && (a.tool || null) === (b.tool || null)
 }
 

@@ -238,7 +238,8 @@ Interrupts are a runtime mechanism (§6.3) for when the plan drifts.
 |---|---|
 | same context (next unit, next stage on the same output) | 0 |
 | same dish, station and tool, next step (flour, then sugar on the same scale) | +10 s (read the instruction only) |
-| measuring, then measuring again, for any dish | +10 s: gathering and measuring ingredients is one activity |
+| measuring, then measuring again, for any dish | +10 s: measuring ingredients is one activity |
+| gathering, then gathering again, for any dish | +10 s: taking ingredients out is one activity |
 | same dish, same station, different output | 15 s |
 | same dish, different station | 30 s |
 | different dish | 60 s |
@@ -286,8 +287,8 @@ expresses release points: a `<tool ref>` listed in a task's `<outputs>` means th
 ### 3.10 Measuring and mise en place
 
 Measuring is best done by one person in one run: the scale, the containers and the counter space stay with them, and
-nobody waits for the scale or has to find what the other already weighed. The planner treats gathering and measuring
-as one activity, for any dish, and applies three rules:
+nobody waits for the scale or has to find what the other already weighed. The planner treats measuring as one
+activity, for any dish, and applies three rules:
 
 - **No dish-switch penalty inside measuring.** Measuring for the buns and then for the soup costs only the instruction
   read (§3.7), so one person taking care of all the measuring is not penalised.
@@ -323,6 +324,8 @@ freezer ingredient gets that hold, so it is anchored close to its use instead of
   keep for less than the lead, such as ice, get one step each, right before their use.
 - Because measuring everything first lengthens the start, a derived start time moves earlier when a dish would
   otherwise be late (`START_EARLIER` diagnostic); a start fixed by the host is never moved.
+- Gathering is its own activity, separate from measuring. It has no measuring owner, so one person can take
+  ingredients out while another measures, and gathering for several dishes in a row costs only the instruction read.
 
 ---
 

@@ -14,7 +14,7 @@
 import { toSeconds } from '../units.js'
 
 export const DEFAULT_STORAGE_HOLD_SECONDS = Object.freeze({ fridge: 3600, freezer: 600 })
-export const MEASURING_OPERATIONS = new Set(['measure', 'gather'])
+export const MEASURING_OPERATIONS = new Set(['measure'])
 export const MISE_CONTEXT_DISH = 'mise-en-place'
 
 /** Where an ingredient is kept and how long it may stay out (seconds; Infinity for the pantry). */
