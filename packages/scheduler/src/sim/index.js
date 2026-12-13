@@ -73,29 +73,55 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
   for (const lane of state.plan.lanes) sims.set(lane.participantId, { current: null, delayUntil: 0, paused: null })
 
   const itemsDone = () => state.plan.lanes.every((l) => l.items.filter((it) => WORK_KINDS.has(it.kind)).every((it) => it.status === 'done'))
-  // Streaming hand-offs (spec §3.4): a consumer may start once its producer has started (buns go on the sheet while
-  // the rest are still being rolled) and finishes no earlier than the producer plus the lag.
-  const streams = new Map() // consumer taskId → Map(producer taskId → ffLag seconds)
+  // Streaming hand-offs (spec §3.4): a consumer may start once its producer has made the first unit it needs (buns go
+  // on the sheet while the rest are still being rolled) and finishes no earlier than the producer has made the last
+  // unit it needs (a sheet of 16 waits for 16 buns, not for all 64), plus the lag when that is the producer's last unit.
+  const streams = new Map() // consumer taskId → Map(producer taskId → stream edge)
   for (const e of state.graph?.edges || []) {
     if (e.kind !== 'stream') continue
     if (!streams.has(e.to)) streams.set(e.to, new Map())
-    streams.get(e.to).set(e.from, e.ffLag || 0)
+    streams.get(e.to).set(e.from, e)
   }
   const itemsOf = (taskId) => state.plan.lanes.flatMap((l) => l.items).filter((x) => x.taskId === taskId && WORK_KINDS.has(x.kind))
+  // has the producer made its first k units? Every item covering some of them has made its share
+  const madeUpTo = (taskId, k) => {
+    const n = state.graph?.tasks?.[taskId]?.units || 1
+    for (const d of itemsOf(taskId)) {
+      const from = d.units ? d.units.from : 1
+      const to = d.units ? d.units.to : n
+      if (from > k) continue
+      const need = Math.min(k, to) - from + 1
+      if (d.status === 'done') continue
+      if (d.status !== 'started') return false
+      const cur = [...sims.values()].find((x) => x.current && x.current.uuid === d.uuid)?.current
+      if (!cur || !cur.dur) return false
+      if (Math.floor(((to - from + 1) * (now - cur.startedAt)) / cur.dur) < need) return false
+    }
+    return true
+  }
   const depsDone = (item) => {
     const streamed = streams.get(item.taskId)
     return (item.dependencies || []).every((taskId) => {
       const dep = itemsOf(taskId)
       if (dep.length === 0) return true
-      if (streamed?.has(taskId)) return dep.some((d) => d.status === 'started' || d.status === 'done')
+      if (streamed?.has(taskId)) {
+        const e = streamed.get(taskId)
+        if (!e.units) return dep.some((d) => d.status === 'started' || d.status === 'done')
+        return dep.some((d) => d.status === 'started' || d.status === 'done') && madeUpTo(taskId, e.units.from + 1)
+      }
       // a predecessor with a passive phase is "done" for us only when its passive phase has elapsed
       return dep.every((d) => d.status === 'done' && (!d.passiveUntil || (d.actualEnd || d.end) + ((d.passiveUntil - d.end) || 0) <= now))
     })
   }
-  // a streaming consumer cannot finish before its producers are done (plus the lag)
+  // a streaming consumer cannot finish before its producers have made the units it needs (plus the lag)
   const streamHold = (taskId) => {
-    for (const [from, lag] of streams.get(taskId) || []) {
+    for (const [from, e] of streams.get(taskId) || []) {
       const dep = itemsOf(from)
+      if (e.units && e.units.to < e.units.of) {
+        if (!madeUpTo(from, e.units.to)) return true
+        continue
+      }
+      const lag = e.units ? e.ffLag + (state.graph.tasks[from]?.perUnit || 0) * (e.units.of - e.units.to) : e.ffLag || 0
       if (dep.some((d) => d.status !== 'done')) return true
       if (dep.some((d) => (d.actualEnd || d.end) + lag * 1000 > now)) return true
     }
@@ -206,7 +232,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
       apply({ type: 'taskStarted', at: now, participantId: lane.participantId, uuid: next.uuid })
       const units = next.units ? next.units.to - next.units.from + 1 : null
       const startedAt = now
-      s.current = { uuid: next.uuid, taskId: next.taskId, title: next.title, finishAt: now + dur, unitsDone: (t) => (units ? Math.min(units, Math.floor(units * (t - startedAt) / dur)) : null) }
+      s.current = { uuid: next.uuid, taskId: next.taskId, title: next.title, finishAt: now + dur, startedAt, dur, unitsDone: (t) => (units ? Math.min(units, Math.floor(units * (t - startedAt) / dur)) : null) }
       say(now, `${nameOf(lane.participantId)} starts: ${next.title} (${Math.round(dur / 60000)} min)`)
     }
   }

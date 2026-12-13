@@ -252,6 +252,36 @@ export function dispatch(graph, session, windows, opts = {}) {
   }
 
   // ---- helpers -------------------------------------------------------------------------------------------
+  /**
+   * When a placed producer has made its first k units (k ≥ 1). Each part (chunk) works at its own pace from its
+   * start; a part stretched by its own producer (a streaming consumer waiting for supply) makes its last units at
+   * that pace before its end. Parallel parts: the first k units are made when every part has made its share of them.
+   */
+  function unitsMadeAt(pr, k) {
+    const n0 = Math.max(1, pr.task.units || 1)
+    const parts = pr.chunks && pr.chunks.length ? pr.chunks : [{ from: 1, to: n0, start: pr.start, activeEnd: pr.activeEnd, own: pr.ownActive }]
+    let at = -INF
+    for (const c of parts) {
+      if (c.from > k) continue
+      const n = c.to - c.from + 1
+      const m = Math.min(k, c.to) - c.from + 1
+      const own = Math.min(c.own ?? INF, c.activeEnd - c.start)
+      at = Math.max(at, c.start + (own * m) / n, c.activeEnd - (own * (n - m)) / n)
+    }
+    return at === -INF ? pr.start : at
+  }
+  /** Earliest start a streaming edge allows: the producer has made the first unit this consumer needs (spec §3.4). */
+  function streamStartAt(e, pr) {
+    if (!e.units) return pr.start + (e.lag || 0)
+    return unitsMadeAt(pr, e.units.from + 1) + (e.handoff || 0)
+  }
+  /** Earliest active end a streaming edge allows: the producer has made the last unit this consumer needs. */
+  function streamEndAt(e, pr) {
+    if (!e.units) return pr.activeEnd + (e.ffLag || 0)
+    const pu = pr.task.perUnit || 0
+    return unitsMadeAt(pr, e.units.to) + (e.ffLag || 0) + pu * (e.units.of - e.units.to)
+  }
+
   function predsSatisfiedAt(r) {
     // returns the time all incoming edges are satisfied, or null if a predecessor is not placed yet
     let ready = -INF
@@ -259,7 +289,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       const pr = rt.get(e.from)
       if (!pr || pr.status === 'pending') return null
       if (e.kind === 'fs' || e.kind === 'maxlag') ready = Math.max(ready, pr.end)
-      else if (e.kind === 'stream') ready = Math.max(ready, pr.start + (e.lag || 0))
+      else if (e.kind === 'stream') ready = Math.max(ready, streamStartAt(e, pr))
     }
     return ready === -INF ? 0 : ready
   }
@@ -282,7 +312,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (e.from === r.id || users.has(e.from) || e.kind === 'maxlag' || isGatheringTask(graph.tasks[e.from])) return true
       const p = rt.get(e.from)
       if (!p || p.status === 'pending') return false
-      return e.kind === 'stream' ? p.start + (e.lag || 0) <= t + 1e-9 : p.end <= t + 1e-9
+      return e.kind === 'stream' ? streamStartAt(e, p) <= t + 1e-9 : p.end <= t + 1e-9
     }))
   }
 
@@ -291,7 +321,9 @@ export function dispatch(graph, session, windows, opts = {}) {
     const anchoredBoost = r.window.anchored ? 0 : 1
     // mise en place: gathering and measuring of shelf-stable ingredients comes first
     const mise = policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task)) && !r.window.anchored ? 0 : 1
-    return [r.fixedStart !== null ? 0 : r.isCleaning ? 1 : 2, mise, u, r.window.LS + (priorityOffsets[r.id] || 0), anchoredBoost, -(r.task.tedium || 1), r.id]
+    // batches of one stage share their resource-free latest start: the earlier batch goes first (sheet 1 occupies the
+    // oven first), so the line works sheet by sheet rather than stage by stage
+    return [r.fixedStart !== null ? 0 : r.isCleaning ? 1 : 2, mise, u, r.window.LS + (priorityOffsets[r.id] || 0), r.task.batch ? r.task.batch.index : 0, anchoredBoost, -(r.task.tedium || 1), r.id]
   }
   function cmpKey(a, b) {
     for (let i = 0; i < a.length; i++) {
@@ -538,7 +570,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (e.from === r.id) return true
       const p = rt.get(e.from)
       if (!p || p.status === 'pending') return false
-      return e.kind === 'stream' ? p.start + (e.lag || 0) <= r.end + 1e-9 : p.end <= r.end + 1e-9
+      return e.kind === 'stream' ? streamStartAt(e, p) <= r.end + 1e-9 : p.end <= r.end + 1e-9
     })
     const follow = fsSucc.filter((s) => s.task.kind !== 'sink' && (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && waitsOnlyForUs(s)).sort((a, b) => byId(a.id, b.id))[0] || null
     const dur = follow ? (follow.task.active || c.duration || 30) : (c.duration || 30)
@@ -598,7 +630,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (e.kind === 'stream') {
         const pr = rt.get(e.from)
         if (pr && pr.end !== null) {
-          const minEnd = pr.activeEnd + (e.ffLag || 0)
+          const minEnd = streamEndAt(e, pr)
           if (activeEnd < minEnd) { activeEnd = minEnd; end = activeEnd + (task.passive || 0) }
         }
       }
@@ -657,7 +689,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       placeBusy.get(seg.place).push({ start: seg.start, end: seg.end, participantId: p.id, uuid: chunkIndex !== null ? `${r.id}/c${chunkIndex}` : r.id })
     }
 
-    r.status = 'placed'; r.start = s; r.activeEnd = activeEnd; r.end = end; r.participant = p.id
+    r.status = 'placed'; r.start = s; r.activeEnd = activeEnd; r.end = end; r.participant = p.id; r.ownActive = a
     p.freeAt = Math.max(p.freeAt, activeEnd)
     if (isMeasuringTask(task)) measuring.owner = p.id
     p.lastContext = contextOf(task)
@@ -910,7 +942,7 @@ export function dispatch(graph, session, windows, opts = {}) {
           // place each chunk as part of the same runtime; emulate by placing and then merging times
           const saveStart = r.start, saveEnd = r.end, saveActiveEnd = r.activeEnd
           const item = place(r, cand.p, t, { units: to - from + 1, chunkIndex: i + 1, chunkOf: { from, to } })
-          r.chunks.push({ participant: cand.p.id, start: r.start, activeEnd: r.activeEnd, end: r.end, item })
+          r.chunks.push({ participant: cand.p.id, from, to, own: r.ownActive, start: r.start, activeEnd: r.activeEnd, end: r.end, item })
           if (i > 0) {
             r.start = Math.min(saveStart, r.start)
             r.activeEnd = Math.max(saveActiveEnd, r.activeEnd)
@@ -946,6 +978,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         const item2 = itemFor({ uuid: `${r.id}/c2`, taskId: r.id, kind: 'resume', participantId: p.id, start: resumeStart, end: resumeStart + remA, title: task.title, instructions: task.instructions, task, units: unitsFirst !== null ? { from: unitsFirst + 1, to: task.units, of: task.units } : null, dependencies: (pred.get(r.id) || []).map((e) => e.from) })
         items.push(item2)
         r.activeEnd = resumeStart + remA
+        r.ownActive = unitsFirst !== null ? (r.ownActive || 0) + remA : total
         r.end = r.activeEnd + (task.passive || 0)
         p.freeAt = r.activeEnd
         p.load += remA

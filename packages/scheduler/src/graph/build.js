@@ -91,6 +91,36 @@ function wirePairs(prod, cons) {
   return pairs
 }
 
+/**
+ * A streaming edge from producer instance `p` to consumer instance `c` (spec §3.4, §5.2). The consumer's units map onto
+ * the producer's units in proportion (`prodUnits`, `consUnits` are the recipe task totals); `units` is the part of the
+ * producer instance the consumer needs, as a half-open range [from, to) of the producer instance's own units. A batch
+ * covering units [a, b] may start once the producer has made unit a (plus the hand-off) and finish once it has made
+ * unit b (plus the consumer's own per-unit time), not the producer's last unit:
+ *   lag = perUnit_p · (from + 1) + hand-off,   ffLag = perUnit_c − perUnit_p · (of − to)   (may be negative)
+ * The planner and the simulator use the range against the producer's real progress; lag / ffLag are the nominal values
+ * the resource-free windows use.
+ */
+function streamEdge(p, c, prodUnits, consUnits, unitStream) {
+  const of = p.range.units
+  let from = 0
+  let to = of
+  if (prodUnits > 0 && consUnits > 0) {
+    const a = Math.max(p.range.start, (c.range.start / consUnits) * prodUnits)
+    const b = Math.min(p.range.end, (c.range.end / consUnits) * prodUnits)
+    if (b > a) {
+      from = Math.max(0, Math.min(of - 1, Math.floor(a - p.range.start + 1e-9)))
+      to = Math.max(from + 1, Math.min(of, Math.ceil(b - p.range.start - 1e-9)))
+    }
+  }
+  const pu = p.instance.perUnit || 0
+  return {
+    from: p.instance.id, to: c.instance.id, kind: 'stream',
+    lag: pu * (from + 1) + HANDOFF_SECONDS, ffLag: (c.instance.perUnit || 0) - pu * (of - to),
+    hold: null, unitStream, units: { from, to, of }, handoff: HANDOFF_SECONDS,
+  }
+}
+
 function batchWord(record) {
   if (record.applianceBatched) return 'round'
   if (record.carrier) return record.carrier.type.split('-').pop()
@@ -280,7 +310,7 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
       const stream = isStreamLink(prod, cons, src.output)
       for (const [p, c] of wirePairs(prod, cons)) {
         if (stream) {
-          addEdge({ from: p.instance.id, to: c.instance.id, kind: 'stream', lag: p.instance.perUnit + HANDOFF_SECONDS, ffLag: c.instance.perUnit, hold: null, unitStream: cons.unitStream })
+          addEdge(streamEdge(p, c, prod.units, cons.units, cons.unitStream))
         } else {
           addEdge({ from: p.instance.id, to: c.instance.id, kind: 'fs', lag: 0, ffLag: 0, hold: null, unitStream: null })
         }
