@@ -408,6 +408,13 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     tools: (it.tools || []).map((t) => t.instanceId),
     passiveUntil: it.passiveUntil || null,
     waitedFor: it.waitedFor || null,
+    // ingredients and products the task takes and makes (gathering trips: what they fetch)
+    uses: (() => {
+      const m = (graphTasks[baseTaskId(it.taskId)] || {}).materials
+      if (!m) return []
+      return [...m.ins, ...((graphTasks[baseTaskId(it.taskId)] || {}).storage ? m.gathered : [])].map((x) => ({ kind: x.kind, name: x.name }))
+    })(),
+    makes: (((graphTasks[baseTaskId(it.taskId)] || {}).materials || {}).outs || []).map((x) => ({ kind: x.kind, name: x.name })),
     // the plan's estimate of the active part when the task was started (falls back to the scheduled span)
     estimate: it.plannedStart && it.plannedEnd ? it.plannedEnd - it.plannedStart : it.end - it.start,
     units: it.units || null,

@@ -310,12 +310,21 @@ function updateUi(force = false) {
       const verb = { walk: 'Walking', fetch: 'Fetching', work: 'Working', clean: 'Washing up', appointment: 'Timer!', wait: 'Waiting', idle: 'Free', done: 'Done' }[st.type] || st.type
       const doing = st.type === 'walk' ? `to: ${shortTitle(st.label)}` : st.type === 'idle' ? (st.label && st.label !== 'free' ? st.label : '') : st.label
       const dish = it && it.dishId ? scene.dishes.find((d) => d.id === it.dishId) : null
-      const toolsShown = st.type === 'walk' || st.type === 'fetch' ? st.holding : it && ['work', 'clean', 'appointment'].includes(st.type) ? it.tools : []
       const active = ['work', 'clean', 'appointment'].includes(st.type)
-      const mats = [...(active ? st.uses : st.carry), ...(active ? st.makes.map((m) => ({ ...m, made: true })) : [])]
-      const chips =
-        toolsShown.map((id) => `<span class="chip">${glyphSvg(id.split('#')[0])}${esc(id)}</span>`).join('') +
-        mats.map((m) => `<span class="chip">${m.made ? '→ ' : ''}${materialIcon(m, 16)}${esc(m.name)}</span>`).join('')
+      // everything the task involves: tools (instances), ingredients and products in, products out
+      const taskChips = (x, small = false) => {
+        if (!x) return ''
+        const sz = small ? 14 : 16
+        const tools = x.kind === 'cleaning' ? [] : x.tools
+        const parts = [
+          ...tools.map((id) => `<span class="chip" title="${esc(id)} (tool)">${glyphSvg(id.split('#')[0], sz)}${esc(id)}</span>`),
+          ...x.uses.map((m) => `<span class="chip">${materialIcon(m, sz)}${esc(m.name)}</span>`),
+          ...(x.makes.length ? [`<span class="chip-arrow">→</span>`, ...x.makes.map((m) => `<span class="chip made">${materialIcon(m, sz)}${esc(m.name)}</span>`)] : []),
+        ]
+        return parts.length ? `<div class="chips${small ? ' small' : ''}">${parts.join('')}</div>` : ''
+      }
+      // what is in their hands right now, when it differs from the task's own list (carrying to the next station)
+      const carrying = !active && (st.holding.length || st.carry.length) ? `<div class="cc-carry muted">carrying: ${[...st.holding, ...st.carry.map((m) => m.name)].map(esc).join(', ')}</div>` : ''
       // time: the plan's estimate for the task against the time spent so far
       let timeRow = ''
       if (it && active) {
@@ -337,8 +346,9 @@ function updateUi(force = false) {
       return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
         <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
         ${timeRow}
-        ${chips ? `<div class="chips">${chips}</div>` : ''}
-        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · est. ${dur(next.estimate || next.end - next.start)}</div>` : ''}
+        ${it ? `${!active ? `<div class="cc-next muted">for: ${esc(it.title)}</div>` : ''}${taskChips(it)}` : ''}
+        ${carrying}
+        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · est. ${dur(next.estimate || next.end - next.start)}</div>${taskChips(next, true)}` : ''}
         ${lastRow}</div>`
     })
     .join('')
