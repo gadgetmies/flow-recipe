@@ -198,10 +198,11 @@ export function plan(graph, session, options = {}) {
     if (late > 0) {
       let best = result
       let shift = Math.ceil(late / 60) * 60 + 60
-      for (let i = 0; i < 3 && worst(best) > 0; i++) {
+      // lateness does not fall steadily with an earlier start (the dispatch is greedy), so later tries step further
+      for (let i = 0; i < 5 && worst(best) > 0; i++) {
         const earlier = plan(graph, { ...session, startTime: t0 - shift * 1000 }, { ...options, _startRetry: true })
         if (worst(earlier) < worst(best)) best = earlier
-        shift += Math.ceil(worst(earlier) / 60) * 60 + 60
+        shift += Math.max(300, Math.ceil(worst(earlier) / 60) * 60 + 60)
       }
       if (best !== result) {
         best.diagnostics = best.diagnostics.filter((x) => x.code !== 'REPAIR_START')

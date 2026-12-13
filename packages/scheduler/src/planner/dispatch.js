@@ -210,6 +210,26 @@ export function dispatch(graph, session, windows, opts = {}) {
     return ready === -INF ? 0 : ready
   }
 
+  /**
+   * A just-in-time trip to the fridge or freezer may go before its release time once the food is all its users still
+   * wait for: the release time comes from latest starts that assume nobody is busy, and holding the trip back then
+   * only leaves people idle (spec §3.10). The freshness edges still bound how long the food may wait.
+   */
+  function tripNeededNow(r, t) {
+    if (!isGatheringTask(r.task) || !Number.isFinite(r.task.hold)) return false
+    // its direct users (often a measuring step) and the tasks its freshness edges point at (the real use)
+    const users = new Set((succ.get(r.id) || []).filter((e) => e.kind === 'fs' || e.kind === 'maxlag').map((e) => e.to))
+    if (!users.size) return false
+    // a user held back by its own release time cannot use the food early either
+    if ([...users].some((u) => { const w = rt.get(u)?.window; return w && Number.isFinite(w.r) && w.r > t + 1e-9 })) return false
+    return [...users].every((u) => (pred.get(u) || []).every((e) => {
+      if (e.from === r.id || users.has(e.from) || e.kind === 'maxlag' || isGatheringTask(graph.tasks[e.from])) return true
+      const p = rt.get(e.from)
+      if (!p || p.status === 'pending') return false
+      return e.kind === 'stream' ? p.start + (e.lag || 0) <= t + 1e-9 : p.end <= t + 1e-9
+    }))
+  }
+
   function priorityKey(r) {
     const u = r.task.completion ? URGENCY_RANK[r.task.completion.urgency] ?? 2 : 2
     const anchoredBoost = r.window.anchored ? 0 : 1
@@ -229,9 +249,11 @@ export function dispatch(graph, session, windows, opts = {}) {
   function carrierKey(task, type) {
     return `${task.dishId}:${type}:b${task.batch ? task.batch.index : 0}`
   }
-  /** Binding key for an output of a task: batch instances get their own key so carriers follow their batch. */
+  /** Binding key for an output of a task: batch instances get their own key so carriers follow their batch. Output ids
+   * are only unique within a recipe, so the key carries the dish: two cakes both make 'cooled-cake-in-mould'. */
   function bindKey(task, outId) {
-    return task.batch ? `${outId}#b${task.batch.index}` : outId
+    const key = `${task.dishId}:${outId}`
+    return task.batch ? `${key}#b${task.batch.index}` : key
   }
   /** Keys under which our predecessors' outputs (and the tools holding them) are bound. */
   function predKeys(r) {
@@ -494,6 +516,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       if ((b.reserved || b.inherited || isCarrier) && !returns.has(b.type)) binding = myKey
       const until = binding ? end : activeEnd
       tools.acquire(inst, { until, binding })
+      // a tool this task returns (empties) is no longer bound to the input it held
+      if (!binding) inst.binding = null
       inst.lastUse = { dishId: task.dishId, recipeTaskId: task.recipeTaskId, unitStream: task.unitStream || null }
       r.boundTools.push({ instance: inst, soil: b.soil, binding, reserved: !!binding, type: b.type, returned: returns.has(b.type) })
       toolRefs.push({ type: b.type, instanceId: inst.id })
@@ -504,7 +528,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     const carriedCount = {}
     for (const list of tools.instances.values()) for (const inst of list) {
       if (!inst.binding || !keys.has(inst.binding) || listed.has(inst.type) || r.boundTools.some((b) => b.instance === inst)) continue
-      if (returns.has(inst.type)) { tools.release(inst, end, 'none', { unbind: true }); r.boundTools.push({ instance: inst, soil: 'none', binding: null, reserved: false, type: inst.type, returned: true }); toolRefs.push({ type: inst.type, instanceId: inst.id }); continue }
+      if (returns.has(inst.type)) { tools.release(inst, end, 'none', { unbind: true }); r.boundTools.push({ instance: inst, soil: 'none', binding: null, reserved: false, type: inst.type, returned: true, released: true }); toolRefs.push({ type: inst.type, instanceId: inst.id }); continue }
       if (carrierTypes.has(inst.type)) {
         carriedCount[inst.type] = (carriedCount[inst.type] || 0) + 1
         if (carriedCount[inst.type] > carriersNeeded(task, inst.type)) { carriedCount[inst.type]--; continue }
@@ -559,7 +583,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     const hasSuccessors = (succ.get(r.id) || []).some((e) => { const s = rt.get(e.to); return s && s.task.kind !== 'sink' })
     for (const b of r.boundTools) {
       const inst = b.instance
-      if (b.returned) continue
+      if (b.released) continue
+      if (!b.reserved && r.activeReleased) continue // already released at the end of the active phase; it may be in use again
       if (b.reserved && !returns.has(inst.type) && hasSuccessors) {
         // the tool stays with the result until a consumer takes it (and either carries it on, returns it or frees it);
         // a streaming consumer may already have re-bound it, so never overwrite the binding here
@@ -592,6 +617,29 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
   }
 
+  /**
+   * When the dispatch is stuck, name the containers that ran out: every instance of a type a stuck step needs holds
+   * food whose next step is itself stuck. Waiting cannot free them; another instance, or fewer dishes at once, can.
+   */
+  function containerShortages(stuckRt) {
+    const out = []
+    const types = [...new Set(stuckRt.map((r) => r.blockedOn).filter((type) => type && tools.all(type).length))].sort(byId)
+    for (const type of types) {
+      const list = tools.all(type)
+      if (!list.every((i) => i.binding !== null)) continue
+      const holders = list.map((i) => {
+        const filler = [...rt.values()].find((x) => x.boundTools.some((b) => b.instance === i && b.binding === i.binding))
+        return `${i.id} from ${filler ? filler.id : i.binding}`
+      })
+      const waiting = stuckRt.filter((r) => r.blockedOn === type).map((r) => r.id)
+      out.push({
+        code: 'TOOL_SHORTAGE', tool: type, count: list.length, tasks: waiting,
+        message: `Not enough ${type}: the kitchen has ${list.length} and every one holds food that is waiting for a later step (${holders.join('; ')}), while ${waiting.join(', ')} still need${waiting.length === 1 ? 's' : ''} one. Add a ${type}${graph.dishes.length > 1 ? ', or plan fewer dishes at the same time' : ''}.`,
+      })
+    }
+    return out
+  }
+
   // frozen tasks whose passive phase is still running need their completion appointment (take-out) pinned
   for (const r of frozenStillEnding) if (r.task.passive > 0) placeAppointment(r)
 
@@ -617,7 +665,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (r.readySince === null) r.readySince = Math.max(pr, t)
       if (r.fixedStart !== null) {
         if (r.fixedStart > t + 1e-9) { waitingTimes.push(r.fixedStart); continue }
-      } else if (Number.isFinite(r.window.r) && r.window.r > t + 1e-9) { waitingTimes.push(r.window.r); continue }
+      } else if (Number.isFinite(r.window.r) && r.window.r > t + 1e-9 && !tripNeededNow(r, t)) { waitingTimes.push(r.window.r); continue }
       else if (!r.window.anchored && !r.isCleaning && !policy.miseEnPlace && Number.isFinite(r.window.LS)) {
         // floating work may not start more than a float window before its latest start (spec §5.3)
         const earliest = r.window.LS - (policy.floatWindowSeconds ?? 3600)
@@ -644,22 +692,23 @@ export function dispatch(graph, session, windows, opts = {}) {
         if (!p) continue
         const bind = requiredToolBindings(r, t)
         if (!bind.ok && bind.needsCleaning) { makeCleaningTask(bind.needsCleaning, task, t); continue }
-        if (!bind.ok) { r.waitedFor = { type: bind.missingType, since: r.readySince }; continue }
+        if (!bind.ok) { r.waitedFor = { type: bind.missingType, since: r.readySince }; r.blockedOn = bind.missingType; continue }
         place(r, p, Math.max(t, r.fixedStart), { fixed: true })
         placedAny = true
         continue
       }
       // resources other than people
       const an = applianceNeed(task)
-      if (an && !appliances.freeSlots(an.type, t, an.mode, task.operation === 'preheat-oven' ? 1 : an.slots)) { r.waitedFor = r.waitedFor || { type: an.type, since: r.readySince }; waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
+      if (an && !appliances.freeSlots(an.type, t, an.mode, task.operation === 'preheat-oven' ? 1 : an.slots)) { r.waitedFor = r.waitedFor || { type: an.type, since: r.readySince }; r.blockedOn = an.type; waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
       const hn = holdingNeed(task)
-      if (hn && !stations.freeSlot(hn, t)) { r.waitedFor = { type: hn, since: r.readySince }; waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
+      if (hn && !stations.freeSlot(hn, t)) { r.waitedFor = { type: hn, since: r.readySince }; r.blockedOn = hn; waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
       const sn = stationNeed(task)
-      if (sn && !stations.freeSlot(sn, t)) { r.waitedFor = { type: sn, since: r.readySince }; waitingTimes.push(stations.nextFreeTime(sn, t)); continue }
+      if (sn && !stations.freeSlot(sn, t)) { r.waitedFor = { type: sn, since: r.readySince }; r.blockedOn = sn; waitingTimes.push(stations.nextFreeTime(sn, t)); continue }
       const bind = requiredToolBindings(r, t)
       if (!bind.ok) {
         if (bind.needsCleaning && policy.cleaning !== 'never') { makeCleaningTask(bind.needsCleaning, task, t); placedAny = true }
         r.waitedFor = r.waitedFor || { type: bind.missingType, since: r.readySince }
+        r.blockedOn = bind.missingType
         if (Number.isFinite(bind.waitUntil)) waitingTimes.push(bind.waitUntil)
         continue
       }
@@ -695,19 +744,21 @@ export function dispatch(graph, session, windows, opts = {}) {
         cands = choice.cands
       }
 
-      // chunking of divisible per-unit work
-      const canChunk = task.divisible === 'units' && task.units > 1 && cands.length > 1 && (task.perUnit || 0) > 0
+      // chunking of divisible per-unit work: a chunk is placed in one go, so only people with no appointment in the
+      // way take one (someone with an appointment ahead may still do the whole task, split around it, below)
+      const chunkCands = cands.filter((c) => !c.block)
+      const canChunk = task.divisible === 'units' && task.units > 1 && chunkCands.length > 1 && (task.perUnit || 0) > 0
       const planned = canChunk && Array.isArray(chunkPlan[r.id]) && chunkPlan[r.id].length ? chunkPlan[r.id] : null
       let chunks = null // [{ from, to, cand }]
       if (planned) {
         // Phase D / F hook: honour the planned unit ranges; a chunk goes to its owner when free at t, else to the
         // cheapest free candidate; consecutive chunks that end up with the same participant are merged.
-        const free = new Map(cands.map((c) => [c.p.id, c]))
+        const free = new Map(chunkCands.map((c) => [c.p.id, c]))
         chunks = []
         for (const ch of planned) {
           const from = Math.max(1, Math.floor(ch.from)), to = Math.min(task.units, Math.floor(ch.to))
           if (to < from) continue
-          const cand = free.get(ch.participantId) || cands[Math.min(cands.length - 1, chunks.length)]
+          const cand = free.get(ch.participantId) || chunkCands[Math.min(chunkCands.length - 1, chunks.length)]
           const last = chunks[chunks.length - 1]
           if (last && last.cand === cand && last.to + 1 === from) last.to = to
           else chunks.push({ from, to, cand })
@@ -716,20 +767,20 @@ export function dispatch(graph, session, windows, opts = {}) {
         if (chunks.length < 2 || new Set(chunks.map((c) => c.cand)).size !== chunks.length) chunks = null
       }
       if (canChunk && !planned) {
-        const best = cands[0]
+        const best = chunkCands[0]
         const needParallel = Number.isFinite(r.window.LS) && t + best.a > r.window.LS + 1e-9
-        const othersIdle = ready.filter((x) => x !== r && x.status === 'pending').length < cands.length - 1
+        const othersIdle = ready.filter((x) => x !== r && x.status === 'pending').length < chunkCands.length - 1
         const maxChunks = Math.max(1, Math.floor((task.active || 0) / policy.minChunkSeconds))
         let k = 1
-        if (needParallel) k = Math.min(cands.length, maxChunks, Math.max(2, Math.ceil(best.a / Math.max(1, r.window.LS - t))))
-        else if (othersIdle && maxChunks >= 2) k = Math.min(cands.length, maxChunks, 2)
+        if (needParallel) k = Math.min(chunkCands.length, maxChunks, Math.max(2, Math.ceil(best.a / Math.max(1, r.window.LS - t))))
+        else if (othersIdle && maxChunks >= 2) k = Math.min(chunkCands.length, maxChunks, 2)
         if (k > 1) {
           const per = Math.floor(task.units / k)
           let from = 1
           chunks = []
           for (let i = 0; i < k; i++) {
             const n = i === k - 1 ? task.units - per * (k - 1) : per
-            chunks.push({ from, to: from + n - 1, cand: cands[i] })
+            chunks.push({ from, to: from + n - 1, cand: chunkCands[i] })
             from += n
           }
         }
@@ -769,9 +820,11 @@ export function dispatch(graph, session, windows, opts = {}) {
         const item1 = place(r, p, t, unitsFirst !== null ? { units: unitsFirst, chunkIndex: 1, chunkOf: { from: 1, to: unitsFirst } } : {})
         if (unitsFirst === null) { item1.end = best.block.start; r.activeEnd = best.block.start }
         // second segment as a resume item
-        const resumeStart = best.block.end + (task.resumeCost || 20)
         const remaining = unitsFirst !== null ? task.units - unitsFirst : null
         const remA = unitsFirst !== null ? (task.perUnit || 0) * remaining / p.speed : total - firstLen
+        // resume after the appointment, and after any later one the remainder would run into
+        let resumeStart = best.block.end + (task.resumeCost || 20)
+        for (let next; (next = laneBlockOverlap(p, resumeStart, resumeStart + remA, { soft: task.preemptible === 'anywhere' }));) resumeStart = next.end + (task.resumeCost || 20)
         const item2 = itemFor({ uuid: `${r.id}/c2`, taskId: r.id, kind: 'resume', participantId: p.id, start: resumeStart, end: resumeStart + remA, title: task.title, instructions: task.instructions, task, units: unitsFirst !== null ? { from: unitsFirst + 1, to: task.units, of: task.units } : null, dependencies: (pred.get(r.id) || []).map((e) => e.from) })
         items.push(item2)
         r.activeEnd = resumeStart + remA
@@ -835,8 +888,10 @@ export function dispatch(graph, session, windows, opts = {}) {
       const stuck = stuckRt.map((r) => r.id)
       const why = stuckRt.slice(0, 20).map((r) => {
         const unmet = (pred.get(r.id) || []).map((e) => rt.get(e.from)).filter((p) => p && p.status !== 'done').map((p) => p.id)
-        return `${r.id}: ${unmet.length ? 'waits for ' + unmet.join(', ') : r.waitedFor ? 'no free ' + r.waitedFor.type : 'ready but unassignable'}`
+        const on = r.blockedOn || r.waitedFor?.type
+        return `${r.id}: ${unmet.length ? 'waits for ' + unmet.join(', ') : on ? 'no free ' + on : 'ready but unassignable'}`
       })
+      diagnostics.push(...containerShortages(stuckRt))
       diagnostics.push({ code: 'DEADLOCK', message: `Could not schedule ${stuck.length} task(s). ${why.join('; ')}${stuck.length > 6 ? '; …' : ''}`, tasks: stuck })
       break
     }

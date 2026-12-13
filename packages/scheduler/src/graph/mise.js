@@ -193,7 +193,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const hold = Math.min(...r.uses.map((u) => u.info.hold))
       const list = [...new Set(r.uses.map((u) => u.ingredient.name || u.ingredient.id))]
       const text = `Take ${names(list)} out of the ${storage}. Use within ${minutes(hold)}; put back what is left.`
-      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: Math.min(lead, hold), extra: { gather: true, storage } })
+      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage } })
       for (const u of r.uses) {
         addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
         // out-of-storage time runs from taking it out until it is used: through a measuring step to its users;
@@ -238,6 +238,16 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     const g = make({ id: `mise:set-up:${station}`, operation: 'set-up', units: list.length, title: `Set up the ${station}`, text: `Get out and set up at the ${station}: ${names(items)}.`, hold: Infinity, station, extra: { setUp: true } })
     for (const to of new Set(list.flatMap((x) => x.tasks))) addEdge({ from: g.id, to, kind: 'fs' })
   }
+}
+
+/**
+ * How long before its latest start a trip to the fridge or freezer may happen. The latest start assumes nobody is
+ * busy elsewhere, so a fixed 15 min can leave people idle while the trip is not yet allowed; items that keep for an
+ * hour may come out up to half their out-of-storage time early (the freshness edge still bounds their use). Items
+ * that keep for less than the lead (ice) come out right before use.
+ */
+function releaseLeadFor(hold, lead) {
+  return hold < lead ? hold : Math.min(hold, Math.max(lead, hold / 2))
 }
 
 // Shelf-stable storage places in a usual walking order; recipes may name others (`storage` property), which keep
