@@ -10,12 +10,13 @@
         <ingredient id="cold-water">cold water</ingredient>
         <ingredient id="cream">cream<properties><property name="storage" value="fridge"/></properties></ingredient>
         <ingredient id="cinnamon">cinnamon<properties>
+                <property name="storage" value="spice-rack"/>
                 <property name="type" value="ground"/>
             </properties>
         </ingredient>
         <ingredient id="cinnamon-plum-quark">cinnamon plum quark<properties><property name="storage" value="fridge"/></properties></ingredient>
         <ingredient id="sugar">sugar</ingredient>
-        <ingredient id="glogg">glogg</ingredient>
+        <ingredient id="glogg">glogg<properties><property name="storage" value="bar"/></properties></ingredient>
     </ingredients>
     <tools>
         <tool id="baking-tin">baking tin<properties>

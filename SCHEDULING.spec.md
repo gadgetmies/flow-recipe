@@ -18,6 +18,12 @@ extended (see §9), so the UI can migrate incrementally.
 
 ### 1.1 Goals
 
+The aim is to get the dishes ready efficiently and easily: the meal is on the table on time, the work is shared, and
+each person only has to follow the step in front of them. Work is divided by **kind of work** (the activity, the tools
+and the station it needs), never by dish. Keeping one dish's tasks with one person is not a goal: it would make the
+preparation slower (two people each walking to the scale, the cutting board and the fridge for their own dish) and add
+one more thing to track. If the schedule is good, it does not matter to a participant which dish a step belongs to.
+
 1. Every dish finishes inside its serving window, and all portions of the same dish finish close enough together that
    hot food is still hot and cold food is still cold when served.
 2. Work is shared fairly: no participant idles for long while others are busy, and nobody carries all of the tedious
@@ -25,7 +31,8 @@ extended (see §9), so the UI can migrate incrementally.
 3. Participants are used efficiently, but efficiency ranks below fairness. Shortening the session by five minutes is
    not worth leaving one person idle for twenty.
 4. Task switching is discouraged. Moving from one context to another has a real time cost and a cognitive cost; both
-   are modelled.
+   are modelled. A context is what the person is doing and with what (activity, station, tools), not which dish the
+   step is for, so similar work from different dishes is naturally grouped onto one person.
 5. Repetitive per-unit work (portion dough, roll balls, place on sheet, brush with egg) is organised into pipelines or
    parallel cells, chosen according to tools, people and timing.
 6. Limited tools and appliances are respected, including the fact that a tool must be rinsed or washed between some
@@ -135,7 +142,7 @@ Each task instance `j` carries:
 | `appliance` | `{type, slots, mode}` e.g. oven, 1 slot, 225 °C | recipe options |
 | `hold_j` | how long the task's output stays good before its consumer must start | recipe output `hold` (§10.1), default ∞ |
 | `completion` | for `p_j > 0`: `{ urgency, earlyTol, lateTol, activeDuration }` of the event that ends the passive phase | operation (§3.6) |
-| `context_j` | `(dish, station, primaryTool)` used for switching cost | derived |
+| `context_j` | `(activity, station, primaryTool)` used for switching cost; the dish is not part of it | derived |
 | `requires` | capabilities needed | operation |
 | `tedium` | weight 0.5–2 used in the fairness load | operation, default 1 |
 | `ES_j, LS_j, LF_j, r_j` | earliest start, latest start, latest finish, release time | computed (§5.3) |
@@ -231,20 +238,20 @@ Interrupts are a runtime mechanism (§6.3) for when the plan drifts.
 
 ### 3.7 Contexts and switching cost
 
-`context_j = (dish, station, primaryToolOrOutput)`. The cost of a participant moving from context `c1` to `c2` is
-`switch(c1, c2)` seconds, added to the lane as setup time *and* counted in the objective:
+`context_j = (activity, station, primaryToolOrOutput)`. The dish is deliberately not part of it (§1.1): what costs
+time is what changes for the person, a different station to walk to or a different tool to pick up, not which recipe
+the step comes from. The cost of a participant moving from context `c1` to `c2` is `switch(c1, c2)` seconds, added to
+the lane as setup time *and* counted in the objective:
 
-| Transition | Default setup time |
+| Transition | Default setup time (`switchMatrix` key) |
 |---|---|
-| same context (next unit, next stage on the same output) | 0 |
-| same dish, station and tool, next step (flour, then sugar on the same scale) | +10 s (read the instruction only) |
-| measuring, then measuring again, for any dish | +10 s: measuring ingredients is one activity |
-| gathering, then gathering again, for any dish | +10 s: taking ingredients out is one activity |
-| same dish, same station, different output | 15 s |
-| same dish, different station | 30 s |
-| different dish | 60 s |
-| from cleaning or raw-meat/egg handling to any food prep | +30 s (wash hands) |
-| any transition at all | +10 s (read the new instruction) |
+| same context (next unit, next stage on the same output) | 0 (`sameContext`) |
+| same station and tool, next step, whatever the dish (flour, then sugar on the same scale) | 10 s: read the instruction only (`any`) |
+| measuring, then measuring again | 10 s: measuring is one activity (`measuring`) |
+| gathering, then gathering again; setting up, then setting up again | 10 s: one activity each (`measuring`) |
+| same station, different tool | 10 + 15 s (`otherTool`) |
+| different station | 10 + 30 s (`otherStation`) |
+| from cleaning or raw-meat/egg handling to any food prep | +30 s: wash hands (`afterCleaning`) |
 
 The matrix is a policy parameter. The objective adds `λ_switch` per switch beyond the time cost to discourage
 fragmentation even where setup time is tiny, and a minimum-run preference: chunks of divisible work should be at
@@ -280,6 +287,10 @@ expresses release points: a `<tool ref>` listed in a task's `<outputs>` means th
   the producer's lane ("waiting for a free sheet"); the participant is released to another ready task if the block is
   longer than the switch would cost, otherwise they wait. **Starvation** is the mirror case (consumer waits for
   units) and is already covered by the start-to-start lag.
+- **Scarce carriers go in batch order.** When the kitchen has fewer carriers of a type than a streamed task has
+  batches (two baking sheets, three sheets of buns), a batch only takes a carrier while no earlier batch of the same
+  step is still waiting for one. Otherwise later batches can hold every sheet while the earlier batch that the oven
+  needs next waits forever.
 - **Where the limit shows up.** Blocked time is lopsided idle and counts in `I` (§4.2); more importantly, Phase D
   sizes the workforce so that no stage produces faster than the slowest sink downstream can take, and Phase E
   simulates the buffer counts so the plan never shows two people rolling buns while every sheet is in the oven.
@@ -287,19 +298,20 @@ expresses release points: a `<tool ref>` listed in a task's `<outputs>` means th
 ### 3.10 Measuring and mise en place
 
 Measuring is best done by one person in one run: the scale, the containers and the counter space stay with them, and
-nobody waits for the scale or has to find what the other already weighed. The planner treats measuring as one
-activity, for any dish, and applies three rules:
+nobody waits for the scale or has to find what the other already weighed. The planner treats all measuring, for every
+dish, as one activity with one measurer:
 
-- **No dish-switch penalty inside measuring.** Measuring for the buns and then for the soup costs only the instruction
-  read (§3.7), so one person taking care of all the measuring is not penalised.
-- **One measurer per dish.** The first person to measure for a dish keeps it. When they are busy for a moment (up to
+- **No penalty between dishes.** Measuring for the buns and then for the soup costs only the instruction read
+  (§3.7), so one person taking care of all the measuring is not penalised.
+- **One measurer.** The first person to measure keeps the scale. When they are busy for a moment (up to
   `policy.measuringHandoffWaitSeconds`), the next measurement waits for them instead of going to someone else. While
-  measuring they own is waiting, other work costs them `policy.measuringOwnerFocus` extra, so they stay on it.
-- **Sharing only for fairness, and only by whole dish.** Another person takes over measuring when (a) a dish nobody
-  has started would otherwise leave them idle, or (b) the measurer is over their share of the *whole session's* work by
-  more than `policy.measuringFairnessTolerance`. Fairness is judged against the session, not the work handed out so
-  far, because measuring comes first and would otherwise always look unfair early on. A deadline can still force a
-  split; the rule never delays a dish.
+  measuring they own is waiting, other work costs them `policy.measuringOwnerFocus` extra, so they stay on it. Who
+  starts is the person whose lane is clear for the whole measuring run.
+- **Hand over only for fairness or a deadline.** Another person takes over when the measurer is over their share of
+  the *whole session's* work by more than `policy.measuringFairnessTolerance` (fairness is judged against the session,
+  not the work handed out so far, because measuring comes first and would otherwise always look unfair early on), or
+  when waiting for the measurer would miss a task's latest start. The rule never delays a dish. There is no per-dish
+  split: dividing measuring by dish would put two people at one scale and interleave their work.
 
 **Storage facts.** Recipes say where a perishable ingredient is kept and, when it differs from the default, how long
 it may stay out:
@@ -311,21 +323,38 @@ it may stay out:
 </properties></ingredient>
 ```
 
+Shelf-stable ingredients may name their place too, so that gathering can be split by trip: `cupboard` (the
+default), `pantry`, `spice-rack`, `counter` (fruit bowl and bread box: onions, garlic, tomatoes, citrus, bread),
+`bar` (drinks cabinet: spirits, bitters) and `cellar`; any other name is used as written ("the garage shelf"). Where
+things are kept is really a fact about the household; the recipe value is a sensible default that a household
+setting can override later (§14).
+
 Defaults are `policy.storageHoldSeconds` (fridge 60 min, freezer 10 min). A measuring step whose input is a fridge or
 freezer ingredient gets that hold, so it is anchored close to its use instead of floating to the start.
 
-**Mise en place** (`policy.miseEnPlace`, off by default) adds gathering steps and moves measuring to the start:
+**Mise en place** (`policy.miseEnPlace`, off by default) adds preparation steps and moves measuring to the start.
+None of the steps belongs to a dish; each one is a single trip or a single station:
 
-- One pantry step fetches every shelf-stable ingredient of every dish and opens the session; every measurement of
-  those ingredients depends on it, and all of that measuring is prioritised before cooking.
-- Perishables are taken out per dish and storage place, just in time: no earlier than `policy.gatherLeadSeconds`
-  (15 min) before their latest start, with a freshness edge from taking them out to every task that uses them,
-  through the measuring step. Each ingredient keeps its own limit (butter may stay out longer than milk). Items that
-  keep for less than the lead, such as ice, get one step each, right before their use.
+- **Gathering by storage place.** Shelf-stable ingredients are gathered at the start, one step per storage place
+  (cupboards, spice rack, drinks cabinet, ...), so that with several people the trips run in parallel instead of one
+  person walking the whole kitchen. With one person (`policy.gatherSplit: 'auto'`, the default) they are one round;
+  `'place'` or `'single'` force either. Every measurement of those ingredients depends on its trip, and all of that
+  measuring is prioritised before cooking.
+- **Fridge and freezer, just in time.** Perishables are taken out per storage place and by *when they are needed*,
+  whatever the dish: one trip takes out everything needed within `policy.gatherLeadSeconds` (15 min) of each other,
+  no earlier than that lead before their latest start, with a freshness edge from taking them out to every task that
+  uses them, through the measuring step. Each ingredient keeps its own limit (butter may stay out longer than milk).
+  Items that keep for less than the lead, such as ice, get trips of their own, right before their use.
+- **Setting up the stations.** Every station whose tasks use tools gets a set-up step: get the tools out and set
+  them up there (counter: scale, bowls, sheets; bar: mixing glass, bar spoon, strainer; hob: pots and pans), with
+  each tool type listed at the station where it is first used and counted up to the inventory. Every task that uses
+  one of those tools depends on the set-up. Tools then stay at their station where they can (knives and boards
+  especially) and people move to them; containers travel with the food.
 - Because measuring everything first lengthens the start, a derived start time moves earlier when a dish would
   otherwise be late (`START_EARLIER` diagnostic); a start fixed by the host is never moved.
-- Gathering is its own activity, separate from measuring. It has no measuring owner, so one person can take
-  ingredients out while another measures, and gathering for several dishes in a row costs only the instruction read.
+- Gathering and setting up are activities of their own, separate from measuring. They have no owner, so one person
+  can take ingredients out or set up the counter while another measures, and several trips in a row cost only the
+  instruction read.
 
 ---
 
@@ -873,13 +902,14 @@ them so a recipe author never has to repeat them.
 | Parameter | Default | Effect |
 |---|---|---|
 | `weights` (`W_fair`, `W_idle`, `W_switch`, `W_interrupt`, `W_robust`, `W_span`, `W_stable`) | 10, 8, 3, 5, 2, 1, 4 | objective (§4.2) |
-| `switchMatrix` | §3.7 table | setup times |
+| `switchMatrix` | `sameContext` 0, `any` 10, `measuring` 10, `otherTool` 15, `otherStation` 30, `afterCleaning` 30 | setup times (§3.7); no dish term |
 | `minChunk` | 3 min | smallest piece of divisible work |
 | `maxIdleStretch` | 8 min | idle penalty threshold |
 | `slackBuffer` | 10 %, min 2 min | robustness before hard deadlines |
 | `hotHold`, `coldHold` | 10 min, 20 min | serving windows when the recipe gives none |
 | `cleaning` | `shared` | `dedicated`, `shared`, `deferred`, plus `endOfSessionCleaning: true/false` |
-| `miseEnPlace` | `false` | gathering steps; all shelf-stable measuring first; perishables just in time (§3.10) |
+| `miseEnPlace` | `false` | gathering and station set-up steps; all shelf-stable measuring first; perishables just in time (§3.10) |
+| `gatherSplit` | `auto` | shelf-stable gathering: one step per storage place (`place`), one round (`single`), or by place when there is more than one participant (`auto`) |
 | `storageHoldSeconds` | fridge 3600, freezer 600 | how long a perishable may stay out unless the recipe says otherwise |
 | `gatherLeadSeconds` | 900 | with mise en place, perishables come out at most this long before their latest start |
 | `measuringHandoffWaitSeconds` | 180 | wait this long for the measurer before giving a measurement to someone else |
@@ -952,6 +982,9 @@ participant, number of re-plans, number of interrupts, final lateness per dish, 
   UI's choice, but the "Done, next!" granularity determines how precisely progress is known for re-planning.
 - Team tasks and teaching mode need the recipe to say when two people *can* work on one task (a `team` divisibility on
   the operation is the proposal) and never that they *must*.
+- Where things are kept is a fact about the household, not the recipe: which cupboard holds the spices, whether the
+  knives live at the board. Recipes give default storage places (§3.10); a household inventory that overrides them,
+  and gives tools a home station, would make the gathering and set-up steps match the actual kitchen.
 - Whether the host or every peer runs the search. The spec assumes host-authoritative with deterministic replay as a
   fallback for host loss.
 
@@ -983,7 +1016,7 @@ Decisions taken while implementing that refine the spec text:
   instance before the producer finishes, so finishing never overwrites a binding.
 - **Shared containers.** Two tasks whose outputs feed the same consumer may share one reserved container when no
   other instance exists (flour and sugar measured into the same bowl).
-- **Compatible reuse.** A dirty tool last used on the same dish and the same recipe step or unit stream needs no
+- **Compatible reuse.** A dirty tool last used on the same step (the same recipe step or unit stream of one dish) needs no
   cleaning between uses (one pastry brush across four sheets). Instruments (scales, towels, racks, films) never
   soil.
 - **Short passive phases** (under `policy.minAppointmentPassiveSeconds`, default 3 min) keep the cook at the pan

@@ -13,6 +13,7 @@ const INF = Number.POSITIVE_INFINITY
 // Gathering (taking ingredients out) and measuring are separate activities: one person can gather while another measures.
 function isMeasuringTask(task) { return !!task && task.operation === 'measure' }
 function isGatheringTask(task) { return !!task && task.operation === 'gather' }
+function isSettingUpTask(task) { return !!task && task.operation === 'set-up' }
 const URGENCY_RANK = { critical: 0, timed: 1, relaxed: 2 }
 const APPOINTMENT_MAX_ACTIVE = 180
 
@@ -145,12 +146,11 @@ export function dispatch(graph, session, windows, opts = {}) {
 
   function contextOf(task) {
     const c = task.context || {}
-    return { dish: c.dish || task.dishId, station: c.station || 'counter', tool: c.tool || null, task: task.id, soil: task.tools?.some((x) => x.soil === 'wash') ? 'wash' : null, activity: isMeasuringTask(task) ? 'measure' : isGatheringTask(task) ? 'gather' : null }
+    return { dish: c.dish || task.dishId, station: c.station || 'counter', tool: c.tool || null, task: task.id, soil: task.tools?.some((x) => x.soil === 'wash') ? 'wash' : null, activity: isMeasuringTask(task) ? 'measure' : isGatheringTask(task) ? 'gather' : isSettingUpTask(task) ? 'set-up' : null }
   }
 
-  // ---- measuring ownership (spec §5.5): one measurer; sharing only a whole dish, and only for fairness ----
-  const measuring = { owner: null, byDish: new Map() }
-  const measuringKey = (task) => task.dishId || '_mise'
+  // ---- measuring ownership (spec §3.10): one measurer for all of the session's measuring, whatever the dish ----
+  const measuring = { owner: null }
   // fairness is judged against the share of the whole session's work, not of the work handed out so far: measuring
   // comes first, so the measurer is always "ahead" early on without the division of labour being unfair
   function overShare(p) {
@@ -158,35 +158,21 @@ export function dispatch(graph, session, windows, opts = {}) {
     return (loads[p.id] || 0) > fair * (1 + (policy.measuringFairnessTolerance ?? 0.25))
   }
   /** Who should measure this: { cands } to choose from, or { wait } to wait for the measurer. */
-  function pendingMeasuringSeconds(key) {
+  function pendingMeasuringSeconds() {
     let sum = 0
-    for (const x of rt.values()) if (x.status === 'pending' && isMeasuringTask(x.task) && measuringKey(x.task) === key) sum += x.task.active || 0
+    for (const x of rt.values()) if (x.status === 'pending' && isMeasuringTask(x.task)) sum += x.task.active || 0
     return sum
   }
-  function measuringChoice(r, task, cands, t, ready) {
-    const key = measuringKey(task)
-    const started = measuring.byDish.has(key)
-    const ownerId = measuring.byDish.get(key) ?? measuring.owner
-    const owner = ownerId ? pById.get(ownerId) : null
-    if (!started) {
-      // whoever starts a dish's measuring should be able to finish it in one run: prefer lanes without an
-      // appointment in the way for the dish's remaining measuring time
-      const run = pendingMeasuringSeconds(key) + (policy.switchMatrix?.measuring ?? 10) * 4
+  function measuringChoice(r, task, cands, t) {
+    const owner = measuring.owner ? pById.get(measuring.owner) : null
+    if (!owner) {
+      // whoever starts measuring should be able to keep at it: prefer lanes without an appointment in the way
+      const run = pendingMeasuringSeconds() + (policy.switchMatrix?.measuring ?? 10) * 4
       const clear = cands.filter((c) => !laneBlockOverlap(c.p, t, t + run / c.p.speed))
-      const pool = clear.length ? clear : cands
-      if (!owner || overShare(owner)) return { cands: pool }
-      // a dish nobody has started may go to someone who would otherwise stand idle; never split a started dish
-      const others = pool.filter((c) => c.p.id !== owner.id)
-      const otherWork = ready.filter((x) => x !== r && x.status === 'pending' && x.task.kind !== 'sink' && !isMeasuringTask(x.task) && x.fixedStart === null).length
-      if (others.length > otherWork) return { cands: pool }
-      const own = pool.find((c) => c.p.id === owner.id)
-      if (own) return { cands: [own] }
-      const ownerClear = !laneBlockOverlap(owner, owner.freeAt, owner.freeAt + run / owner.speed)
-      const fits = !Number.isFinite(r.window.LS) || owner.freeAt <= r.window.LS + 1e-9
-      if (ownerClear && fits && owner.freeAt - t <= (policy.measuringHandoffWaitSeconds ?? 180)) return { wait: owner.freeAt }
-      return { cands: pool }
+      return { cands: clear.length ? clear : cands }
     }
-    if (!owner || overShare(owner)) return { cands } // fairness: the cheapest candidate takes the rest over
+    // fairness: the cheapest candidate takes the rest over (and becomes the measurer, so nothing interleaves)
+    if (overShare(owner)) return { cands }
     const own = cands.find((c) => c.p.id === owner.id)
     if (own) return { cands: [own] }
     const fits = !Number.isFinite(r.window.LS) || owner.freeAt <= r.window.LS + 1e-9
@@ -194,7 +180,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     return { cands } // the measurer is busy for long or the deadline presses
   }
   function ownsPendingMeasuring(p, ready) {
-    return ready.some((x) => x.status === 'pending' && isMeasuringTask(x.task) && (measuring.byDish.get(measuringKey(x.task)) ?? measuring.owner) === p.id)
+    return measuring.owner === p.id && ready.some((x) => x.status === 'pending' && isMeasuringTask(x.task))
   }
 
   // ---- fairness bookkeeping ------------------------------------------------------------------------------
@@ -228,7 +214,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     const u = r.task.completion ? URGENCY_RANK[r.task.completion.urgency] ?? 2 : 2
     const anchoredBoost = r.window.anchored ? 0 : 1
     // mise en place: gathering and measuring of shelf-stable ingredients comes first
-    const mise = policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task)) && !r.window.anchored ? 0 : 1
+    const mise = policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task)) && !r.window.anchored ? 0 : 1
     return [r.fixedStart !== null ? 0 : r.isCleaning ? 1 : 2, mise, u, r.window.LS + (priorityOffsets[r.id] || 0), anchoredBoost, -(r.task.tedium || 1), r.id]
   }
   function cmpKey(a, b) {
@@ -290,6 +276,12 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (holding.length) {
         // a batch on a unit stream takes only the carriers its units need; siblings take the rest
         if (task.batch && task.unitStream) {
+          // with fewer carriers than batches, batches take carriers in order: a later batch holding a sheet while an
+          // earlier one waits for it can deadlock the consumer that needs both (two sheets per oven round)
+          if (tools.all(need.type).length < task.batch.of) {
+            const earlier = [...rt.values()].some((x) => x.status === 'pending' && x !== r && x.task.dishId === task.dishId && x.task.recipeTaskId === task.recipeTaskId && x.task.batch && x.task.batch.index < task.batch.index)
+            if (earlier) return { ok: false, bindings: [], missingType: need.type, needsCleaning: null, waitUntil: INF }
+          }
           const needed = Math.min(holding.length, carriersNeeded(task, need.type))
           holding = holding.filter((i) => i.busyUntil <= t + 1e-9).slice(0, needed)
           if (holding.length < needed) {
@@ -406,8 +398,6 @@ export function dispatch(graph, session, windows, opts = {}) {
       const exp = Math.max(1, expected[p.id])
       let cost = policy.weights.fair * 60 * ((loads[p.id] || 0) - exp) / exp
       cost += 10 * p.timers.length
-      const sameDish = p.lastContext && p.lastContext.dish === r.task.dishId
-      cost += sameDish ? 0 : 15
       // prefer whoever placed the task (they know the oven) unless overloaded
       if (p.id === r.participant) cost -= 10
       // stability: keep the holder the previous plan had (spec §6.2)
@@ -538,7 +528,7 @@ export function dispatch(graph, session, windows, opts = {}) {
 
     r.status = 'placed'; r.start = s; r.activeEnd = activeEnd; r.end = end; r.participant = p.id
     p.freeAt = Math.max(p.freeAt, activeEnd)
-    if (isMeasuringTask(task)) { measuring.owner = p.id; measuring.byDish.set(measuringKey(task), p.id) }
+    if (isMeasuringTask(task)) measuring.owner = p.id
     p.lastContext = contextOf(task)
     p.load += (active * (task.tedium || 1)) + setup
     loads[p.id] = p.load
@@ -700,7 +690,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (cands.length === 0) continue
       cands.sort((x, y) => x.cost - y.cost || byId(x.p.id, y.p.id))
       if (isMeasuringTask(task)) {
-        const choice = measuringChoice(r, task, cands, t, ready)
+        const choice = measuringChoice(r, task, cands, t)
         if (choice.wait !== undefined) { waitingTimes.push(choice.wait); continue }
         cands = choice.cands
       }
@@ -812,7 +802,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         dirty.sort((a, b) => a.dirtySince - b.dirtySince || byId(a.id, b.id))
         const inst = dirty[0]
         const m = policy.switchMatrix
-        const cleanDur = cleanSeconds[inst.state === 'wash' ? 'wash' : 'rinse'] / p.speed + m.any + m.otherDish + m.afterCleaning
+        const cleanDur = cleanSeconds[inst.state === 'wash' ? 'wash' : 'rinse'] / p.speed + m.any + (m.otherStation ?? 30) + m.afterCleaning
         if (laneBlockOverlap(p, t, t + cleanDur)) continue
         const cr = makeCleaningTask(inst, null, t)
         cr.window.LS = t + 3600 * 4

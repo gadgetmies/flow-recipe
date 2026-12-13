@@ -7,11 +7,15 @@
 // - A measuring step whose input is a fridge or freezer ingredient carries a freshness hold: the measured amount
 //   must be used within the out-of-storage time, so the measuring is anchored close to its use instead of floating
 //   to the start of the session.
-// - With `policy.miseEnPlace`, gathering steps are added: one pantry step that fetches every shelf-stable ingredient
-//   of every dish before anything is measured, and one step per dish and storage place (fridge, freezer) that takes
-//   the perishables out just in time, with a freshness edge to every task that uses them.
+// - With `policy.miseEnPlace`, preparation steps are added, none of them tied to a dish (spec §3.10):
+//   - shelf-stable ingredients are gathered at the start: with more than one cook, one step per storage place
+//     (cupboards, spice rack, drinks cabinet, ...) so that different people can make the trips in parallel;
+//   - fridge and freezer ingredients are taken out just in time, one trip per storage place for everything needed
+//     at about the same time, with a freshness edge to every task that uses them;
+//   - every station that has tools gets a set-up step that gets them out before their first use.
 
 import { toSeconds } from '../units.js'
+import { defaultInventory } from '../inventory.js'
 
 export const DEFAULT_STORAGE_HOLD_SECONDS = Object.freeze({ fridge: 3600, freezer: 600 })
 export const MEASURING_OPERATIONS = new Set(['measure'])
@@ -20,8 +24,8 @@ export const MISE_CONTEXT_DISH = 'mise-en-place'
 /** Where an ingredient is kept and how long it may stay out (seconds; Infinity for the pantry). */
 export function ingredientStorage(ingredient, policy = {}) {
   const props = ingredient?.properties ?? {}
-  const raw = String(props.storage?.value ?? props.storage?.text ?? 'pantry').trim().toLowerCase()
-  if (raw !== 'fridge' && raw !== 'freezer') return { storage: 'pantry', hold: Infinity }
+  const raw = String(props.storage?.value ?? props.storage?.text ?? 'cupboard').trim().toLowerCase()
+  if (raw !== 'fridge' && raw !== 'freezer') return { storage: raw || 'cupboard', hold: Infinity }
   let hold = policy?.storageHoldSeconds?.[raw] ?? DEFAULT_STORAGE_HOLD_SECONDS[raw]
   const out = props['out-of-storage']
   if (out && Number.isFinite(Number(out.number))) {
@@ -94,19 +98,24 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     for (const to of usersOf(u.task.id)) addEdge({ from: u.task.id, to, kind: 'maxlag', hold: u.info.hold })
   }
 
-  if (!policy?.miseEnPlace || uses.length === 0) return
+  if (!policy?.miseEnPlace) return
+
+  // Estimated latest start of every task (seconds; backward pass to the serve times, ignoring resources). It only
+  // orders and groups the generated steps; the planner computes the real windows afterwards.
+  const latest = latestStarts(graph, succ)
 
   // 2. gathering steps
-  const op = opFor('gather')
-  const time = op.time ?? { active: 30, perUnit: 8 }
   const lead = policy?.gatherLeadSeconds ?? 900
-  const make = ({ id, dishId, units, title, text, hold, station, releaseLead = null }) => {
+  const make = ({ id, operation = 'gather', units, title, text, hold, station, releaseLead = null, extra = {} }) => {
+    const op = opFor(operation)
+    const time = op.time ?? { active: 30, perUnit: 8 }
     const active = (time.active ?? 30) + (time.perUnit ?? 8) * units
     graph.tasks[id] = {
       id,
-      dishId,
+      // generated steps belong to no dish: who does them and when depends on the kind of work, not on the dish
+      dishId: null,
       recipeTaskId: id,
-      operation: 'gather',
+      operation,
       title,
       instructions: text,
       units,
@@ -126,7 +135,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       preemptible: op.preemptible ?? 'anywhere',
       resumeCost: op.resumeCost ?? 10,
       completion: null,
-      context: { dish: dishId ?? MISE_CONTEXT_DISH, station: station ?? op.station ?? 'counter', tool: null },
+      context: { dish: MISE_CONTEXT_DISH, station: station ?? op.station ?? 'counter', tool: null },
       tedium: op.tedium ?? 0.8,
       requires: [],
       tools: [],
@@ -139,49 +148,133 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       inputs: [],
       kind: 'work',
       serveWindow: null,
-      gather: true,
+      ...extra,
     }
     return graph.tasks[id]
   }
 
-  // 2a. one pantry step for every shelf-stable ingredient of every dish
-  const pantry = uses.filter((u) => u.info.storage === 'pantry')
-  if (pantry.length) {
-    const perDish = dishes
-      .map((d) => ({ d, list: [...new Set(pantry.filter((u) => u.dish.id === d.id).map((u) => u.ingredient.name || u.ingredient.id))] }))
-      .filter((x) => x.list.length)
-    const count = perDish.reduce((a, x) => a + x.list.length, 0)
-    const text = `Gather from the pantry and set out on the counter: ${perDish.map((x) => `${names(x.list)} (${x.d.title})`).join('; ')}.`
-    const g = make({ id: 'mise:gather-pantry', dishId: null, units: count, title: 'Gather pantry ingredients', text, hold: Infinity })
-    for (const u of pantry) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
+  // 2a. shelf-stable ingredients, at the start. With more than one cook, one step per storage place (cupboards,
+  // spice rack, drinks cabinet...) so that the trips can run in parallel; with one cook, one round.
+  const shelf = uses.filter((u) => !Number.isFinite(u.info.hold))
+  const people = (session.participants ?? []).length
+  const split = policy?.gatherSplit === 'place' || (policy?.gatherSplit !== 'single' && people > 1)
+  const places = [...new Set(shelf.map((u) => u.info.storage))].sort((a, b) => placeOrder(a) - placeOrder(b))
+  const groups = split ? places.map((place) => ({ place, uses: shelf.filter((u) => u.info.storage === place) })) : shelf.length ? [{ place: null, uses: shelf }] : []
+  for (const { place, uses: group } of groups) {
+    const list = [...new Set(group.map((u) => u.ingredient.name || u.ingredient.id))]
+    const from = place ? placeName(place) : names(places.map(placeName))
+    const id = place ? `mise:gather-${place}` : 'mise:gather-shelf'
+    const g = make({ id, units: list.length, title: place ? `Gather from ${from}` : 'Gather shelf-stable ingredients', text: `Gather from ${from} and set out on the counter: ${names(list)}.`, hold: Infinity, extra: { gather: true, storage: place } })
+    for (const u of group) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
   }
 
-  // 2b. per dish and storage place, taken out just in time. Items that keep only briefly (shorter than the
-  // just-in-time lead, e.g. ice) get a step of their own each, right before their use; the rest go together.
-  for (const d of dishes) {
-    for (const storage of ['fridge', 'freezer']) {
-      const group = uses.filter((u) => u.dish.id === d.id && u.info.storage === storage)
-      if (!group.length) continue
-      const shortLived = (u) => u.info.hold < lead
-      const batches = []
-      const long = group.filter((u) => !shortLived(u))
-      if (long.length) batches.push({ suffix: '', uses: long })
-      for (const id of [...new Set(group.filter(shortLived).map((u) => u.ingredient.id))]) {
-        batches.push({ suffix: long.length || group.filter(shortLived).length > 1 ? `:${id}` : '', uses: group.filter((u) => u.ingredient.id === id) })
+  // 2b. fridge and freezer, taken out just in time. Uses are grouped by when they are needed, whatever the dish:
+  // one trip takes out everything needed within the next quarter of an hour (or, for items that keep only briefly,
+  // such as ice, within half their out-of-storage time, item by item).
+  for (const storage of ['fridge', 'freezer']) {
+    const group = uses.filter((u) => u.info.storage === storage).sort((a, b) => latest(a.task.id) - latest(b.task.id) || a.task.id.localeCompare(b.task.id))
+    if (!group.length) continue
+    const shortLived = (u) => u.info.hold < lead
+    const rounds = []
+    const cluster = (list, span, key) => {
+      for (const u of list) {
+        const last = rounds.findLast((r) => r.key === key)
+        if (last && latest(u.task.id) - last.first <= span) last.uses.push(u)
+        else rounds.push({ key, first: latest(u.task.id), uses: [u] })
       }
-      for (const b of batches) {
-        const hold = Math.min(...b.uses.map((u) => u.info.hold))
-        const list = [...new Set(b.uses.map((u) => u.ingredient.name || u.ingredient.id))]
-        const text = `Take ${names(list)} for ${d.title} out of the ${storage}. Use within ${minutes(hold)}; put back what is left.`
-        const g = make({ id: `mise:gather-${storage}:${d.id}${b.suffix}`, dishId: d.id, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: Math.min(lead, hold) })
-        for (const u of b.uses) {
-          addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
-          // out-of-storage time runs from taking it out until it is used: through a measuring step to its users;
-          // each ingredient keeps its own limit (butter may stay out longer than milk)
-          const targets = u.task.operation === 'measure' ? usersOf(u.task.id) : [u.task.id]
-          for (const to of targets) addEdge({ from: g.id, to, kind: 'maxlag', hold: u.info.hold })
-        }
+    }
+    cluster(group.filter((u) => !shortLived(u)), lead, '')
+    for (const ing of [...new Set(group.filter(shortLived).map((u) => u.ingredient.id))]) {
+      const list = group.filter((u) => u.ingredient.id === ing)
+      cluster(list, Math.min(...list.map((u) => u.info.hold)) / 2, ing)
+    }
+    rounds.sort((a, b) => a.first - b.first || a.key.localeCompare(b.key))
+    rounds.forEach((r, i) => {
+      const hold = Math.min(...r.uses.map((u) => u.info.hold))
+      const list = [...new Set(r.uses.map((u) => u.ingredient.name || u.ingredient.id))]
+      const text = `Take ${names(list)} out of the ${storage}. Use within ${minutes(hold)}; put back what is left.`
+      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: Math.min(lead, hold), extra: { gather: true, storage } })
+      for (const u of r.uses) {
+        addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
+        // out-of-storage time runs from taking it out until it is used: through a measuring step to its users;
+        // each ingredient keeps its own limit (butter may stay out longer than milk)
+        const targets = u.task.operation === 'measure' ? usersOf(u.task.id) : [u.task.id]
+        for (const to of targets) addEdge({ from: g.id, to, kind: 'maxlag', hold: u.info.hold })
+      }
+    })
+  }
+
+  // 3. setting up the stations: one step per station that gets out the tools first used there and sets them up,
+  // before the first task that uses them. Tools stay at their station where they can (knives and boards especially);
+  // containers travel with the food afterwards.
+  const inventory = new Map((session.inventory?.tools ?? defaultInventory().tools).map((t) => [t.type, t]))
+  const toolUse = new Map() // type → { station, first, qty, tasks }
+  for (const t of Object.values(graph.tasks)) {
+    if (t.kind !== 'work' || t.gather || !t.tools?.length) continue
+    for (const tool of t.tools) {
+      const at = latest(t.id)
+      const cur = toolUse.get(tool.type)
+      if (!cur) toolUse.set(tool.type, { station: t.context?.station ?? 'counter', first: at, qty: tool.qty ?? 1, tasks: [t.id] })
+      else {
+        if (at < cur.first || (at === cur.first && t.id < cur.tasks[0])) Object.assign(cur, { station: t.context?.station ?? 'counter', first: at })
+        cur.qty += tool.qty ?? 1
+        cur.tasks.push(t.id)
       }
     }
   }
+  const stations = new Map()
+  for (const [type, use] of toolUse) {
+    if (!stations.has(use.station)) stations.set(use.station, [])
+    stations.get(use.station).push({ type, ...use })
+  }
+  for (const [station, list] of [...stations].sort((a, b) => Math.min(...a[1].map((x) => x.first)) - Math.min(...b[1].map((x) => x.first)) || a[0].localeCompare(b[0]))) {
+    list.sort((a, b) => a.first - b.first || a.type.localeCompare(b.type))
+    const items = list.map((x) => {
+      const inv = inventory.get(x.type)
+      if (inv?.consumable) return toolName(x.type, 1)
+      const n = Math.max(1, Math.min(inv?.count ?? 1, x.qty))
+      return n > 1 ? `${n} ${toolName(x.type, n)}` : toolName(x.type, 1)
+    })
+    const g = make({ id: `mise:set-up:${station}`, operation: 'set-up', units: list.length, title: `Set up the ${station}`, text: `Get out and set up at the ${station}: ${names(items)}.`, hold: Infinity, station, extra: { setUp: true } })
+    for (const to of new Set(list.flatMap((x) => x.tasks))) addEdge({ from: g.id, to, kind: 'fs' })
+  }
+}
+
+// Shelf-stable storage places in a usual walking order; recipes may name others (`storage` property), which keep
+// their name ("the cellar").
+const PLACES = ['cupboard', 'pantry', 'spice-rack', 'counter', 'bar', 'cellar']
+const PLACE_NAMES = { cupboard: 'the cupboards', pantry: 'the pantry', 'spice-rack': 'the spice rack', counter: 'the fruit bowl and bread box', bar: 'the drinks cabinet', cellar: 'the cellar' }
+function placeOrder(p) {
+  const i = PLACES.indexOf(p)
+  return i < 0 ? PLACES.length : i
+}
+function placeName(p) {
+  return PLACE_NAMES[p] ?? `the ${p.replace(/-/g, ' ')}`
+}
+
+function toolName(type, n) {
+  const name = type.replace(/-/g, ' ')
+  if (n <= 1) return name
+  if (/fe$/.test(name)) return name.replace(/fe$/, 'ves')
+  if (/(s|sh|ch|x)$/.test(name)) return `${name}es`
+  return `${name}s`
+}
+
+/** Latest start (seconds relative to the earliest serve time) of every task, by a backward pass without resources. */
+function latestStarts(graph, succ) {
+  const memo = new Map()
+  const serves = Object.values(graph.tasks).map((t) => t.serveWindow?.latest).filter(Number.isFinite)
+  const ref = serves.length ? Math.min(...serves) : 0
+  const visit = (id) => {
+    if (memo.has(id)) return memo.get(id)
+    memo.set(id, 0) // cycle guard
+    const t = graph.tasks[id]
+    const dur = (t?.active ?? 0) + (t?.passive ?? 0)
+    let lf = Number.isFinite(t?.serveWindow?.latest) ? (t.serveWindow.latest - ref) / 1000 : Infinity
+    for (const e of succ.get(id) ?? []) if (e.kind !== 'maxlag') lf = Math.min(lf, visit(e.to))
+    const ls = (Number.isFinite(lf) ? lf : 0) - dur
+    memo.set(id, ls)
+    return ls
+  }
+  return visit
 }

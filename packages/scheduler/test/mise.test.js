@@ -43,8 +43,9 @@ test('measuring for different dishes is one activity; same dish, station and too
   assert.ok(switchSeconds(mix, { ...soup, activity: null }, m) > m.any)
 })
 
-test('ingredient storage: fridge and freezer defaults, recipe override, pantry', () => {
-  assert.deepEqual(ingredientStorage({ properties: {} }), { storage: 'pantry', hold: Infinity })
+test('ingredient storage: fridge and freezer defaults, recipe override, shelf-stable places', () => {
+  assert.deepEqual(ingredientStorage({ properties: {} }), { storage: 'cupboard', hold: Infinity })
+  assert.deepEqual(ingredientStorage({ properties: { storage: { value: 'spice-rack' } } }), { storage: 'spice-rack', hold: Infinity })
   assert.equal(ingredientStorage({ properties: { storage: { value: 'fridge' } } }).hold, 3600)
   assert.equal(ingredientStorage({ properties: { storage: { value: 'freezer' } } }).hold, 600)
   assert.equal(ingredientStorage({ properties: { storage: { value: 'fridge' }, 'out-of-storage': { number: 30, unit: 'minutes' } } }).hold, 1800)
@@ -61,27 +62,45 @@ test('perishable measuring carries an out-of-storage hold; no gathering steps wi
   assert.equal(flour.hold, Infinity)
 })
 
-test('mise en place adds a pantry step for every dish and just-in-time fridge and freezer steps', () => {
+const gathers = (graph, storage) => Object.values(graph.tasks).filter((t) => t.operation === 'gather' && (!storage || t.storage === storage))
+
+test('mise en place: a gathering step per storage place, just-in-time fridge and freezer trips, station set-up', () => {
   const { graph } = run(['buns', 'negroni'], 2, { miseEnPlace: true })
-  const pantry = graph.tasks['mise:gather-pantry']
-  assert.ok(pantry, 'pantry gathering step')
-  assert.equal(pantry.hold, Infinity)
-  assert.match(pantry.instructions, /flour/)
-  assert.match(pantry.instructions, /Campari/)
+  // shelf-stable: one step per place with more than one cook, none tied to a dish
+  const cupboard = graph.tasks['mise:gather-cupboard']
+  assert.ok(cupboard, 'cupboard gathering step')
+  assert.equal(cupboard.hold, Infinity)
+  assert.equal(cupboard.dishId, null)
+  assert.match(cupboard.instructions, /flour/)
+  assert.match(graph.tasks['mise:gather-spice-rack'].instructions, /cardamom/)
+  assert.match(graph.tasks['mise:gather-bar'].instructions, /Campari/)
   const flourMeasure = Object.values(graph.tasks).find((t) => t.operation === 'measure' && t.inputs.some((i) => i.ref === 'flour'))
-  assert.ok(graph.edges.some((e) => e.from === pantry.id && e.to === flourMeasure.id && e.kind === 'fs'))
-  const fridge = graph.tasks['mise:gather-fridge:buns']
-  assert.equal(fridge.hold, 3600)
-  assert.match(fridge.instructions, /milk/)
-  // ice keeps only 5 min: one step per item, right before each use
-  const ice = graph.tasks['mise:gather-freezer:negroni-2:ice-cubes']
-  const bigIce = graph.tasks['mise:gather-freezer:negroni-2:large-ice-cube']
-  assert.equal(ice.hold, 300, 'ice override: 5 min')
-  assert.equal(bigIce.hold, 300)
+  assert.ok(graph.edges.some((e) => e.from === cupboard.id && e.to === flourMeasure.id && e.kind === 'fs'))
+  // fridge: grouped by when the items are needed, not by dish
+  const milkTrip = gathers(graph, 'fridge').find((t) => /milk/.test(t.instructions))
+  assert.equal(milkTrip.hold, 3600)
+  assert.equal(milkTrip.dishId, null)
+  // ice keeps only 5 min: a trip of its own, right before each use
+  const ice = gathers(graph, 'freezer')
+  assert.ok(ice.length >= 2)
+  for (const t of ice) assert.equal(t.hold, 300, 'ice override: 5 min')
   // the out-of-storage time runs through the measuring step to its users
   const milkMeasure = Object.values(graph.tasks).find((t) => t.operation === 'measure' && t.inputs.some((i) => i.ref === 'milk'))
   const milkUsers = graph.edges.filter((e) => e.from === milkMeasure.id && e.kind === 'fs').map((e) => e.to)
-  for (const u of milkUsers) assert.ok(graph.edges.some((e) => e.from === fridge.id && e.to === u && e.kind === 'maxlag' && e.hold === 3600))
+  for (const u of milkUsers) assert.ok(graph.edges.some((e) => e.from === milkTrip.id && e.to === u && e.kind === 'maxlag' && e.hold === 3600))
+  // every tool-using task waits for the set-up of the station that gets its tools out
+  const setUps = Object.values(graph.tasks).filter((t) => t.operation === 'set-up')
+  assert.ok(setUps.some((t) => t.id === 'mise:set-up:bar' && /mixing glass/.test(t.instructions)))
+  for (const t of Object.values(graph.tasks).filter((x) => x.kind === 'work' && x.tools?.length)) {
+    assert.ok(graph.edges.some((e) => e.to === t.id && e.kind === 'fs' && e.from.startsWith('mise:set-up:')), `${t.id} has no set-up`)
+  }
+})
+
+test('one cook gathers the shelf-stable ingredients in one round', () => {
+  const { graph } = run(['buns', 'negroni'], 1, { miseEnPlace: true })
+  const shelf = gathers(graph).filter((t) => t.hold === Infinity)
+  assert.deepEqual(shelf.map((t) => t.id), ['mise:gather-shelf'])
+  assert.match(shelf[0].instructions, /cupboards.*spice rack.*drinks cabinet/)
 })
 
 test('one cook measures a dish: no hand-over of the scale and no waiting for it', () => {
@@ -92,27 +111,25 @@ test('one cook measures a dish: no hand-over of the scale and no waiting for it'
   assert.ok(!items(plan).some((it) => it.kind === 'blocked' && /kitchen-scale/.test(it.title)))
 })
 
-test('with mise en place: pantry first, shelf-stable measuring up front, perishables within their out-of-storage time', () => {
+test('with mise en place: shelf-stable gathering and set-up first, shelf-stable measuring up front, perishables within their out-of-storage time', () => {
   const { plan, graph } = run(['buns', 'tiramisu', 'negroni'], 3, { miseEnPlace: true })
   assert.ok(!plan.diagnostics.some((d) => ['INVARIANT', 'DEADLOCK', 'LATE'].includes(d.code)), JSON.stringify(plan.diagnostics))
   const all = items(plan)
   const byTask = new Map()
   for (const it of all) if (it.kind !== 'blocked') byTask.set(it.taskId, it)
-  const pantry = byTask.get('mise:gather-pantry')
-  assert.ok(pantry.start <= plan.startTime + 60_000, 'the pantry step opens the session')
+  // shelf-stable gathering and station set-up open the session, shared out between the cooks
+  const opening = all.filter((it) => /^mise:(gather-(cupboard|spice-rack|bar|counter)|set-up:)/.test(it.taskId))
+  for (const it of opening) assert.ok(it.start <= plan.startTime + 10 * 60_000, `${it.taskId} opens the session`)
+  assert.ok(new Set(opening.map((it) => it.lane)).size >= 2, 'the opening trips run in parallel')
   // every measurement of a shelf-stable ingredient happens before any cooking step of its dish other than gathering/measuring
   const shelf = measuringItems(plan, graph).filter((it) => opOf(graph, it) === 'measure' && graph.tasks[it.taskId].hold === Infinity)
   const firstCooking = Math.min(...all.filter((it) => it.kind === 'work' && !['measure', 'gather'].includes(opOf(graph, it))).map((it) => it.start))
   const upFront = shelf.filter((it) => it.end <= firstCooking + 30 * 60_000)
   assert.ok(upFront.length >= shelf.length - 1, `shelf-stable measuring up front: ${upFront.length}/${shelf.length}`)
-  // each dish's shelf-stable measuring is done by one person
-  const per = new Map()
-  for (const it of shelf) {
-    const d = graph.tasks[it.taskId].dishId
-    if (!per.has(d)) per.set(d, new Set())
-    per.get(d).add(it.lane)
-  }
-  for (const [d, people] of per) assert.equal(people.size, 1, `${d} measured by ${[...people]}`)
+  // measuring is one activity, not split by dish: it changes hands rarely
+  let handovers = 0
+  for (let i = 1; i < shelf.length; i++) if (shelf[i].lane !== shelf[i - 1].lane) handovers++
+  assert.ok(handovers <= 2, `measuring changed hands ${handovers} times`)
   // freshness: every gather → user maxlag edge holds in the plan
   for (const e of graph.edges.filter((x) => x.kind === 'maxlag' && x.from.startsWith('mise:'))) {
     const g = byTask.get(e.from), u = byTask.get(e.to)

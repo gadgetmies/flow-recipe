@@ -136,7 +136,7 @@ Inventory = {
 }
 Policy = {   // defaults in planner/policy.js, see spec §11
   weights: { fair: 10, idle: 8, switch: 3, interrupt: 5, robust: 2, span: 1, stable: 4 },
-  switchMatrix: { sameContext: 0, sameDishSameStation: 15, sameDishOtherStation: 30, otherDish: 60, afterCleaning: 30, any: 10 },
+  switchMatrix: { sameContext: 0, any: 10, otherTool: 15, otherStation: 30, afterCleaning: 30, measuring: 10 },
   minChunkSeconds: 180, maxIdleStretchSeconds: 480, slackBufferFraction: 0.1, slackBufferMinSeconds: 120,
   hotHoldSeconds: 600, coldHoldSeconds: 1200,
   cleaning: 'shared'|'dedicated'|'deferred', endOfSessionCleaning: true,
@@ -188,9 +188,12 @@ Diagnostic = { code, message, dish?, task?, delta? }
 ```
 
 Ingredient handling (spec §3.10, `graph/mise.js`): measuring steps of fridge/freezer ingredients get an
-out-of-storage hold; with `policy.miseEnPlace` the builder adds `gather` tasks (`mise:gather-pantry`, and
-`mise:gather-<fridge|freezer>:<dishId>[:<ingredientId>]`) with fs edges to the users and maxlag edges through measuring
-steps. Gather tasks have `dishId: null` (pantry) or the dish id, `operation: 'gather'`, `releaseLead` (seconds).
+out-of-storage hold; with `policy.miseEnPlace` the builder adds steps that belong to no dish (`dishId: null`):
+`gather` tasks per shelf-stable storage place (`mise:gather-<place>`, or one `mise:gather-shelf` with
+`gatherSplit: 'single'` or a single participant), just-in-time fridge and freezer trips grouped by time of use
+(`mise:gather-<fridge|freezer>:<n>`, with `storage` and `releaseLead` in seconds), and `set-up` tasks per station
+(`mise:set-up:<station>`) that get out the tools first used there. They have fs edges to their users; trips out of the
+fridge or freezer also have maxlag edges through measuring steps.
 
 Rules (spec §5.1–5.2): expansion to fixpoint; join → one instance (durations summed, instructions concatenated);
 quantities propagated backward from each dish's final outputs (scale applied); batch instantiation when a carrier or

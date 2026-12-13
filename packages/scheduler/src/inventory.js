@@ -38,8 +38,8 @@ export const TOOL_TYPES = [
   { type: 'precision-scale', count: 1, capacity: null },
   { type: 'towel', count: 3, capacity: null },
   // consumables modelled as tools with large counts
-  { type: 'parchment-paper', count: 20, capacity: null },
-  { type: 'cling-film', count: 20, capacity: null },
+  { type: 'parchment-paper', count: 20, capacity: null, consumable: true },
+  { type: 'cling-film', count: 20, capacity: null, consumable: true },
   { type: 'cover', count: 3, capacity: null },
 ]
 

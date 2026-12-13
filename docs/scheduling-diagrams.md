@@ -219,7 +219,7 @@ flowchart TB
   buf["8. buffers between per-unit tasks<br/>(carrier or counter space)"] --> next{"more dishes?"}
   next -- yes --> start
   next -- no --> mise
-  mise["9. applyIngredientHandling<br/>storage holds; with mise en place,<br/>gathering steps"] --> topo
+  mise["9. applyIngredientHandling<br/>storage holds; with mise en place,<br/>gathering trips and station set-up"] --> topo
   topo["10. topologicalOrder"] --> out[("Graph")]
 ```
 
@@ -326,7 +326,8 @@ this blocking is short.
 ### D11. Ingredient handling and mise en place
 
 What `applyIngredientHandling` adds to the graph. Solid arrows are fs edges, dotted ones are maxlag edges. Without
-mise en place only the freshness holds are added.
+mise en place only the freshness holds are added. None of the added steps belongs to a dish: each is one trip to one
+storage place, or one station.
 
 ```mermaid
 flowchart TB
@@ -334,22 +335,27 @@ flowchart TB
     direction TB
     m1["measure milk<br/>fridge, 60 min out"] -- "fs + maxlag<br/>60 min" --> u1["heat milk"]
   end
-  subgraph mise["Mise en place on: gathering steps"]
+  subgraph mise["Mise en place on: trips and set-up"]
     direction TB
-    gp["gather pantry<br/>all dishes"] --> mf["measure flour"] --> mix["mix in flour"]
-    gf["gather fridge: buns<br/>at most 15 min early"] --> mm["measure milk"] --> hm["heat milk"]
+    gc["gather from the cupboards"] --> mf["measure flour"] --> mix["mix in flour"]
+    gs["gather from the spice rack"] --> mc["measure cardamom"]
+    gb["gather from the drinks cabinet"] --> mcp["measure Campari"]
+    su["set up the counter<br/>scale, bowls, sheets"] --> mf
+    su --> mc
+    gf["fridge trip 1<br/>everything needed in the next 15 min,<br/>any dish"] --> mm["measure milk"] --> hm["heat milk"]
     gf -. "maxlag 60 min" .-> hm
-    gi["gather ice cubes<br/>own step, 5 min"] --> fill["fill glass"]
+    gi["freezer trip<br/>ice cubes, 5 min"] --> fill["fill glass"]
     gi -. "maxlag 5 min" .-> fill
   end
   always ~~~ mise
 ```
 
-Items whose out-of-storage time is shorter than the gathering lead (15 min) get a step of their own, right before use.
+With more than one cook, shelf-stable ingredients are gathered in one step per storage place, so the trips run in
+parallel; with one cook they are one round. Fridge and freezer items are grouped by when they are needed, not by dish.
+Items whose out-of-storage time is shorter than the gathering lead (15 min) get trips of their own, right before use.
+Each station with tools gets a set-up step before the first task that uses them.
 
 ---
-
-## L3 Planner (Phases C to G)
 
 ### D12. One planning run
 
@@ -464,40 +470,31 @@ flowchart LR
   sum --> cost(["cost"])
 ```
 
-Switching time (policy `switchMatrix`, seconds): same task 0; measuring after measuring, or gathering after
-gathering, for any dish 10; same dish,
-station and tool 10; otherwise 10 plus 15 (same dish, same station), 30 (same dish, other station) or 60 (other dish),
-plus 30 right after cleaning.
+Switching time (policy `switchMatrix`, seconds): same task 0; measuring after measuring, a trip after a trip, or a
+set-up after a set-up 10; same station and tool 10; otherwise 10 plus 15 (same station, other tool) or 30 (other
+station), plus 30 right after cleaning. The dish is not part of it: what costs time is the walk and the tool change.
 
 ### D17. Who measures
 
-One person measures, for every dish. Someone else takes a dish over only when they would otherwise stand idle, when
-the measurer is over their fair share, or when waiting for the measurer would take too long.
+One person measures, for every dish. Measuring changes hands only when the measurer is over their fair share, or
+when waiting for them would miss a task's latest start. It is never split by dish.
 
 ```mermaid
 flowchart TB
-  t(["measuring task<br/>for dish X"]) --> started{"has someone started<br/>measuring dish X?"}
-  started -- "no" --> pool["candidates: prefer people whose lane<br/>is clear for all of X's measuring"]
-  pool --> share1{"measurer within their<br/>fair share (+25%)?"}
-  share1 -- "no" --> any1["cheapest candidate<br/>takes dish X"]
-  share1 -- "yes" --> idle{"would someone be idle<br/>without this task?"}
-  idle -- "yes" --> any1
-  idle -- "no" --> free1{"measurer free now?"}
-  free1 -- "yes" --> m1["measurer takes dish X"]
-  free1 -- "no" --> wait1{"measurer free within 3 min,<br/>lane clear, before LS?"}
-  wait1 -- "yes" --> w1["wait for the measurer"]
-  wait1 -- "no" --> any1
-  started -- "yes" --> share2{"dish X's measurer within<br/>their fair share (+25%)?"}
-  share2 -- "no" --> any2["cheapest candidate<br/>takes the rest"]
-  share2 -- "yes" --> free2{"free now?"}
-  free2 -- "yes" --> m2["same person continues"]
-  free2 -- "no" --> wait2{"free within 3 min<br/>and before LS?"}
-  wait2 -- "yes" --> w2["wait for them"]
-  wait2 -- "no" --> any2
+  t(["measuring task,<br/>any dish"]) --> started{"has anyone<br/>measured yet?"}
+  started -- "no" --> pool["candidates: prefer people whose lane<br/>is clear for the whole measuring run"]
+  pool --> first["cheapest candidate<br/>becomes the measurer"]
+  started -- "yes" --> share{"measurer within their<br/>fair share (+25%)?"}
+  share -- "no" --> any["cheapest candidate<br/>takes this one"]
+  share -- "yes" --> free{"measurer free now?"}
+  free -- "yes" --> m["the measurer takes it"]
+  free -- "no" --> wait{"free within 3 min<br/>and before LS?"}
+  wait -- "yes" --> w["wait for the measurer"]
+  wait -- "no" --> any
 ```
 
 The fair share is measured against the whole session's work, not the work handed out so far, because measuring comes
-first and the measurer would otherwise always look ahead.
+first and the measurer would otherwise always look ahead. Whoever measures last becomes the measurer from then on.
 
 ### D18. Phase D: pipeline balancing
 
@@ -923,10 +920,11 @@ gantt
 
 ### D36. Mise en place: buns and a negroni for two cooks
 
-From the real plan with mise en place on. Gathering and measuring are separate activities: Bea fetches the pantry
-items for both dishes while Ada takes the buns' fridge items out and starts measuring, and Ada then measures for both
-dishes. Fridge and freezer items come out just before use: milk at 16:24 for the buns, vermouth at 17:40 and ice at
-17:51 and 17:59 for the negroni served at 18:10.
+From the real plan with mise en place on. Bea makes the trips to the cupboards, the drinks cabinet, the spice rack
+and the fruit bowl and sets up the bar, while Ada sets up the counter and then measures for both dishes in one run.
+Nobody's work follows a dish: Ada measures the buns' sugar and the negroni's Campari back to back. Fridge and freezer
+items come out just before use: the buns' milk, eggs and butter at 16:26, the egg for brushing at 17:18, vermouth at
+17:40 and ice at 17:50 and 17:59 for the negroni served at 18:10.
 
 ```mermaid
 gantt
@@ -934,26 +932,31 @@ gantt
   dateFormat HH:mm
   axisFormat %H:%M
   section Ada
-  gather from fridge (buns)    :crit, a1, 16:24, 1m
-  measure milk, cardamom, flour, sugar :a2, 16:26, 4m
-  measure rum, bitters, Campari :a3, 16:30, 4m
-  measure yeast, dissolve yeast :a4, 16:34, 3m
-  measure eggs and butter, beat egg :a5, 16:38, 4m
-  split dough, place on sheets :a6, 17:05, 20m
-  gather from fridge (negroni) :crit, a7, 17:40, 1m
-  measure vermouth             :a8, 17:41, 1m
-  gather ice cubes             :crit, a9, 17:51, 1m
-  fill glass, build drink      :a10, 17:52, 2m
-  gather large ice cube        :crit, a11, 17:59, 1m
+  set up the counter           :crit, a1, 16:20, 2m
+  measure sugar, cardamom, flour :a2, 16:22, 3m
+  measure bitters, rum, Campari :a3, 16:25, 4m
+  measure milk, heat milk      :a4, 16:29, 3m
+  measure yeast, eggs, butter  :a5, 16:33, 4m
+  roll buns                    :a6, 17:02, 16m
+  fridge trip (egg)            :crit, a7, 17:18, 1m
+  beat egg, brush, sprinkle    :a8, 17:19, 11m
+  measure vermouth             :a9, 17:44, 1m
+  build drink                  :a10, 17:53, 1m
+  freezer trip (large ice cube) :crit, a11, 17:59, 1m
+  transfer to rack             :a12, 18:00, 4m
   section Bea
-  gather pantry, both dishes   :b1, 16:24, 2m
-  line sheets                  :b2, 16:27, 3m
-  peel orange                  :b3, 16:34, 2m
-  mix and knead dough          :b4, 16:40, 3m
-  roll buns                    :b5, 17:06, 16m
-  stir negroni                 :b6, 17:59, 1m
-  garnish                      :b7, 18:06, 3m
+  cupboards, drinks cabinet, spice rack, fruit bowl :crit, b1, 16:20, 4m
+  set up the bar               :crit, b2, 16:24, 2m
+  fridge trip (milk, yeast, eggs, butter) :crit, b3, 16:26, 1m
+  line sheets, peel orange     :b4, 16:27, 6m
+  dissolve yeast, mix, knead   :b5, 16:35, 4m
+  split dough, place on sheets :b6, 17:01, 21m
+  fridge trip (vermouth)       :crit, b7, 17:40, 1m
+  freezer trip (ice cubes)     :crit, b8, 17:50, 1m
+  fill glass                   :b9, 17:52, 1m
+  take buns out, stir, strain  :b10, 17:59, 4m
+  garnish                      :b11, 18:06, 3m
 ```
 
-Without mise en place there are no gathering steps; measuring still goes to one person per dish and perishable
+Without mise en place there are no gathering or set-up steps; measuring still goes to one person and perishable
 ingredients still carry their out-of-storage holds (D11).

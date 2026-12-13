@@ -14,7 +14,7 @@
         <ingredient id="bicarb-of-soda">bicarb of soda</ingredient>
         <ingredient id="cocoa-powder">cocoa powder</ingredient>
         <ingredient id="caster-sugar">caster sugar</ingredient>
-        <ingredient id="vanilla-extract">vanilla extract</ingredient>
+        <ingredient id="vanilla-extract">vanilla extract<properties><property name="storage" value="spice-rack"/></properties></ingredient>
         <ingredient id="vegan-cream">vegan cream<properties><property name="storage" value="fridge"/></properties></ingredient>
         <ingredient id="margarine">margarine<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
         <ingredient id="vegetable-oil">vegetable oil</ingredient>
