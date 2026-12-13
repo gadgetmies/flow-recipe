@@ -1,8 +1,8 @@
 // One plan item as a card: title, dish chip, instructions, planned window, hand-offs, tools, units, and the action
 // buttons that emit events (taskStarted / taskDone / taskPaused / taskProgress / appointmentAcknowledged).
 // `readOnly` hides the buttons (the demo), `now` replaces the wall clock for countdowns (the demo's simulated clock).
-// A wait for a tool offers to look for another unit (found → the kitchen has one more, the plan is redone) and to open
-// the tools list with the missing tools first (`onFoundTool(type)`, `onShowTools(type)`; spec §6.3.1).
+// A wait for a tool or a station opens the kitchen list with the missing ones first (`onShowTools(type)`), where a
+// count can be changed when another unit turns up (spec §6.3.1).
 
 import { useEffect, useState } from 'react'
 import { Box, Button, Card, CardContent, Chip, LinearProgress, Stack, Typography } from '@mui/material'
@@ -11,7 +11,6 @@ import PauseIcon from '@mui/icons-material/Pause'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import AlarmIcon from '@mui/icons-material/Alarm'
 import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty'
-import SearchIcon from '@mui/icons-material/Search'
 import BuildIcon from '@mui/icons-material/Build'
 import { fmtClock, fmtCountdown, fmtMinutes } from '../utils/time'
 import { dishTitle, itemColor, kindLabel, participantName, unitsLeft } from '../utils/plan'
@@ -36,10 +35,8 @@ export default function TaskCard({
   timerDue = null,
   readOnly = false,
   now: nowProp = null,
-  onFoundTool = null,
   onShowTools = null,
 }) {
-  const [searching, setSearching] = useState(false)
   const [wallClock, setWallClock] = useState(Date.now())
   const now = nowProp ?? wallClock
   const hasTimer = !!item.timer
@@ -55,7 +52,7 @@ export default function TaskCard({
   const isPaused = item.status === 'paused'
   const isAppointment = item.kind === 'appointment'
   const isBlocked = item.kind === 'blocked'
-  const waitTool = isBlocked && item.waitedFor?.resource === 'tool' ? item.waitedFor.type : null
+  const waitTool = isBlocked && ['tool', 'station'].includes(item.waitedFor?.resource) ? item.waitedFor.type : null
   const perUnit = !!item.units
   const unitStream = item.context?.tool && /bun|cake|drink/.test(item.context.tool) ? item.context.tool : item.units && item.dishId ? dishTitle(session, item.dishId).toLowerCase() : 'units'
   const left = unitsLeft(item)
@@ -104,38 +101,12 @@ export default function TaskCard({
                     {item.inputsFrom.length > 0 && ` from ${item.inputsFrom.map((h) => participantName(session, h.participantId)).join(', ')}`}
                   </Typography>
                 </Stack>
-                {waitTool && canAct && !isDone && (onFoundTool || onShowTools) && (
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    {onFoundTool &&
-                      (searching ? (
-                        <>
-                          <Typography variant="body2" sx={{ width: '100%' }}>
-                            Is there another {toolLabel(waitTool)} somewhere in the kitchen?
-                          </Typography>
-                          <Button
-                            variant="contained"
-                            onClick={() => {
-                              setSearching(false)
-                              onFoundTool(waitTool)
-                            }}
-                          >
-                            Found one
-                          </Button>
-                          <Button variant="outlined" onClick={() => setSearching(false)}>
-                            No luck
-                          </Button>
-                        </>
-                      ) : (
-                        <Button variant="outlined" startIcon={<SearchIcon />} onClick={() => setSearching(true)}>
-                          Look for another {toolLabel(waitTool)}
-                        </Button>
-                      ))}
-                    {onShowTools && !searching && (
-                      <Button variant="text" startIcon={<BuildIcon />} onClick={() => onShowTools(waitTool)}>
-                        Missing tools
-                      </Button>
-                    )}
-                  </Stack>
+                {waitTool && canAct && !isDone && onShowTools && (
+                  <Box>
+                    <Button variant="outlined" startIcon={<BuildIcon />} onClick={() => onShowTools(waitTool)}>
+                      Missing tools
+                    </Button>
+                  </Box>
                 )}
               </Stack>
             ) : null}

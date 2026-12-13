@@ -111,8 +111,6 @@ function MainApp() {
 
   const status = session?.status || 'draft'
   const toolShortages = plan?.report?.toolShortages || []
-  const toolCount = (type) => session?.inventory?.tools?.find((t) => t.type === type)?.count ?? toolShortages.find((x) => x.type === type)?.count ?? 1
-  const foundTool = (type) => updateInventory({ tools: [{ type, count: toolCount(type) + 1 }] })
   const isRunning = status === 'running' || status === 'done'
 
   // GO popup when the host starts the session (cooks only)
@@ -318,7 +316,6 @@ function MainApp() {
                             actAs={isHost && !own ? item.participantId : null}
                             onToggle={() => setSelected({ uuid: item.uuid, participantId: item.participantId })}
                             onEvent={sendEvent}
-                            onFoundTool={foundTool}
                             onShowTools={(type) => setToolsFor(type)}
                           />
                         )

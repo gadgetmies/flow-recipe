@@ -127,6 +127,13 @@ export function projectedEnd(state, item, now) {
   return item.end
 }
 
+/** When an appointment's window opens: window.earliest, else its timer, else its planned start (epoch ms). */
+export function appointmentOpensAt(item) {
+  if (item.window && item.window.earliest !== undefined && item.window.earliest !== null) return item.window.earliest
+  if (item.timer && item.timer.firesAt) return item.timer.firesAt
+  return item.start
+}
+
 /** Number of units an item covers. */
 export function unitsOf(state, item) {
   if (item.units) return item.units.to - item.units.from + 1

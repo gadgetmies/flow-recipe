@@ -64,7 +64,7 @@ test('perishable measuring carries an out-of-storage hold; no gathering steps wi
 
 const gathers = (graph, storage) => Object.values(graph.tasks).filter((t) => t.operation === 'gather' && (!storage || t.storage === storage))
 
-test('mise en place: a gathering step per storage place, just-in-time fridge and freezer trips, station set-up', () => {
+test('mise en place: a gathering step per storage place, just-in-time fridge and freezer trips, tool set-up', () => {
   const { graph } = run(['buns', 'negroni'], 2, { miseEnPlace: true })
   // shelf-stable: one step per place with more than one cook, none tied to a dish
   const cupboard = graph.tasks['mise:gather-cupboard']
@@ -88,27 +88,56 @@ test('mise en place: a gathering step per storage place, just-in-time fridge and
   const milkMeasure = Object.values(graph.tasks).find((t) => t.operation === 'measure' && t.inputs.some((i) => i.ref === 'milk'))
   const milkUsers = graph.edges.filter((e) => e.from === milkMeasure.id && e.kind === 'fs').map((e) => e.to)
   for (const u of milkUsers) assert.ok(graph.edges.some((e) => e.from === milkTrip.id && e.to === u && e.kind === 'maxlag' && e.hold === 3600))
-  // every tool-using task waits for the set-up of the station that gets its tools out
+  // every tool-using task waits for the trip that gets its tools out (one per place the tools are kept)
   const setUps = Object.values(graph.tasks).filter((t) => t.operation === 'set-up')
-  assert.ok(setUps.some((t) => t.id === 'mise:set-up:bar' && /mixing glass/.test(t.instructions)))
+  assert.ok(setUps.some((t) => t.id === 'mise:get-out:glassware' && /mixing glass.* to the bar/.test(t.instructions)))
   for (const t of Object.values(graph.tasks).filter((x) => x.kind === 'work' && x.tools?.length)) {
-    assert.ok(graph.edges.some((e) => e.to === t.id && e.kind === 'fs' && e.from.startsWith('mise:set-up:')), `${t.id} has no set-up`)
+    assert.ok(graph.edges.some((e) => e.to === t.id && e.kind === 'fs' && e.from.startsWith('mise:get-out:')), `${t.id} has no set-up`)
   }
 })
 
-test('tool set-up: by station by default, or one trip per place the tools are kept, delivering to each station', () => {
-  const byStation = run(['buns', 'negroni'], 2, { miseEnPlace: true }).graph
+test('tool set-up: one trip per place the tools are kept by default, delivering to each station, or by station', () => {
+  const byStation = run(['buns', 'negroni'], 2, { miseEnPlace: true, setUpBy: 'station' }).graph
   const counter = byStation.tasks['mise:set-up:counter']
   // four sheets of buns need four sheets, though they are lined in one step; the oven gets none (they travel)
   assert.match(counter.instructions, /4 baking sheets/)
   assert.ok(!byStation.tasks['mise:set-up:oven'])
-  const byPlace = run(['buns', 'negroni'], 2, { miseEnPlace: true, setUpBy: 'tool' }).graph
+  const byPlace = run(['buns', 'negroni'], 2, { miseEnPlace: true }).graph
   const drawer = byPlace.tasks['mise:get-out:drawer']
   assert.match(drawer.instructions, /to the counter; .*to the bar/)
   // every tool-using task still waits for the step that brings its tools
   for (const t of Object.values(byPlace.tasks).filter((x) => x.kind === 'work' && x.tools?.length && !x.setUp)) {
     assert.ok(byPlace.edges.some((e) => e.to === t.id && e.kind === 'fs' && byPlace.tasks[e.from]?.setUp), `${t.id} has no set-up`)
   }
+})
+
+test('only one person at a storage place at a time: station set-ups that share the drawer do not overlap there', () => {
+  for (const setUpBy of ['station', 'tool']) {
+    const { plan, graph } = run(['buns', 'tiramisu', 'negroni'], 3, { miseEnPlace: true, setUpBy })
+    const placed = items(plan).filter((it) => it.kind !== 'blocked' && graph.tasks[it.taskId]?.access)
+    // rebuild each step's visits the way the dispatcher does and check no two people are at a place together
+    const visits = []
+    for (const it of placed) {
+      const acc = graph.tasks[it.taskId].access
+      const w = acc.map((x) => x.items + 1), W = w.reduce((a, b) => a + b, 0), dur = it.end - it.start
+      let off = 0
+      acc.forEach((x, i) => {
+        const share = (dur * w[i]) / W
+        visits.push({ place: x.place, lane: it.lane, id: it.taskId, s: it.start + off, e: it.start + off + Math.min(share, (10 + 6 * x.items) * 1000) })
+        off += share
+      })
+    }
+    for (const a of visits) for (const b of visits) {
+      if (a === b || a.place !== b.place || a.id === b.id) continue
+      assert.ok(!(a.s < b.e - 1 && b.s < a.e - 1), `${setUpBy}: ${a.id} and ${b.id} both at ${a.place}`)
+    }
+  }
+  // by station, the counter and the bar both need the drawer; by tool there is one drawer trip
+  const station = run(['buns', 'negroni'], 2, { miseEnPlace: true, setUpBy: 'station' }).graph
+  const drawerUsers = Object.values(station.tasks).filter((t) => t.access?.some((x) => x.place === 'drawer'))
+  assert.ok(drawerUsers.length >= 2, drawerUsers.map((t) => t.id).join())
+  const tool = run(['buns', 'negroni'], 2, { miseEnPlace: true }).graph
+  assert.deepEqual(Object.values(tool.tasks).filter((t) => t.access?.some((x) => x.place === 'drawer')).map((t) => t.id), ['mise:get-out:drawer'])
 })
 
 test('ice comes out right before the drink is made, not when the glass happens to be free', () => {
@@ -151,7 +180,7 @@ test('with mise en place: shelf-stable gathering and set-up first, shelf-stable 
   const byTask = new Map()
   for (const it of all) if (it.kind !== 'blocked') byTask.set(it.taskId, it)
   // shelf-stable gathering and station set-up open the session, shared out between the cooks
-  const opening = all.filter((it) => /^mise:(gather-(cupboard|spice-rack|bar|counter)|set-up:)/.test(it.taskId))
+  const opening = all.filter((it) => /^mise:(gather-(cupboard|spice-rack|bar|counter)|get-out:)/.test(it.taskId))
   for (const it of opening) assert.ok(it.start <= plan.startTime + 10 * 60_000, `${it.taskId} opens the session`)
   assert.ok(new Set(opening.map((it) => it.lane)).size >= 2, 'the opening trips run in parallel')
   // every measurement of a shelf-stable ingredient happens before any cooking step of its dish other than gathering/measuring

@@ -152,7 +152,7 @@ test('buns at scale 1 with the default inventory reproduces spec §8', () => {
   assert.equal(sink.kind, 'sink')
   assert.equal(sink.active, 0)
   assert.equal(sink.hold, 600)
-  assert.deepEqual(sink.serveWindow, { earliest: SERVE, latest: SERVE + 300_000 })
+  assert.deepEqual(sink.serveWindow, { earliest: SERVE, target: SERVE, latest: SERVE + 300_000 })
   assert.deepEqual(sink.inputs.map((i) => i.ref), ['buns-on-rack'])
   const toSink = edges(graph, (e) => e.to === 'buns:sink')
   assert.deepEqual(toSink.filter((e) => e.kind === 'fs').map((e) => e.from).sort(), ['buns:transfer#b1', 'buns:transfer#b2'])

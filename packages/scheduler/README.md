@@ -180,7 +180,7 @@ TaskInstance = {
   hold: seconds | Infinity,
   outputs: [{ id, amount, unit }], inputs: [{ ref, amount }],
   kind: 'work' | 'sink',             // sink = virtual serve task (active 0)
-  serveWindow: { earliest, latest } | null,   // epochMs, sinks only
+  serveWindow: { earliest, target, latest } | null,   // epochMs, sinks only; the planner aims at `target` (the serve time)
 }
 Edge = { from, to, kind: 'fs' | 'stream' | 'maxlag', lag: seconds /* stream: SS lag */, ffLag: seconds, hold: seconds /* maxlag */, unitStream }
 Buffer = { from, to, carrier: string|null /* tool type */, capPerCarrier: number, carriers: number, capacity: number, releaseTask: id|null, station: 'counter'|null }
@@ -191,9 +191,12 @@ Ingredient handling (spec §3.10, `graph/mise.js`): measuring steps of fridge/fr
 out-of-storage hold; with `policy.miseEnPlace` the builder adds steps that belong to no dish (`dishId: null`):
 `gather` tasks per shelf-stable storage place (`mise:gather-<place>`, or one `mise:gather-shelf` with
 `gatherSplit: 'single'` or a single participant), just-in-time fridge and freezer trips grouped by time of use
-(`mise:gather-<fridge|freezer>:<n>`, with `storage` and `releaseLead` in seconds), and `set-up` tasks per station
-(`mise:set-up:<station>`) that get out the tools first used there. They have fs edges to their users; trips out of the
-fridge or freezer also have maxlag edges through measuring steps.
+(`mise:gather-<fridge|freezer>:<n>`, with `storage` and `releaseLead` in seconds), and `set-up` tasks that get out the tools: one trip per place the tools are kept (`mise:get-out:<place>`,
+`setUpBy: 'tool'`), per station (`mise:set-up:<station>`, `setUpBy: 'station'`) or per tool type (`setUpBy: 'type'`);
+the default `'auto'` is by tool with more than one cook and by station with one. They have fs
+edges to their users; trips out of the fridge or freezer also have maxlag edges through measuring steps. Every one
+lists the storage places it opens (`access: [{ place, items }]`, walking order); the dispatcher lets only one person at a
+place at a time, and a step waiting for one is `waitedFor: { type: place, resource: 'storage' }`.
 
 Rules (spec §5.1–5.2): expansion to fixpoint; join → one instance (durations summed, instructions concatenated);
 quantities propagated backward from each dish's final outputs (scale applied); batch instantiation when a carrier or
@@ -215,8 +218,9 @@ Plan = {
   diagnostics: [Diagnostic],
   diff: [{ participantId, changes: [{ uuid, field, from, to, reason }] }] | null,
   lanes: [Lane],
-  dishes: [{ dishId, serveTarget, plannedServe, spread, holdUsed, late: seconds }],
-  report: { toolShortages: [{ type, waits, minutes, count, items: [uuid] }] /* longest wait first */, fairness: number, loads: { [participantId]: { load, expected } }, switches, interruptsRisk, makespan, planningMs,
+  dishes: [{ dishId, serveTarget, plannedServe, spread, holdUsed, late: seconds /* past the tolerance */, behind: seconds /* past the serve time */ }],
+  report: { toolShortages: [{ type, waits, minutes, count, items: [uuid] }] /* longest wait first */,
+    targets: { lead: { [dishId]: seconds }, notBefore: { [taskId]: epochMs } } /* internal targets; re-plans start from them */, fairness: number, loads: { [participantId]: { load, expected } }, switches, interruptsRisk, makespan, planningMs,
             objective: { total, terms, weighted },                 // spec §4.2, lower is better
             search: { iterations, improved, budgetMs, hintsApplied },
             chains: [ Phase D analysis per per-unit chain, incl. perBurst workforce ] },
@@ -255,7 +259,7 @@ exactly one appointment holder, serve windows met or a diagnostic present.
 Event = { type: 'sessionStarted'|'taskStarted'|'taskDone'|'taskPaused'|'taskProgress'|'timerFired'|'appointmentAcknowledged'|'participantJoined'|'participantLeft'|'participantPaused'|'resourceChanged'|'deadlineChanged', at: epochMs, participantId?, uuid?, units?, payload? }
 State = { session, graph, catalogue, plan, events: [Event], frozen: { [uuid]: Item } }
 createState(session, catalogue, { graph? }) → State   // builds graph (unless given) and the offline plan
-applyEvent(state, event) → { state, replanNeeded: bool, reason }
+applyEvent(state, event) → { state, replanNeeded: bool, reason, ignored? }   // ignored: the uuid is not in the plan (stale)
 replan(state, now) → { state, plan, diff }       // frozen prefix, stability, placeholder reconciliation
 diffPlans(prev, next, now, horizonSeconds) → diff
 chooseInterruptTarget(state, appointment | uuid, now) → { participantId, cost, preempts: uuid|null, broadcast? } | null
@@ -263,7 +267,11 @@ dueInterrupts(state, now) → [{ item, uuid, opensAt, holder, target }]   // app
 ```
 Items carry their actuals: `taskStarted` sets `actualStart` and shifts the planned times by the delta (originals kept
 in `plannedStart`/`plannedEnd`); `taskPaused` turns the item into `kind: 'resume'` with `progress { done, of,
-remainingActive }` under the same uuid, so later events keep addressing one item.
+remainingActive }` under the same uuid, so later events keep addressing one item. A re-plan also keeps appointments
+that are due (window opening within lead + reaction) or acknowledged under their uuid, including the synthetic
+`<taskId>@done` take-out of a done task whose passive phase has ended (the planner no longer emits it; its holder's
+time is blocked via `frozen.appointments`). An event naming a uuid the plan does not have (a phone racing a re-plan)
+is not an error: `applyEvent` returns the state unchanged with `ignored: true` and the reason.
 
 ## 8. Simulation (sim/index.js)
 

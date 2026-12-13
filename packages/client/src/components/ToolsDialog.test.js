@@ -21,22 +21,20 @@ const blocked = {
   waitedFor: { type: 'knife', resource: 'tool' },
 }
 
-test('a wait for a tool offers to look for another one and to see the missing tools', () => {
-  const onFoundTool = jest.fn()
+test('a wait for a tool opens the kitchen list with that tool first', () => {
   const onShowTools = jest.fn()
-  render(<TaskCard item={blocked} session={session} ownParticipantId="p1" laneParticipantId="p1" canAct onFoundTool={onFoundTool} onShowTools={onShowTools} />)
+  render(<TaskCard item={blocked} session={session} ownParticipantId="p1" laneParticipantId="p1" canAct onShowTools={onShowTools} />)
   expect(screen.getAllByText(/Waiting for a free knife/).length).toBeGreaterThan(0)
+  expect(screen.queryByRole('button', { name: /Look for another/ })).toBeNull()
 
   fireEvent.click(screen.getByRole('button', { name: /Missing tools/ }))
   expect(onShowTools).toHaveBeenCalledWith('knife')
+})
 
-  fireEvent.click(screen.getByRole('button', { name: /Look for another knife/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'No luck' }))
-  expect(onFoundTool).not.toHaveBeenCalled()
-
-  fireEvent.click(screen.getByRole('button', { name: /Look for another knife/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'Found one' }))
-  expect(onFoundTool).toHaveBeenCalledWith('knife')
+test('a wait for an oven offers no kitchen shortcut', () => {
+  const oven = { ...blocked, uuid: 'buns:bake@blocked', waitedFor: { type: 'oven', resource: 'appliance' } }
+  render(<TaskCard item={oven} session={session} ownParticipantId="p1" laneParticipantId="p1" canAct onShowTools={() => {}} />)
+  expect(screen.queryByRole('button', { name: /Missing tools/ })).toBeNull()
 })
 
 test('the tools list puts the tools waited for first and sends count changes', () => {
@@ -53,6 +51,22 @@ test('the tools list puts the tools waited for first and sends count changes', (
   expect(onChange).toHaveBeenLastCalledWith({ tools: [{ type: 'grater', count: 2 }] })
 
   fireEvent.change(within(dialog).getByLabelText('new tool'), { target: { value: 'Paring knife' } })
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'add tool' }))
   expect(onChange).toHaveBeenLastCalledWith({ tools: [{ type: 'paring-knife', count: 1 }] })
+})
+
+test('stations can be counted and added, and a waited-for station comes first', () => {
+  const onChange = jest.fn()
+  const inventory = { tools: [{ type: 'bowl', count: 4 }], stations: [{ type: 'counter', count: 2 }, { type: 'sink', count: 1 }] }
+  render(<ToolsDialog open inventory={inventory} shortages={[]} focusType="sink" onChange={onChange} onClose={() => {}} />)
+  const dialog = screen.getByRole('dialog')
+  const labels = within(dialog).getAllByLabelText(/ count$/).map((x) => x.getAttribute('aria-label'))
+  expect(labels).toEqual(['bowl count', 'sink count', 'counter count'])
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'one more sink' }))
+  expect(onChange).toHaveBeenLastCalledWith({ stations: [{ type: 'sink', count: 2 }] })
+
+  fireEvent.change(within(dialog).getByLabelText('new station'), { target: { value: 'Kitchen island' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'add station' }))
+  expect(onChange).toHaveBeenLastCalledWith({ stations: [{ type: 'kitchen-island', count: 1 }] })
 })

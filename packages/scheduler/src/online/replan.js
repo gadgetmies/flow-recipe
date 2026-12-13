@@ -2,7 +2,7 @@
 // items over, and report a per-participant diff against the previous plan (stability, spec §4.2 term C).
 
 import { plan as runPlanner, checkPlan } from '../planner/index.js'
-import { WORK_KINDS, policyOf, allItems, remainingSeconds, sortItems } from './plan-utils.js'
+import { WORK_KINDS, policyOf, allItems, remainingSeconds, sortItems, appointmentOpensAt } from './plan-utils.js'
 
 const FIELD_START_TOLERANCE_MS = 120_000
 
@@ -92,6 +92,52 @@ export function diffPlans(prev, next, now, horizonSeconds, reason = null) {
 }
 
 /**
+ * Appointments that are due (their window opens within lead + reaction time, so the interrupt may already be on a
+ * phone) or acknowledged belong to the present, like started items: they keep their uuid across a re-plan.
+ *
+ * The planner re-places a timed task's take-out only while the task's passive phase is still running. Once it has
+ * ended, the synthetic `…@done` appointment of a done task is not emitted again, and a participant acknowledging
+ * or starting it (the simulator, or a phone racing the host's re-plan) would name an item that no longer exists.
+ * Those are `held`: the planner gets them as `frozen.appointments` (their holder's time is blocked) and they are
+ * carried over to the holder's lane, starting no earlier than `now`.
+ * @returns {{ pending: Item[], held: Item[] }}
+ */
+function pendingAppointments(state, frozen, now) {
+  const policy = policyOf(state.session)
+  const lookahead = (policy.leadSeconds + policy.reactionSeconds) * 1000
+  const pending = allItems(state.plan).filter((it) => it.kind === 'appointment' && it.status === 'planned' && (it.acknowledgedAt || appointmentOpensAt(it) <= now + lookahead))
+  const held = []
+  for (const it of pending) {
+    if (state.graph.tasks[it.uuid]) continue // a take-out task of the graph: the planner places it again
+    const done = frozen.done.find((d) => d.taskId === it.taskId)
+    if (!done || done.end > now) continue // passive phase still running (or task not done): the planner re-places it
+    const late = Math.max(0, now - it.start)
+    held.push(late > 0 ? { ...it, start: it.start + late, end: it.end + late } : it)
+  }
+  return { pending, held }
+}
+
+/**
+ * Put the held appointments back into the new plan; for pending ones the planner placed again under the same uuid
+ * with the same holder, carry the acknowledgement over so the interrupt does not fire a second time.
+ */
+function keepPendingAppointments(next, { pending, held }) {
+  const placed = new Map()
+  for (const lane of next.lanes) for (const it of lane.items) placed.set(it.uuid, { it, lane })
+  for (const old of pending) {
+    const found = placed.get(old.uuid)
+    if (!found || !old.acknowledgedAt || found.it.participantId !== old.participantId || found.it.status !== 'planned' || found.it.acknowledgedAt) continue
+    found.lane.items = found.lane.items.map((it) => (it === found.it ? { ...it, acknowledgedAt: old.acknowledgedAt, acknowledgedBy: old.acknowledgedBy } : it))
+  }
+  for (const item of held) {
+    if (placed.has(item.uuid)) continue
+    let lane = next.lanes.find((l) => l.participantId === item.participantId)
+    if (!lane) { lane = { participantId: item.participantId, items: [], report: { load: 0, expectedLoad: 0, switches: 0, longestLopsidedIdle: 0, timersHeld: 0 } }; next.lanes.push(lane) }
+    lane.items.push(item)
+  }
+}
+
+/**
  * Re-plan from `now` with a frozen prefix (README §7).
  * @param {object} state
  * @param {number} now epoch ms
@@ -101,6 +147,8 @@ export function replan(state, now) {
   const policy = policyOf(state.session)
   const prev = state.plan
   const { frozen, graph, paused } = frozenFromPlan(state, now)
+  const appointments = pendingAppointments(state, frozen, now)
+  frozen.appointments = appointments.held.map((it) => ({ uuid: it.uuid, participantId: it.participantId, start: it.start, end: it.end }))
   const carried = allItems(prev).filter((it) => it.status === 'done' || it.status === 'started')
 
   // stability: who had what within the horizon
@@ -113,7 +161,10 @@ export function replan(state, now) {
   }
 
   const session = { ...state.session, now }
-  const next = runPlanner(graph, session, { previousPlan: prev, frozen, now, mode: 'online', status: 'running', preferAssignments })
+  // keep the internal targets the previous plan needed to be on time (spec §5.7); the planner moves them further
+  // when the dishes are still at risk
+  const targets = prev?.report?.targets || {}
+  const next = runPlanner(graph, session, { previousPlan: prev, frozen, now, mode: 'online', status: 'running', preferAssignments, _targetLead: targets.lead, _notBefore: targets.notBefore })
   next.startTime = state.session.startTime ?? next.startTime
 
   // paused tasks come back as resume items under their old uuid, with their actuals
@@ -150,6 +201,7 @@ export function replan(state, now) {
     if (!lane) { lane = { participantId: item.participantId, items: [], report: { load: 0, expectedLoad: 0, switches: 0, longestLopsidedIdle: 0, timersHeld: 0 } }; next.lanes.push(lane); laneById.set(item.participantId, lane) }
     lane.items.push(item)
   }
+  keepPendingAppointments(next, appointments)
   for (const lane of next.lanes) lane.items = sortItems(lane.items)
   const ends = allItems(next).map((it) => it.passiveUntil || it.end)
   if (ends.length) next.endTime = Math.max(...ends)

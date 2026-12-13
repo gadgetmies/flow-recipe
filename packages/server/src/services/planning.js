@@ -391,6 +391,8 @@ function applyEvent(sessionId, event) {
     }
     const result = timed(sessionId, `applyEvent ${event.type}`, () => applyFn(entry.state, event));
     if (result && result.state) entry.state = result.state;
+    // an event about an item a re-plan has just replaced (a phone racing the host): dropped, not an error
+    if (result && result.ignored) console.warn(`[planning] ${sessionId}: ${result.reason}`);
     const needed = result ? result.replanNeeded : false;
     if (!needed) return null;
     return scheduleReplan(sessionId, entry, event.at || Date.now(), result.reason || event.type);

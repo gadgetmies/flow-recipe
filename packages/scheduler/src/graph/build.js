@@ -331,7 +331,8 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     outputs: [],
     inputs: [],
     kind: 'sink',
-    serveWindow: serveTime != null ? { earliest: serveTime - earlyTolerance, latest: serveTime + lateTolerance } : null,
+    // `target` is when the dish should be ready; the window around it is what still counts as on time
+    serveWindow: serveTime != null ? { earliest: serveTime - earlyTolerance, target: serveTime, latest: serveTime + lateTolerance } : null,
   }
   graph.tasks[sinkId] = sink
   for (const outputId of q.finalOutputs) {

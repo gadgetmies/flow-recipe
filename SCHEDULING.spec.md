@@ -89,7 +89,7 @@ Session {
     recipeId, scale,
     serveTime: Time,                  // target T_d
     earlyTolerance: Duration = 0,     // may finish this much before T_d (holding permitting)
-    lateTolerance:  Duration = 5 min, // hard limit after T_d
+    lateTolerance:  Duration = 5 min, // reported late only past this; the plan still aims at T_d
   }],
   participants: [{
     id, name,
@@ -236,6 +236,9 @@ An **appointment** is a fixed interval `[f_j − lead, f_j + activeDuration]` pl
 when the passive task is scheduled (§5.5, step 6). `lead` (default 30 s) is the hands-free transition time. Later
 tasks placed on that lane must either end before it, start after it, or be preemptible at unit boundaries, in which
 case they are split around it with a small resume cost. The holder of the appointment also owns the timer.
+When the follow-up is a step of its own (`take-out-of-oven`), that step is the appointment, even if it also depends on
+work that is already done by then (the mise en place set-up of the counter). Food in an appliance occupies its slots
+until the follow-up takes it out, not only until the timer fires: the next oven round cannot go in on top of it.
 
 `monitored` tasks ("simmer, stirring every 3 minutes") generate a series of short appointments at the given interval
 with `timed` urgency and a flexible window of ± half the interval.
@@ -362,20 +365,43 @@ None of the steps belongs to a dish; each one is a single trip or a single stati
   sheets to the oven) is brought once, and carriers count one per batch. Every task that uses a tool depends on the
   step that brings it. Tools then stay at their station where they can (knives and boards especially) and people
   move to them. `policy.setUpBy` groups the steps:
-  - `station` (default): one step per station, "Get out and set up at the bar: mixing glass, bar spoon, ...".
   - `tool`: one trip per place the tools are kept (the utensil drawer, the bakeware cupboard, the glass cabinet;
-    inventory `kept`), delivering to every station on the way: "From the utensil drawer, bring 3 spoons and a fork
-    to the counter; bar spoon and strainer to the bar".
+    inventory `kept`), delivering to every station on the way: "From the utensil drawer, bring 3 spoons and a fork to
+    the counter; bar spoon and strainer to the bar".
+  - `station`: one step per station, "Get out and set up at the bar: mixing glass, bar spoon, ...".
   - `type`: one step per tool type.
+  - `auto` (default): `tool` with more than one cook, `station` with one.
+- **One person at a storage place.** Only one person can be at a drawer, a cupboard or the fridge at a time. Every
+  gathering and get-out step lists the places it opens, in walking order (`access: [{ place, items }]`); the
+  dispatcher keeps each place busy for the part of the step spent taking things out of it (about 10 s plus 6 s an
+  item) and does not start a step that would reach a place while someone else is there. Ingredient and tool places
+  share names on purpose: "the cupboard" is one cupboard. By station, two people setting up the counter and the bar
+  both need the utensil drawer and one of them waits; by tool, each place is opened by exactly one trip, so the
+  set-up never queues.
 
-  Simulated on six sessions (plans, plus five noisy simulations each): `type` doubles the set-up time and delays the
-  first cooking step by 2 to 7 min, so it is not useful. `tool` is close to `station`: 0.2 to 0.6 min more set-up in
-  total and cooking starting up to 1.6 min later, with no consistent difference in simulated lateness. The model
-  charges every extra place visited or station delivered to as a short walk, but does not know the kitchen's layout;
-  in a kitchen where the drawers are far from the stations, `tool` may win. `station` stays the default until real
-  sessions say otherwise.
+  Simulated on six sessions (plans, plus six noisy simulations each, with the one-person-at-a-place rule and the
+  on-time fixes below): `type` doubles the set-up time and delays the first cooking step by 2 to 7 min, so it is not
+  useful. With several cooks `tool` and `station` come out even: `tool` costs 0.2 to 0.6 min more set-up in total and
+  starts cooking up to 1.5 min later, and the average simulated lateness is lower by tool in three sessions and by
+  station in three, all within about 3 min. `tool` is the default for several cooks because it is the only grouping
+  in which the storage places never queue, and the simulation knows nothing of a kitchen's layout or of two people
+  reaching into one drawer beyond the rule above. With one cook there is nobody to queue behind, and by station is 2
+  steps instead of 6 and cooking starts 5 min sooner (simulated lateness 5.8 min against 9.5), so `auto` picks it.
+
 - Because measuring everything first lengthens the start, a derived start time moves earlier when a dish would
-  otherwise be late (`START_EARLIER` diagnostic); a start fixed by the host is never moved.
+  otherwise be late (`START_EARLIER` diagnostic); a start fixed by the host is never moved. Starting earlier alone does
+  not help when the release times of fresh intermediates (`r = LS − hold`, from resource-free latest starts) anchor the
+  dish's tail, so the retry also plans each late dish against an earlier internal target (`targetLead`): its latest
+  starts and release times move earlier together while the freshness holds between steps stay as they are. Fresh
+  producers whose output then waits past its hold (a preheated oven, warm milk) are released just in time for their
+  real use, kept only when no dish gets later. When no try is on time with a derived start, the plan says that the
+  people are what is missing (`NEEDS_HELPER`: add a helper or serve later).
+- The retry aims at the serve time, not at the end of the late tolerance: a dish planned to be ready more than a
+  minute after its serve time (`dishes[].behind`) is retried, though only one past the tolerance is reported `LATE`.
+- The internal targets a plan needed (`report.targets`: each dish's lead and the just-in-time releases) carry over
+  to every re-plan during cooking, and a re-plan that finds a dish behind moves its target earlier again (the start
+  is fixed then, so the work moves). Without that, the first re-plan after Start fell back to the plain latest starts
+  and a cake planned for 18:00 slid to 18:19 in a simulation where everybody worked exactly as planned.
 - Gathering and setting up are activities of their own, separate from measuring. They have no owner, so one person
   can take ingredients out or set up the counter while another measures, and several trips in a row cost only the
   instruction read.
@@ -468,7 +494,7 @@ at C with the past and the present frozen.
 Reverse topological order from each sink:
 
 ```
-LF[serve_d] = T_d + lateTolerance_d
+LF[serve_d] = T_d          // aim at the serve time itself; lateTolerance only decides when the plan is reported late
 for j in reverse topological order:
   LF[j] = min over successors k of:
             FS edge:        LS[k]
@@ -772,22 +798,25 @@ duration estimates in the operation catalogue need calibration (§12).
 
 ---
 
-#### 6.3.1 Waiting for a tool
+#### 6.3.1 Waiting for a tool or a station
 
-When a step waits because every unit of a tool is in use or dirty, the plan shows the wait as a `blocked` item that
-names the tool (`waitedFor: { type, resource: 'tool' }`), and `plan.report.toolShortages` lists every tool waited
-for, longest total wait first. The participant does not have to accept the wait:
+When a step waits because every unit of a tool is in use or dirty, or because the sink is taken, the plan shows the
+wait as a `blocked` item that names what it waits for (`waitedFor: { type, resource: 'tool' | 'station' }`), and
+`plan.report.toolShortages` lists every tool waited for, longest total wait first. The participant does not have to
+accept the wait. "Missing tools" (on the waiting card, and on a banner while the plan has tool waits) opens the
+kitchen list: the tools waited for at the top, the one this person waits for first, so the likely fix is one tap
+away; below them every other tool with a filter and a field to add a tool the kitchen does not list yet; then the
+stations, where a second sink or another station can be added. A count changed there redoes the plan
+(`resourceChanged`); found another knife means one tap on its "+". The host's inventory settings sort tools the same
+way.
 
-- **Look for another one.** The waiting card offers "Look for another knife". If they find one, "Found one" adds a
-  unit to the kitchen's tools and the plan is redone (`resourceChanged`); the wait usually disappears. "No luck"
-  leaves everything as it was.
-- **See and edit the tools.** "Missing tools" (on the card, and on a banner while the plan has tool waits) opens the
-  kitchen's tool list with the tools waited for at the top, the one this person waits for first, so the likely fix
-  is one tap away. Below them is every other tool with a filter, and a field to add a tool the kitchen does not list
-  yet. The host's inventory settings sort tools the same way.
+There is no separate "look for another one" action on the card: it would need a rule for which things can be looked
+for (another knife, yes; another oven, no), and the kitchen list already covers it. Waits for an appliance (the oven,
+the hob) get no shortcut.
 
-Any participant may change tool counts; appliances, stations and cleaning settings stay with the host. This is how
-the defaults (§1.1) get corrected: in the moment, by whoever notices, rather than in settings before cooking.
+Any participant may change the kitchen: tools, stations, appliances and cleaning times. The policy and the dishes stay
+with the host. This is how the defaults (§1.1) get corrected: in the moment, by whoever notices, rather than in
+settings before cooking.
 
 ---
 
@@ -952,7 +981,7 @@ them so a recipe author never has to repeat them.
 | `hotHold`, `coldHold` | 10 min, 20 min | serving windows when the recipe gives none |
 | `cleaning` | `shared` | `dedicated`, `shared`, `deferred`, plus `endOfSessionCleaning: true/false` |
 | `miseEnPlace` | `false` | gathering and station set-up steps; all shelf-stable measuring first; perishables just in time (§3.10) |
-| `setUpBy` | `station` | tool set-up steps per station, per place the tools are kept (`tool`), or per tool type (`type`) (§3.10) |
+| `setUpBy` | `auto` | tool set-up steps per place the tools are kept (`tool`), per station, or per tool type (`type`); `auto` is `tool` with more than one cook, `station` with one (§3.10) |
 | `gatherSplit` | `auto` | shelf-stable gathering: one step per storage place (`place`), one round (`single`), or by place when there is more than one participant (`auto`) |
 | `storageHoldSeconds` | fridge 3600, freezer 600 | how long a perishable may stay out unless the recipe says otherwise |
 | `gatherLeadSeconds` | 900 | with mise en place, perishables come out at most this long before their latest start |
@@ -1029,6 +1058,14 @@ participant, number of re-plans, number of interrupts, final lateness per dish, 
 - Where things are kept is a fact about the household, not the recipe: which cupboard holds the spices, whether the
   knives live at the board. Recipes give default storage places (§3.10); a household inventory that overrides them,
   and gives tools a home station, would make the gathering and set-up steps match the actual kitchen.
+- Ready too early. The safety margin (`slackBuffer`, 2 min) is subtracted at every step of a chain in the backward
+  pass, so the first steps of a long chain of quick ones get latest starts, and fresh releases, far earlier than they
+  need. The negroni for 18:10 is stirred at 17:53 and garnished by 18:04, past its 5 min hold. Keeping the margin once,
+  before serving, makes the drink right on time but loosens everything else (measuring changed hands 7 times instead
+  of once in one session, a one-cook plan left food waiting longer, and the first burst of two-sheet buns needed two
+  people); basing only the release times on the once-only margin broke an invariant. The margin needs a design of its
+  own: probably a margin per dish (the serve), and release times from the margin-free latest starts with the
+  dispatcher allowed to start a released step late when that is safe.
 - Whether the host or every peer runs the search. The spec assumes host-authoritative with deterministic replay as a
   fallback for host loss.
 

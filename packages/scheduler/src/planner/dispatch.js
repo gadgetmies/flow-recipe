@@ -23,7 +23,7 @@ function byId(a, b) { return a < b ? -1 : a > b ? 1 : 0 }
  * @param {object} graph
  * @param {object} session normalised session (participants normalised, policy merged)
  * @param {object} windows from computeWindows (relative seconds)
- * @param {object} opts { frozen?: { done: [...], running: [...] }, now: relative seconds (default 0), horizon,
+ * @param {object} opts { frozen?: { done: [...], running: [...], appointments?: [...] }, now: relative seconds (default 0), horizon,
  *   preferAssignments?: { [uuid|taskId]: participantId }   soft preference (stability bonus), see below
  *   stageGroups?: { [participantId]: [taskId] }            Phase D hint: the participant owns these chain tasks;
  *                                                          folded into preferAssignments (same bonus)
@@ -75,6 +75,36 @@ export function dispatch(graph, session, windows, opts = {}) {
   const tools = new ToolPool(session.inventory, neededTypes, diagnostics)
   const appliances = new AppliancePool(session.inventory)
   const stations = new StationPool(session.inventory)
+  // Storage places (the drawer, the bakeware cupboard, the fridge): one person at a time (spec §3.10). Generated steps
+  // list the places they open in walking order (`task.access`); each place is busy for the part of the step spent
+  // taking things out of it, so two people are not planned to queue at the same drawer.
+  const placeBusy = new Map() // place → [[start, end]]
+  const ACCESS_OPEN = 10
+  const ACCESS_PER_ITEM = 6
+  const accessMargin = Math.max(0, ...Object.values(policy.switchMatrix || {}).filter(Number.isFinite))
+  function accessPlan(task, s, dur) {
+    const acc = task.access
+    if (!acc?.length || !(dur > 0)) return []
+    const w = acc.map((x) => (x.items || 0) + 1)
+    const W = w.reduce((a, b) => a + b, 0)
+    let off = 0
+    return acc.map((x, i) => {
+      const share = (dur * w[i]) / W
+      const seg = { place: x.place, offset: off, start: s + off, end: s + off + Math.min(share, ACCESS_OPEN + ACCESS_PER_ITEM * (x.items || 0)) }
+      off += share
+      return seg
+    })
+  }
+  // null when every place is free when this step would reach it; otherwise { place, retry } (the earliest time worth
+  // trying again). The margin covers the switch time added once a person is chosen.
+  function placeConflict(task, t) {
+    for (const seg of accessPlan(task, t, task.active || 0)) {
+      for (const [a, b] of placeBusy.get(seg.place) || []) {
+        if (a < seg.end + accessMargin && seg.start < b) return { place: seg.place, retry: Math.max(t + 1, b - seg.offset) }
+      }
+    }
+    return null
+  }
   const cleanSeconds = { rinse: session.inventory.cleaning?.rinseSeconds ?? 20, wash: session.inventory.cleaning?.washSeconds ?? 90 }
 
   // ---- task runtime state --------------------------------------------------------------------------------
@@ -127,11 +157,16 @@ export function dispatch(graph, session, windows, opts = {}) {
     if (p) { p.freeAt = Math.max(p.freeAt, r.activeEnd); p.lastContext = contextOf(r.task); p.load += (r.task.active || 0) * (r.task.tedium || 1) }
     frozenStillEnding.push(r)
   }
+  // due take-outs of done tasks the online layer keeps (online/replan.js): their holder is busy then
+  for (const a of frozen.appointments || []) {
+    const p = pById.get(a.participantId)
+    if (p && a.end > now0) p.blocked.push({ start: a.start, end: a.end, uuid: a.uuid })
+  }
   for (const r of frozenStillEnding) {
     const an = applianceNeed(r.task)
     if (!an) continue
     const slot = appliances.freeSlot(an.type, now0, an.mode) || appliances.get(an.type).slots[0]
-    appliances.acquire(an.type, slot, { until: r.end, holder: r.id, mode: an.mode })
+    appliances.acquire(an.type, slot, { until: keepsAppliance(r, an) ? INF : r.end, holder: r.id, mode: an.mode })
     if (r.task.operation === 'preheat-oven' && an.mode) r.setsMode = an
   }
 
@@ -302,7 +337,12 @@ export function dispatch(graph, session, windows, opts = {}) {
         if (task.batch && task.unitStream) {
           // with fewer carriers than batches, batches take carriers in order: a later batch holding a sheet while an
           // earlier one waits for it can deadlock the consumer that needs both (two sheets per oven round)
-          if (tools.all(need.type).length < task.batch.of) {
+          // (carriers that already hold this batch's own food are not taken from anyone: no order to keep)
+          const ownBatch = holding.every((i) => (pred.get(r.id) || []).some((e) => {
+            const pt = rt.get(e.from)?.task
+            return pt && pt.batch && pt.batch.index === task.batch.index && pt.batch.of === task.batch.of && (pt.outputs || []).some((o) => bindKey(pt, o.id) === i.binding)
+          }))
+          if (!ownBatch && tools.all(need.type).length < task.batch.of) {
             const earlier = [...rt.values()].some((x) => x.status === 'pending' && x !== r && x.task.dishId === task.dishId && x.task.recipeTaskId === task.recipeTaskId && x.task.batch && x.task.batch.index < task.batch.index)
             if (earlier) return { ok: false, bindings: [], missingType: need.type, needsCleaning: null, waitUntil: INF }
           }
@@ -371,6 +411,32 @@ export function dispatch(graph, session, windows, opts = {}) {
     if (st === 'hob' && appliances.has('hob')) return { type: 'hob', mode: null, slots: 1 }
     return null
   }
+  /**
+   * Food baked (or simmered) in an appliance stays in it until a later step takes it out: when a direct successor
+   * needs the same appliance (bake → take out of the oven), the slots stay occupied until that successor, not only
+   * until the timer fires. Otherwise the next oven round takes the slots while the first sheets are still inside.
+   */
+  function keepsAppliance(r, an) {
+    if (!an || r.task.operation === 'preheat-oven' || !(r.task.passive > 0)) return false
+    return (succ.get(r.id) || []).some((e) => {
+      if (e.kind !== 'fs') return false
+      const s = rt.get(e.to)
+      return s && s.status === 'pending' && s.task.operation !== 'preheat-oven' && applianceNeed(s.task)?.type === an.type
+    })
+  }
+  /** Slots our predecessors left occupied for us to take the food out of. */
+  function heldForUs(r, an) {
+    if (!an) return []
+    const out = []
+    for (const e of pred.get(r.id) || []) if (e.kind === 'fs') for (const slot of appliances.heldBy(an.type, e.from)) if (!out.includes(slot)) out.push(slot)
+    return out
+  }
+  function applianceSlotsFor(r, an, t) {
+    const held = heldForUs(r, an)
+    if (held.length) return held
+    return appliances.freeSlots(an.type, t, an.mode, r.task.operation === 'preheat-oven' ? 1 : an.slots)
+  }
+
   function holdingNeed(task) {
     const st = task.context?.station
     if (st === 'fridge' && stations.has('fridge') && (task.passive || 0) > 0) return 'fridge'
@@ -446,7 +512,16 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
     // successor that is the completion follow-up (take-out) when short; otherwise synthetic item
     const fsSucc = (succ.get(r.id) || []).filter((e) => e.kind === 'fs').map((e) => rt.get(e.to)).filter((s) => s && s.status === 'pending')
-    const follow = fsSucc.filter((s) => (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && (pred.get(s.id) || []).length === 1).sort((a, b) => byId(a.id, b.id))[0] || null
+    // the follow-up may have other predecessors (the mise en place set-up of the counter) as long as they are already
+    // placed and over by the time the timer fires: otherwise the take-out drifts away from the timer, and whatever is
+    // in the oven stays there while the appointment only says "it is done"
+    const waitsOnlyForUs = (s) => (pred.get(s.id) || []).every((e) => {
+      if (e.from === r.id) return true
+      const p = rt.get(e.from)
+      if (!p || p.status === 'pending') return false
+      return e.kind === 'stream' ? p.start + (e.lag || 0) <= r.end + 1e-9 : p.end <= r.end + 1e-9
+    })
+    const follow = fsSucc.filter((s) => s.task.kind !== 'sink' && (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && waitsOnlyForUs(s)).sort((a, b) => byId(a.id, b.id))[0] || null
     const dur = follow ? (follow.task.active || c.duration || 30) : (c.duration || 30)
     const holder = chooseHolder(r, r.end, dur, follow ? follow.id : `${r.id}@done`)
     if (!holder) {
@@ -547,14 +622,21 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
     const an = applianceNeed(task)
     if (an) {
-      const slots = appliances.freeSlots(an.type, t, an.mode, task.operation === 'preheat-oven' ? 1 : an.slots) || []
-      for (const slot of slots) appliances.acquire(an.type, slot, { until: task.operation === 'preheat-oven' ? activeEnd : end, holder: r.id, mode: an.mode })
+      const held = heldForUs(r, an)
+      const until = task.operation === 'preheat-oven' ? activeEnd : keepsAppliance(r, an) ? INF : end
+      for (const slot of held) appliances.handOver(slot, { until, holder: r.id })
+      const slots = held.length ? [] : appliances.freeSlots(an.type, t, an.mode, task.operation === 'preheat-oven' ? 1 : an.slots) || []
+      for (const slot of slots) appliances.acquire(an.type, slot, { until, holder: r.id, mode: an.mode })
       if (task.operation === 'preheat-oven' && an.mode) r.setsMode = an
     }
     const hn = holdingNeed(task)
     if (hn) { const slot = stations.freeSlot(hn, t); if (slot) stations.acquire(slot, end) }
     const sn = stationNeed(task)
     if (sn) { const slot = stations.freeSlot(sn, t); if (slot) stations.acquire(slot, activeEnd) }
+    for (const seg of accessPlan(task, s, activeEnd - s)) {
+      if (!placeBusy.has(seg.place)) placeBusy.set(seg.place, [])
+      placeBusy.get(seg.place).push([seg.start, seg.end])
+    }
 
     r.status = 'placed'; r.start = s; r.activeEnd = activeEnd; r.end = end; r.participant = p.id
     p.freeAt = Math.max(p.freeAt, activeEnd)
@@ -705,11 +787,13 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
       // resources other than people
       const an = applianceNeed(task)
-      if (an && !appliances.freeSlots(an.type, t, an.mode, task.operation === 'preheat-oven' ? 1 : an.slots)) { r.waitedFor = r.waitedFor || { type: an.type, resource: 'appliance', since: r.readySince }; r.blockedOn = an.type; waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
+      if (an && !applianceSlotsFor(r, an, t)) { r.waitedFor = r.waitedFor || { type: an.type, resource: 'appliance', since: r.readySince }; r.blockedOn = an.type; waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
       const hn = holdingNeed(task)
       if (hn && !stations.freeSlot(hn, t)) { r.waitedFor = { type: hn, resource: 'holding', since: r.readySince }; r.blockedOn = hn; waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
       const sn = stationNeed(task)
       if (sn && !stations.freeSlot(sn, t)) { r.waitedFor = { type: sn, resource: 'station', since: r.readySince }; r.blockedOn = sn; waitingTimes.push(stations.nextFreeTime(sn, t)); continue }
+      const pc = task.access ? placeConflict(task, t) : null
+      if (pc) { r.waitedFor = { type: pc.place, resource: 'storage', since: r.readySince }; r.blockedOn = pc.place; waitingTimes.push(pc.retry); continue }
       const bind = requiredToolBindings(r, t)
       if (!bind.ok) {
         if (bind.needsCleaning && policy.cleaning !== 'never') { makeCleaningTask(bind.needsCleaning, task, t); placedAny = true }
