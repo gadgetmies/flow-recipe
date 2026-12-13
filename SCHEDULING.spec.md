@@ -236,6 +236,9 @@ An **appointment** is a fixed interval `[f_j − lead, f_j + activeDuration]` pl
 when the passive task is scheduled (§5.5, step 6). `lead` (default 30 s) is the hands-free transition time. Later
 tasks placed on that lane must either end before it, start after it, or be preemptible at unit boundaries, in which
 case they are split around it with a small resume cost. The holder of the appointment also owns the timer.
+When the follow-up is a step of its own (`take-out-of-oven`), that step is the appointment, even if it also depends on
+work that is already done by then (the mise en place set-up of the counter). Food in an appliance occupies its slots
+until the follow-up takes it out, not only until the timer fires: the next oven round cannot go in on top of it.
 
 `monitored` tasks ("simmer, stirring every 3 minutes") generate a series of short appointments at the given interval
 with `timed` urgency and a flexible window of ± half the interval.
@@ -375,7 +378,13 @@ None of the steps belongs to a dish; each one is a single trip or a single stati
   in a kitchen where the drawers are far from the stations, `tool` may win. `station` stays the default until real
   sessions say otherwise.
 - Because measuring everything first lengthens the start, a derived start time moves earlier when a dish would
-  otherwise be late (`START_EARLIER` diagnostic); a start fixed by the host is never moved.
+  otherwise be late (`START_EARLIER` diagnostic); a start fixed by the host is never moved. Starting earlier alone does
+  not help when the release times of fresh intermediates (`r = LS − hold`, from resource-free latest starts) anchor the
+  dish's tail, so the retry also plans each late dish against an earlier internal target (`targetLead`): its latest
+  starts and release times move earlier together while the freshness holds between steps stay as they are. Fresh
+  producers whose output then waits past its hold (a preheated oven, warm milk) are released just in time for their
+  real use, kept only when no dish gets later. When no try is on time with a derived start, the plan says that the
+  people are what is missing (`NEEDS_HELPER`: add a helper or serve later).
 - Gathering and setting up are activities of their own, separate from measuring. They have no owner, so one person
   can take ingredients out or set up the counter while another measures, and several trips in a row cost only the
   instruction read.

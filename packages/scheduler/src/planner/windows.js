@@ -16,7 +16,12 @@ function toRel(ms, t0) {
  * @param {number} t0 origin in epoch ms (session.now or startTime)
  * @param {object} opts { slackBuffer: seconds subtracted from every latest finish (robustness),
  *   frozen: { [taskId]: { start, end } } relative seconds of done / in-progress tasks (online mode): their forward
- *   pass uses the actual start and end instead of the catalogue estimate and they never count as infeasible }
+ *   pass uses the actual start and end instead of the catalogue estimate and they never count as infeasible,
+ *   targetLead: { [dishId]: seconds } aim to have the dish ready this much before its serve window closes: used when
+ *   the resource-free latest starts (and the release times r = LS − hold that follow from them) turn out too late for
+ *   the people there are,
+ *   notBefore: { [taskId]: epoch ms } release a fresh producer no earlier than this (its output was ready too long
+ *   before it was actually used in an earlier try) }
  * @returns {{ windows: Object<string, Window>, criticalPathInfeasible: boolean, suggestedStart: number }}
  *  Window = { ES, LF, LS, r, anchored, duration, slack }
  */
@@ -47,7 +52,9 @@ export function computeWindows(graph, t0, opts = {}) {
     const t = tasks[id]
     let lf = INF
     if (t.kind === 'sink' && t.serveWindow) {
-      lf = toRel(t.serveWindow.latest, t0)
+      // `targetLead` plans a dish as if it had to be ready that much earlier: latest starts and the release times
+      // derived from them move with it, while the serve window itself (and so lateness) stays where it is
+      lf = toRel(t.serveWindow.latest, t0) - (opts.targetLead?.[t.dishId] || 0)
     }
     for (const e of succ.get(id)) {
       if (e.kind === 'fs' || e.kind === 'maxlag') lf = Math.min(lf, LS[e.to])
@@ -87,6 +94,7 @@ export function computeWindows(graph, t0, opts = {}) {
     // be released even later (`releaseLead`, e.g. taking things out of the fridge just in time)
     const lead = Number.isFinite(t.releaseLead) ? Math.min(t.releaseLead, hold) : hold
     if (Number.isFinite(lead) && Number.isFinite(LS[id])) r = LS[id] - lead
+    if (opts.notBefore && Number.isFinite(opts.notBefore[id])) r = Math.max(r, toRel(opts.notBefore[id], t0))
     const anchored = Number.isFinite(r)
     const w = { ES: ES[id], LF: LF[id], LS: LS[id], r, anchored, duration: dur(id), slack: Number.isFinite(LS[id]) ? LS[id] - ES[id] : INF }
     windows[id] = w

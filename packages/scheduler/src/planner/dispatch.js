@@ -131,7 +131,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     const an = applianceNeed(r.task)
     if (!an) continue
     const slot = appliances.freeSlot(an.type, now0, an.mode) || appliances.get(an.type).slots[0]
-    appliances.acquire(an.type, slot, { until: r.end, holder: r.id, mode: an.mode })
+    appliances.acquire(an.type, slot, { until: keepsAppliance(r, an) ? INF : r.end, holder: r.id, mode: an.mode })
     if (r.task.operation === 'preheat-oven' && an.mode) r.setsMode = an
   }
 
@@ -302,7 +302,12 @@ export function dispatch(graph, session, windows, opts = {}) {
         if (task.batch && task.unitStream) {
           // with fewer carriers than batches, batches take carriers in order: a later batch holding a sheet while an
           // earlier one waits for it can deadlock the consumer that needs both (two sheets per oven round)
-          if (tools.all(need.type).length < task.batch.of) {
+          // (carriers that already hold this batch's own food are not taken from anyone: no order to keep)
+          const ownBatch = holding.every((i) => (pred.get(r.id) || []).some((e) => {
+            const pt = rt.get(e.from)?.task
+            return pt && pt.batch && pt.batch.index === task.batch.index && pt.batch.of === task.batch.of && (pt.outputs || []).some((o) => bindKey(pt, o.id) === i.binding)
+          }))
+          if (!ownBatch && tools.all(need.type).length < task.batch.of) {
             const earlier = [...rt.values()].some((x) => x.status === 'pending' && x !== r && x.task.dishId === task.dishId && x.task.recipeTaskId === task.recipeTaskId && x.task.batch && x.task.batch.index < task.batch.index)
             if (earlier) return { ok: false, bindings: [], missingType: need.type, needsCleaning: null, waitUntil: INF }
           }
@@ -371,6 +376,32 @@ export function dispatch(graph, session, windows, opts = {}) {
     if (st === 'hob' && appliances.has('hob')) return { type: 'hob', mode: null, slots: 1 }
     return null
   }
+  /**
+   * Food baked (or simmered) in an appliance stays in it until a later step takes it out: when a direct successor
+   * needs the same appliance (bake → take out of the oven), the slots stay occupied until that successor, not only
+   * until the timer fires. Otherwise the next oven round takes the slots while the first sheets are still inside.
+   */
+  function keepsAppliance(r, an) {
+    if (!an || r.task.operation === 'preheat-oven' || !(r.task.passive > 0)) return false
+    return (succ.get(r.id) || []).some((e) => {
+      if (e.kind !== 'fs') return false
+      const s = rt.get(e.to)
+      return s && s.status === 'pending' && s.task.operation !== 'preheat-oven' && applianceNeed(s.task)?.type === an.type
+    })
+  }
+  /** Slots our predecessors left occupied for us to take the food out of. */
+  function heldForUs(r, an) {
+    if (!an) return []
+    const out = []
+    for (const e of pred.get(r.id) || []) if (e.kind === 'fs') for (const slot of appliances.heldBy(an.type, e.from)) if (!out.includes(slot)) out.push(slot)
+    return out
+  }
+  function applianceSlotsFor(r, an, t) {
+    const held = heldForUs(r, an)
+    if (held.length) return held
+    return appliances.freeSlots(an.type, t, an.mode, r.task.operation === 'preheat-oven' ? 1 : an.slots)
+  }
+
   function holdingNeed(task) {
     const st = task.context?.station
     if (st === 'fridge' && stations.has('fridge') && (task.passive || 0) > 0) return 'fridge'
@@ -446,7 +477,16 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
     // successor that is the completion follow-up (take-out) when short; otherwise synthetic item
     const fsSucc = (succ.get(r.id) || []).filter((e) => e.kind === 'fs').map((e) => rt.get(e.to)).filter((s) => s && s.status === 'pending')
-    const follow = fsSucc.filter((s) => (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && (pred.get(s.id) || []).length === 1).sort((a, b) => byId(a.id, b.id))[0] || null
+    // the follow-up may have other predecessors (the mise en place set-up of the counter) as long as they are already
+    // placed and over by the time the timer fires: otherwise the take-out drifts away from the timer, and whatever is
+    // in the oven stays there while the appointment only says "it is done"
+    const waitsOnlyForUs = (s) => (pred.get(s.id) || []).every((e) => {
+      if (e.from === r.id) return true
+      const p = rt.get(e.from)
+      if (!p || p.status === 'pending') return false
+      return e.kind === 'stream' ? p.start + (e.lag || 0) <= r.end + 1e-9 : p.end <= r.end + 1e-9
+    })
+    const follow = fsSucc.filter((s) => s.task.kind !== 'sink' && (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && waitsOnlyForUs(s)).sort((a, b) => byId(a.id, b.id))[0] || null
     const dur = follow ? (follow.task.active || c.duration || 30) : (c.duration || 30)
     const holder = chooseHolder(r, r.end, dur, follow ? follow.id : `${r.id}@done`)
     if (!holder) {
@@ -547,8 +587,11 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
     const an = applianceNeed(task)
     if (an) {
-      const slots = appliances.freeSlots(an.type, t, an.mode, task.operation === 'preheat-oven' ? 1 : an.slots) || []
-      for (const slot of slots) appliances.acquire(an.type, slot, { until: task.operation === 'preheat-oven' ? activeEnd : end, holder: r.id, mode: an.mode })
+      const held = heldForUs(r, an)
+      const until = task.operation === 'preheat-oven' ? activeEnd : keepsAppliance(r, an) ? INF : end
+      for (const slot of held) appliances.handOver(slot, { until, holder: r.id })
+      const slots = held.length ? [] : appliances.freeSlots(an.type, t, an.mode, task.operation === 'preheat-oven' ? 1 : an.slots) || []
+      for (const slot of slots) appliances.acquire(an.type, slot, { until, holder: r.id, mode: an.mode })
       if (task.operation === 'preheat-oven' && an.mode) r.setsMode = an
     }
     const hn = holdingNeed(task)
@@ -705,7 +748,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
       // resources other than people
       const an = applianceNeed(task)
-      if (an && !appliances.freeSlots(an.type, t, an.mode, task.operation === 'preheat-oven' ? 1 : an.slots)) { r.waitedFor = r.waitedFor || { type: an.type, resource: 'appliance', since: r.readySince }; r.blockedOn = an.type; waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
+      if (an && !applianceSlotsFor(r, an, t)) { r.waitedFor = r.waitedFor || { type: an.type, resource: 'appliance', since: r.readySince }; r.blockedOn = an.type; waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
       const hn = holdingNeed(task)
       if (hn && !stations.freeSlot(hn, t)) { r.waitedFor = { type: hn, resource: 'holding', since: r.readySince }; r.blockedOn = hn; waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
       const sn = stationNeed(task)

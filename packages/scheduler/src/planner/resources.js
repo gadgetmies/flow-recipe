@@ -132,6 +132,18 @@ export class AppliancePool {
     if (a.modes && mode) a.mode = mode
   }
 
+  /** Slots of `type` that `holder` still occupies (food left inside until a later task takes it out). */
+  heldBy(type, holder) {
+    const a = this.appliances.get(type)
+    return a ? a.slots.filter((s) => s.holder === holder && s.busyUntil > 0) : []
+  }
+
+  /** Give a held slot to the task that takes the food out: it is busy until `until`, whatever it was before. */
+  handOver(slot, { until, holder }) {
+    slot.busyUntil = until
+    slot.holder = holder
+  }
+
   setMode(type, mode) {
     const a = this.appliances.get(type)
     if (a) a.mode = mode

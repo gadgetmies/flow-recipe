@@ -48,15 +48,16 @@ export function plan(graph, session, options = {}) {
   const derivedStart = t0 === null
   const slack = slackSeconds(graph, policy)
   let win
+  const windowOpts = { targetLead: options._targetLead, notBefore: options._notBefore }
   if (t0 === null) {
     const earliestServe = Math.min(...graph.dishes.map((d) => d.serveTime))
     const probe = earliestServe - 6 * 3600 * 1000
-    win = computeWindows(graph, probe, { slackBuffer: slack })
+    win = computeWindows(graph, probe, { slackBuffer: slack, ...windowOpts })
     const suggested = probe + (win.suggestedStart - slack) * 1000
     t0 = Math.floor(suggested / 1000) * 1000
   }
   const frozen = options.frozen ? relFrozen(options.frozen, t0) : undefined
-  win = computeWindows(graph, t0, { slackBuffer: slack, frozen: frozen ? frozenWindows(frozen, graph) : undefined })
+  win = computeWindows(graph, t0, { slackBuffer: slack, frozen: frozen ? frozenWindows(frozen, graph) : undefined, ...windowOpts })
   s.t0 = t0
 
   // availability relative seconds
@@ -107,7 +108,7 @@ export function plan(graph, session, options = {}) {
   // ---- Phase G: repair ladder, only when a dish is still late or the critical path does not fit -------------
   const repairs = []
   if (cooks.length && (latenessOf(d, graph, t0) > 0 || win.criticalPathInfeasible)) {
-    const rep = repair({ graph, session: s, windows: win.windows, dispatchOpts, result: d, policy, slack, frozenWindows: frozen ? frozenWindows(frozen, graph) : undefined, balances, participantIds, criticalPathInfeasible: win.criticalPathInfeasible, criticalShortfall: Math.max(0, -(win.suggestedStart || 0)) })
+    const rep = repair({ graph, session: s, windows: win.windows, dispatchOpts, result: d, policy, slack, frozenWindows: frozen ? frozenWindows(frozen, graph) : undefined, balances, participantIds, windowOpts, criticalPathInfeasible: win.criticalPathInfeasible, criticalShortfall: Math.max(0, -(win.suggestedStart || 0)) })
     d = rep.result
     planGraph = rep.graph || graph
     repairs.push(...rep.diagnostics)
@@ -191,29 +192,130 @@ export function plan(graph, session, options = {}) {
     result.report.objective = { total: o.total, terms: o.terms, weighted: o.weighted }
   }
   result.report.planningMs = Date.now() - t0wall
-  // A derived start (nobody fixed it) is only a proposal: when a dish would be late, start earlier instead of serving
-  // late. This matters most with mise en place, where all measuring comes before the cooking (spec §5.7 rung 6).
-  if (derivedStart && !options.frozen && !options._startRetry) {
+  // On time comes first (spec §1.1). Latest starts come from a resource-free backward pass, and the release times of
+  // fresh intermediates (r = LS − hold: raised dough, warm milk, sprinkled buns) follow from them, so with few people a
+  // dish's whole tail is anchored too late and starting the session earlier alone cannot pull it forward. The retry
+  // therefore plans each late dish against an earlier internal target (`targetLead`: its latest starts and release
+  // times move together, the freshness holds between steps stay as they are) and, when nobody fixed the start, starts
+  // the session earlier by as much. A candidate wins on lateness, then on how long food waits past its holds, then on
+  // the later start; when no candidate is on time, the plan says why (spec §5.7 rung 6). Then, late or not, fresh
+  // producers whose output waits past its hold in the chosen plan are released just in time for their real use.
+  if (!options.frozen && !options._startRetry) {
     const worst = (p) => Math.max(0, ...p.dishes.map((x) => (x.late === null || x.late === undefined ? 0 : x.late)))
-    const late = worst(result)
-    if (late > 0) {
+    const wasLate = worst(result) > 0
+    if (wasLate || staleness(result, graph) > 0) {
+      const score = (p) => [worst(p), p.dishes.reduce((a, x) => a + (x.late || 0), 0), staleness(p, graph), -p.startTime]
+      const better = (a, b) => { const x = score(a), y = score(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false }
       let best = result
-      let shift = Math.ceil(late / 60) * 60 + 60
-      // lateness does not fall steadily with an earlier start (the dispatch is greedy), so later tries step further
-      for (let i = 0; i < 5 && worst(best) > 0; i++) {
-        const earlier = plan(graph, { ...session, startTime: t0 - shift * 1000 }, { ...options, _startRetry: true })
-        if (worst(earlier) < worst(best)) best = earlier
-        shift += Math.max(300, Math.ceil(worst(earlier) / 60) * 60 + 60)
+      let bestArgs = { sess: session, lead: {} }
+      let last = result
+      const lead = {}
+      let shift = 0
+      for (let i = 0; i < 6 && wasLate && worst(best) > 0; i++) {
+        // step by the lateness that is left: lateness does not fall steadily (the dispatch is greedy), so a try that
+        // did not help steps on from the last try rather than starting over
+        for (const x of last.dishes) if (x.late > 0) lead[x.dishId] = (lead[x.dishId] || 0) + Math.ceil(x.late / 60) * 60 + 60
+        if (!Object.keys(lead).length) break
+        shift = Math.max(shift + (worst(last) > 0 ? 0 : 300), ...Object.values(lead))
+        const sess = derivedStart ? { ...session, startTime: t0 - shift * 1000 } : session
+        last = plan(graph, sess, { ...options, _startRetry: true, _targetLead: { ...lead } })
+        if (worst(last) === 0 && staleness(last, graph) > staleness(best, graph) + 60) {
+          // on time only by leaving food waiting: aim a little later again for the dishes that are on time
+          for (const x of last.dishes) if (lead[x.dishId]) lead[x.dishId] = Math.max(0, lead[x.dishId] - 120)
+        }
+        if (better(last, best)) { best = last; bestArgs = { sess, lead: { ...lead } } }
+      }
+      // then let fresh producers (a preheated oven, warm milk) go just in time for their real use in that plan: all
+      // at once, else one at a time (moving one can make another's move pointless), kept only when nothing gets later
+      for (let i = 0; i < 3; i++) {
+        const all = justInTimeReleases(best, graph, bestArgs.notBefore, 1)
+        if (!all) break
+        const half = justInTimeReleases(best, graph, bestArgs.notBefore, 0.5) || {}
+        const moved = Object.keys(all).filter((id) => all[id] !== bestArgs.notBefore?.[id]).sort().slice(0, 3)
+        const one = (from, id) => (from[id] !== undefined ? [{ ...bestArgs.notBefore, [id]: from[id] }] : [])
+        const tries = [all, ...(moved.length > 1 ? moved.flatMap((id) => one(all, id)) : []), ...moved.flatMap((id) => one(half, id))]
+        let won = null
+        for (const notBefore of tries) {
+          const tight = plan(graph, bestArgs.sess, { ...options, _startRetry: true, _targetLead: bestArgs.lead, _notBefore: notBefore })
+          if (better(tight, best)) { won = { tight, notBefore }; break }
+        }
+        if (!won) break
+        best = won.tight
+        bestArgs = { ...bestArgs, notBefore: won.notBefore }
       }
       if (best !== result) {
-        best.diagnostics = best.diagnostics.filter((x) => x.code !== 'REPAIR_START')
-        best.diagnostics.push({ code: 'START_EARLIER', message: `Start at ${new Date(best.startTime).toISOString().slice(11, 16)} UTC, ${Math.round((t0 - best.startTime) / 60000)} min earlier than the minimum, so ${worst(best) > 0 ? 'lateness is reduced' : 'every dish is on time'}.`, delta: Math.round((t0 - best.startTime) / 1000) })
+        if (wasLate && derivedStart) best.diagnostics = best.diagnostics.filter((x) => x.code !== 'REPAIR_START')
         best.status = result.status
-        return best
       }
+      if (!wasLate) return best
+      const left = worst(best)
+      const cooks = s.participants.filter((p) => p.role !== 'spectator').length
+      const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16)
+      if (derivedStart && best.startTime < t0) {
+        best.diagnostics.push({ code: 'START_EARLIER', message: `Start at ${hhmm(best.startTime)} UTC, ${Math.round((t0 - best.startTime) / 60000)} min earlier than the minimum, so ${left > 0 ? 'lateness is reduced' : 'every dish is on time'}.`, delta: Math.round((t0 - best.startTime) / 1000) })
+      }
+      if (left > 0 && derivedStart) {
+        // the real reason: starting earlier is free here, so what is left is the people. The steps that must follow
+        // each other closely (fresh holds, oven rounds, timers) do not fit before the serve time with this many hands.
+        // (With a fixed start, repair's REPAIR_START already proposes an earlier start or another participant.)
+        best.diagnostics.push({ code: 'NEEDS_HELPER', message: `${cooks === 1 ? 'One cook cannot' : `${cooks} cooks cannot`} get every dish ready on time, however early they start: the steps that must follow each other closely do not fit. Add a helper, or serve ${Math.ceil(left / 60)} min later.`, delta: left, participants: cooks })
+      }
+      return best
     }
   }
   return result
+}
+
+/**
+ * How long food waits past its freshness holds in an emitted plan, in seconds summed over the maxlag edges (spec §3.9):
+ * a producer's output used later than `hold` after it was ready, the dish's last steps measured to its planned serve.
+ */
+export function staleness(planResult, graph) {
+  return Math.round(freshness(planResult, graph).reduce((a, x) => a + Math.max(0, x.gap - x.hold), 0))
+}
+
+/** Every maxlag edge of the plan with the producer's ready time and the gap (seconds) until its consumer starts. */
+function freshness(planResult, graph) {
+  const span = new Map()
+  for (const lane of planResult.lanes) for (const it of lane.items) {
+    if (!(it.kind === 'work' || it.kind === 'resume' || (it.kind === 'appointment' && !String(it.uuid).endsWith('@done')))) continue
+    const end = it.passiveUntil || it.end
+    const cur = span.get(it.taskId)
+    if (!cur) span.set(it.taskId, { start: it.start, end })
+    else { cur.start = Math.min(cur.start, it.start); cur.end = Math.max(cur.end, end) }
+  }
+  for (const d of planResult.dishes) {
+    const gd = graph.dishes.find((x) => x.id === d.dishId)
+    if (gd && d.plannedServe !== null) span.set(gd.sinkId, { start: d.plannedServe, end: d.plannedServe })
+  }
+  const out = []
+  for (const e of graph.edges) {
+    if (e.kind !== 'maxlag' || !Number.isFinite(e.hold)) continue
+    const a = span.get(e.from), b = span.get(e.to)
+    if (a && b) out.push({ from: e.from, to: e.to, hold: e.hold, start: a.start, gap: (b.start - a.end) / 1000 })
+  }
+  return out
+}
+
+/**
+ * Release times (epoch ms) that would make fresh producers finish just in time for their actual use in this plan: a
+ * producer whose output waits past its hold starts that much later (or `part` of that), never past its first consumer.
+ */
+function justInTimeReleases(planResult, graph, prev = {}, part = 1) {
+  const by = new Map()
+  for (const x of freshness(planResult, graph)) {
+    const cur = by.get(x.from) ?? { start: x.start, over: 0, minGap: Infinity }
+    cur.over = Math.max(cur.over, x.gap - x.hold)
+    cur.minGap = Math.min(cur.minGap, x.gap)
+    by.set(x.from, cur)
+  }
+  const out = { ...prev }
+  let any = false
+  for (const [id, { start, over, minGap }] of by) {
+    const d = Math.floor(Math.min(over * part, minGap - 60) / 60) * 60
+    if (d >= 60 && graph.tasks[id]?.kind !== 'sink') { out[id] = start + d * 1000; any = true }
+  }
+  return any ? out : null
 }
 
 /**

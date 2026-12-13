@@ -381,9 +381,10 @@ flowchart TB
   late -- "no" --> asm
   G --> asm["assemble lanes, dishes,<br/>report, shopping list"]
   asm --> check["checkPlan<br/>invariants"]
-  check --> retry{"derived start<br/>and still late?"}
-  retry -- "yes, up to 3 times" --> earlier["start earlier<br/>(START_EARLIER)"] --> C
-  retry -- "no" --> out[/"Plan"/]
+  check --> retry{"offline and late,<br/>or food waiting?"}
+  retry -- "late: up to 6 times" --> earlier["earlier target for late dishes,<br/>earlier derived start<br/>(START_EARLIER)"] --> C
+  retry -- "waiting: up to 3 times" --> jit["release fresh producers<br/>just in time"] --> C
+  retry -- "no" --> out[/"Plan<br/>(NEEDS_HELPER if still late)"/]
 ```
 
 ### D13. Phase C: time windows

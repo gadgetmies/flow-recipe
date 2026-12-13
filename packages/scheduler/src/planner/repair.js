@@ -47,8 +47,8 @@ export function repairFloat(ctx) {
 
 /** Rung 2: drop the slack buffer before hard deadlines (R is a soft term; this just reports it). */
 export function repairSlack(ctx) {
-  const { graph, session, dispatchOpts, frozenWindows } = ctx
-  const win = computeWindows(graph, session.t0, { slackBuffer: 0, frozen: frozenWindows })
+  const { graph, session, dispatchOpts, frozenWindows, windowOpts } = ctx
+  const win = computeWindows(graph, session.t0, { slackBuffer: 0, frozen: frozenWindows, ...windowOpts })
   const alt = dispatch(graph, session, win.windows, dispatchOpts)
   const late = lateness(alt, graph, session.t0)
   if (late >= ctx.late - 1e-9) return null
@@ -73,7 +73,7 @@ export function repairChunk(ctx) {
 
 /** Rung 4: a holding resource whose `keeps` matches the dish temperature extends the hold of its final outputs. */
 export function repairHolding(ctx) {
-  const { graph, session, dispatchOpts, frozenWindows, slack } = ctx
+  const { graph, session, dispatchOpts, frozenWindows, slack, windowOpts } = ctx
   const holding = session.inventory?.holding || []
   const lateDishes = dishLateness(ctx.result, graph, session.t0).filter((d) => d.late > 0)
   const targets = []
@@ -97,7 +97,7 @@ export function repairHolding(ctx) {
     }
   }
   const graph2 = { ...graph, tasks, edges }
-  const win = computeWindows(graph2, session.t0, { slackBuffer: slack || 0, frozen: frozenWindows })
+  const win = computeWindows(graph2, session.t0, { slackBuffer: slack || 0, frozen: frozenWindows, ...windowOpts })
   const alt = dispatch(graph2, session, win.windows, dispatchOpts)
   const late = lateness(alt, graph2, session.t0)
   if (late >= ctx.late - 1e-9) return null
@@ -152,7 +152,7 @@ export function repairStart(ctx) {
 /**
  * Run the ladder. Rungs 1–4 are applied in order while a dish is still late; 5–7 are reports.
  * @param {object} ctx { graph, session (normalised, t0), windows, dispatchOpts, result, policy, slack, frozenWindows,
- *   balances, participantIds, criticalPathInfeasible }
+ *   balances, participantIds, criticalPathInfeasible, windowOpts (computeWindows' targetLead / notBefore, kept when a rung recomputes) }
  * @returns {{ result, graph, session, windows, dispatchOpts, diagnostics: Array, applied: string[] }}
  */
 export function repair(ctx0) {
