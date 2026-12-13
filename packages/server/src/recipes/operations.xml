@@ -414,6 +414,13 @@
         <timeline model="fixed" active="45" passive="0"/>
     </operation>
 
+    <!-- Hand-trim pieces one by one (pull the skin off braised chicken, trim a scallop). Per-unit = per piece. -->
+    <operation name="trim" min-inputs="1" max-inputs="1" min-outputs="1"
+               attention="attended" divisible="units" min-chunk="180" preemptible="units" soil="rinse" station="counter" tedium="1.1">
+        <title>Trim</title>
+        <timeline model="per-unit" active="0" per-unit="15" passive="0"/>
+    </operation>
+
     <!-- Dry pieces with kitchen paper so they brown instead of steaming. Per-unit = per piece. -->
     <operation name="pat-dry" min-inputs="1" max-inputs="1" min-outputs="1"
                attention="attended" divisible="units" min-chunk="180" preemptible="units" soil="none" station="counter" tedium="1">
@@ -530,7 +537,7 @@
     </operation>
 
     <!-- Push cooked vegetables through a food mill or ricer. -->
-    <operation name="mill" min-inputs="1" max-inputs="1" min-outputs="1" requires-tools="true"
+    <operation name="mill" min-inputs="1" max-inputs="2" min-outputs="1" requires-tools="true"
                attention="attended" divisible="none" preemptible="anywhere" resume-cost="20" soil="wash" station="counter" tedium="1.2">
         <title>Pass through a food mill</title>
         <timeline model="sub-linear" active="60" per-unit="180" passive="0"/>

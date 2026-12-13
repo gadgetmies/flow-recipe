@@ -23,8 +23,9 @@ export const TOOL_TYPES = [
   { type: 'pot', count: 2, capacity: { number: 4, unit: 'l' }, kept: 'pots' },
   { type: 'pan', count: 2, capacity: null, kept: 'pots' },
   // a heavy lidded casserole for braises, and small saucepans for sauces
-  { type: 'casserole', count: 1, capacity: { number: 5, unit: 'l' }, kept: 'pots' },
+  { type: 'casserole', count: 1, capacity: null, kept: 'pots' },
   { type: 'saucepan', count: 2, capacity: { number: 2, unit: 'l' }, kept: 'pots' },
+  { type: 'tray', count: 3, capacity: null, kept: 'cupboard' },
   { type: 'ramekin', count: 6, capacity: null, kept: 'bakeware' },
   // plates by size: a course that is on the table keeps its plates, so the courses of a menu use different ones
   { type: 'side-plate', count: 6, capacity: null, kept: 'cupboard' },

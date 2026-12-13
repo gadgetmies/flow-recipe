@@ -195,6 +195,7 @@ const TEMPLATES = {
       : `Heat ${c.input(0)} for ${c.optionText('duration')}`,
   rinse: (c) => `Rinse ${c.input(0)} under cold water`,
   drain: (c) => `Drain ${c.input(0)}${c.tool(0) ? ` through ${c.tool(0)}` : ''}`,
+  trim: (c) => `Trim ${c.input(0)}`,
   'pat-dry': (c) => `Pat ${c.input(0)} dry`,
   sear: (c) => `Sear ${c.input(0)}${c.tool(0) ? ` in ${c.tool(0)}` : ''}`,
   brown: (c) => `Brown ${c.input(0)} for ${c.optionText('duration')}`,
