@@ -333,8 +333,9 @@ it may stay out:
 </properties></ingredient>
 ```
 
-Shelf-stable ingredients may name their place too, so that gathering can be split by trip: `cupboard` (the
-default), `pantry`, `spice-rack`, `counter` (fruit bowl and bread box: onions, garlic, tomatoes, citrus, bread),
+Shelf-stable ingredients may name their place too, so that gathering can be split by trip: `pantry` (the default:
+dry goods, kept apart from the cupboards that hold bowls and plates, so that gathering ingredients and getting out
+tools do not queue for each other), `cupboard`, `spice-rack`, `counter` (fruit bowl and bread box: onions, garlic, tomatoes, citrus, bread),
 `bar` (drinks cabinet: spirits, bitters) and `cellar`; any other name is used as written ("the garage shelf"). Where
 things are kept is really a fact about the household; the recipe value is a sensible default that a household
 setting can override later (§14).
@@ -346,7 +347,7 @@ freezer ingredient gets that hold, so it is anchored close to its use instead of
 None of the steps belongs to a dish; each one is a single trip or a single station:
 
 - **Gathering by storage place.** Shelf-stable ingredients are gathered at the start, one step per storage place
-  (cupboards, spice rack, drinks cabinet, ...), so that with several people the trips run in parallel instead of one
+  (pantry, spice rack, drinks cabinet, ...), so that with several people the trips run in parallel instead of one
   person walking the whole kitchen. With one person (`policy.gatherSplit: 'auto'`, the default) it is one walk that
   visits each place once, in order: the shelf-stable places first, then the fridge and the freezer last, so cold
   items are out for the shortest time. A cold item joins the walk only when its use comes well within its
@@ -375,9 +376,15 @@ None of the steps belongs to a dish; each one is a single trip or a single stati
   gathering and get-out step lists the places it opens, in walking order (`access: [{ place, items }]`); the
   dispatcher keeps each place busy for the part of the step spent taking things out of it (about 10 s plus 6 s an
   item) and does not start a step that would reach a place while someone else is there. Ingredient and tool places
-  share names on purpose: "the cupboard" is one cupboard. By station, two people setting up the counter and the bar
-  both need the utensil drawer and one of them waits; by tool, each place is opened by exactly one trip, so the
-  set-up never queues.
+  share names on purpose: an ingredient a recipe keeps in the `cupboard` is in the cupboard with the bowls. By
+  station, two people setting up the counter and the bar both need the utensil drawer and one of them waits; by
+  tool, each place is opened by exactly one trip, so the set-up never queues.
+- **Hand-over at a storage place.** A place is free when the person there walks away, not when they mark their step
+  done, and nobody is asked to tap the app at that moment. So a step that reaches a place within a minute of someone
+  else leaving it says so: its instructions start "When Ada has finished at the pantry, ..." and the item carries
+  `after: { place, placeName, participantId, uuid, until }` (`until`: when they are expected to leave; the app shows
+  it as a time). The simulator acts it out: the second person starts on their own once the first has left the place,
+  at the first person's real pace plus 10 s to step aside, whether or not the first has marked their step done.
 
   Simulated on six sessions (plans, plus six noisy simulations each, with the one-person-at-a-place rule and the
   on-time fixes below): `type` doubles the set-up time and delays the first cooking step by 2 to 7 min, so it is not

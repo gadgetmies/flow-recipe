@@ -196,7 +196,9 @@ out-of-storage hold; with `policy.miseEnPlace` the builder adds steps that belon
 the default `'auto'` is by tool with more than one cook and by station with one. They have fs
 edges to their users; trips out of the fridge or freezer also have maxlag edges through measuring steps. Every one
 lists the storage places it opens (`access: [{ place, items }]`, walking order); the dispatcher lets only one person at a
-place at a time, and a step waiting for one is `waitedFor: { type: place, resource: 'storage' }`.
+place at a time, and a step waiting for one is `waitedFor: { type: place, resource: 'storage' }`. A placed step that
+follows someone else at a place (within a minute of them leaving) has `item.after = { place, placeName, participantId,
+uuid, until }` and instructions starting "When <name> has finished at <place>, ...". Dry goods default to the `pantry`.
 
 Rules (spec §5.1–5.2): expansion to fixpoint; join → one instance (durations summed, instructions concatenated);
 quantities propagated backward from each dish's final outputs (scale applied); batch instantiation when a carrier or

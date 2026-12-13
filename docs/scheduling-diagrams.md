@@ -337,7 +337,7 @@ flowchart TB
   end
   subgraph mise["Mise en place on: trips and set-up"]
     direction TB
-    gc["gather from the cupboards"] --> mf["measure flour"] --> mix["mix in flour"]
+    gc["gather from the pantry"] --> mf["measure flour"] --> mix["mix in flour"]
     gs["gather from the spice rack"] --> mc["measure cardamom"]
     gb["gather from the drinks cabinet"] --> mcp["measure Campari"]
     su["get out from the drawer<br/>spoons to the counter,<br/>bar spoon to the bar"] --> mf
@@ -927,7 +927,7 @@ gantt
 
 From the real plan with mise en place on. Bea makes the tool trips, one per place the tools are kept (cupboard, towel
 drawer, bakeware cupboard, utensil drawer, glass cabinet), each delivering to every station that needs it, plus the
-spice rack, the fruit bowl and the first fridge trip. Ada gets the scale out and gathers from the cupboard and the
+spice rack, the fruit bowl and the first fridge trip. Ada gets the scale out and gathers from the pantry and the
 drinks cabinet. Nobody's work follows a dish: Ada measures the buns' sugar and the negroni's bitters back to back. Fridge
 and freezer items come out just before use: the buns' milk, yeast, eggs and butter at 16:23, the egg for brushing at
 16:33, vermouth at 17:25, and ice at 17:45 and 17:53 for the negroni served at 18:10. The buns come off the second
@@ -939,7 +939,7 @@ gantt
   dateFormat HH:mm
   axisFormat %H:%M
   section Ada
-  scale out, gather cupboard   :crit, a1, 16:17, 2m
+  scale out, gather pantry     :crit, a1, 16:17, 2m
   measure flour, cardamom, sugar :a2, 16:19, 3m
   gather drinks cabinet, measure bitters :crit, a3, 16:23, 2m
   line sheets                  :a4, 16:25, 4m

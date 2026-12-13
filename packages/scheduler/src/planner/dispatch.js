@@ -78,7 +78,7 @@ export function dispatch(graph, session, windows, opts = {}) {
   // Storage places (the drawer, the bakeware cupboard, the fridge): one person at a time (spec §3.10). Generated steps
   // list the places they open in walking order (`task.access`); each place is busy for the part of the step spent
   // taking things out of it, so two people are not planned to queue at the same drawer.
-  const placeBusy = new Map() // place → [[start, end]]
+  const placeBusy = new Map() // place → [{ start, end, participantId, uuid }]
   const ACCESS_OPEN = 10
   const ACCESS_PER_ITEM = 6
   const accessMargin = Math.max(0, ...Object.values(policy.switchMatrix || {}).filter(Number.isFinite))
@@ -95,11 +95,24 @@ export function dispatch(graph, session, windows, opts = {}) {
       return seg
     })
   }
+  // the person this step follows at one of its places: someone else there until at most HANDOVER_WINDOW before it
+  // arrives (the latest such visit)
+  const HANDOVER_WINDOW = 60
+  function handOverFor(task, pid, s, dur) {
+    let best = null
+    for (const seg of accessPlan(task, s, dur)) {
+      for (const v of placeBusy.get(seg.place) || []) {
+        if (v.participantId === pid || v.end > seg.start + 1e-6 || v.end < seg.start - HANDOVER_WINDOW) continue
+        if (!best || v.end > best.until) best = { place: seg.place, placeName: (task.access.find((x) => x.place === seg.place) || {}).name || seg.place, participantId: v.participantId, uuid: v.uuid, until: v.end }
+      }
+    }
+    return best
+  }
   // null when every place is free when this step would reach it; otherwise { place, retry } (the earliest time worth
   // trying again). The margin covers the switch time added once a person is chosen.
   function placeConflict(task, t) {
     for (const seg of accessPlan(task, t, task.active || 0)) {
-      for (const [a, b] of placeBusy.get(seg.place) || []) {
+      for (const { start: a, end: b } of placeBusy.get(seg.place) || []) {
         if (a < seg.end + accessMargin && seg.start < b) return { place: seg.place, retry: Math.max(t + 1, b - seg.offset) }
       }
     }
@@ -156,6 +169,12 @@ export function dispatch(graph, session, windows, opts = {}) {
     r.frozenItem = d
     if (p) { p.freeAt = Math.max(p.freeAt, r.activeEnd); p.lastContext = contextOf(r.task); p.load += (r.task.active || 0) * (r.task.tedium || 1) }
     frozenStillEnding.push(r)
+    // somebody already at a storage place keeps it until they are done there
+    for (const seg of accessPlan(r.task, r.start, r.activeEnd - r.start)) {
+      if (seg.end <= now0) continue
+      if (!placeBusy.has(seg.place)) placeBusy.set(seg.place, [])
+      placeBusy.get(seg.place).push({ start: seg.start, end: seg.end, participantId: d.participantId, uuid: d.uuid || d.taskId })
+    }
   }
   // due take-outs of done tasks the online layer keeps (online/replan.js): their holder is busy then
   for (const a of frozen.appointments || []) {
@@ -635,7 +654,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     if (sn) { const slot = stations.freeSlot(sn, t); if (slot) stations.acquire(slot, activeEnd) }
     for (const seg of accessPlan(task, s, activeEnd - s)) {
       if (!placeBusy.has(seg.place)) placeBusy.set(seg.place, [])
-      placeBusy.get(seg.place).push([seg.start, seg.end])
+      placeBusy.get(seg.place).push({ start: seg.start, end: seg.end, participantId: p.id, uuid: chunkIndex !== null ? `${r.id}/c${chunkIndex}` : r.id })
     }
 
     r.status = 'placed'; r.start = s; r.activeEnd = activeEnd; r.end = end; r.participant = p.id
@@ -659,6 +678,15 @@ export function dispatch(graph, session, windows, opts = {}) {
     })
     if (setup > 0) item.setupSeconds = setup
     item.preemptible = task.preemptible || 'never'
+    // Hand-over at a storage place: nobody marks "done at the drawer", so a step that follows someone else there says
+    // to go when they have finished (spec §3.10). `after.until` is when they are expected to leave.
+    const after = handOverFor(task, p.id, s, activeEnd - s)
+    if (after) {
+      item.after = after
+      const who = (participants.find((q) => q.id === after.participantId) || {}).name || 'the others'
+      const text = item.instructions || ''
+      item.instructions = `When ${who} has finished at ${after.placeName}, ${text.charAt(0).toLowerCase()}${text.slice(1)}`
+    }
     items.push(item)
     r.item = item
     return item

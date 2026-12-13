@@ -44,7 +44,7 @@ test('measuring for different dishes is one activity; same dish, station and too
 })
 
 test('ingredient storage: fridge and freezer defaults, recipe override, shelf-stable places', () => {
-  assert.deepEqual(ingredientStorage({ properties: {} }), { storage: 'cupboard', hold: Infinity })
+  assert.deepEqual(ingredientStorage({ properties: {} }), { storage: 'pantry', hold: Infinity })
   assert.deepEqual(ingredientStorage({ properties: { storage: { value: 'spice-rack' } } }), { storage: 'spice-rack', hold: Infinity })
   assert.equal(ingredientStorage({ properties: { storage: { value: 'fridge' } } }).hold, 3600)
   assert.equal(ingredientStorage({ properties: { storage: { value: 'freezer' } } }).hold, 600)
@@ -67,8 +67,8 @@ const gathers = (graph, storage) => Object.values(graph.tasks).filter((t) => t.o
 test('mise en place: a gathering step per storage place, just-in-time fridge and freezer trips, tool set-up', () => {
   const { graph } = run(['buns', 'negroni'], 2, { miseEnPlace: true })
   // shelf-stable: one step per place with more than one cook, none tied to a dish
-  const cupboard = graph.tasks['mise:gather-cupboard']
-  assert.ok(cupboard, 'cupboard gathering step')
+  const cupboard = graph.tasks['mise:gather-pantry']
+  assert.ok(cupboard, 'pantry gathering step')
   assert.equal(cupboard.hold, Infinity)
   assert.equal(cupboard.dishId, null)
   assert.match(cupboard.instructions, /flour/)
@@ -140,6 +140,22 @@ test('only one person at a storage place at a time: station set-ups that share t
   assert.deepEqual(Object.values(tool.tasks).filter((t) => t.access?.some((x) => x.place === 'drawer')).map((t) => t.id), ['mise:get-out:drawer'])
 })
 
+test('a step that follows someone at a storage place says to go when they have finished there', () => {
+  const { plan, graph } = run(['cheese-cake', 'tiramisu'], 3, { miseEnPlace: true, setUpBy: 'type' })
+  const all = items(plan)
+  const follows = all.filter((it) => it.after)
+  assert.ok(follows.length > 0, 'tool trips by type make people queue at the drawer and the cupboards')
+  for (const it of follows) {
+    const who = all.find((x) => x.uuid === it.after.uuid)
+    assert.ok(who, `${it.uuid} follows ${it.after.uuid}`)
+    assert.equal(who.lane, it.after.participantId)
+    assert.notEqual(it.lane, it.after.participantId)
+    assert.ok(graph.tasks[it.taskId].access.some((x) => x.place === it.after.place))
+    assert.ok(it.after.until <= it.start + (it.end - it.start), 'they leave before this step is over')
+    assert.match(it.instructions, new RegExp(`^When ${it.after.participantId} has finished at ${it.after.placeName}, [a-z]`))
+  }
+})
+
 test('ice comes out right before the drink is made, not when the glass happens to be free', () => {
   const { plan, graph } = run(['buns', 'negroni'], 2, { miseEnPlace: true })
   const at = new Map(items(plan).filter((it) => it.kind !== 'blocked').map((it) => [it.taskId, it]))
@@ -153,8 +169,8 @@ test('one cook gathers in one walk: each place once, cold items last and only wh
   const walk = graph.tasks['mise:gather-shelf']
   assert.ok(walk)
   assert.deepEqual(gathers(graph).filter((t) => t.hold === Infinity && !t.stops?.includes('fridge') && t.id !== walk.id), [])
-  assert.deepEqual(walk.stops, ['cupboard', 'spice-rack', 'counter', 'bar', 'fridge'])
-  assert.match(walk.instructions, /cupboards.*spice rack.*drinks cabinet.*fridge, milk/)
+  assert.deepEqual(walk.stops, ['pantry', 'spice-rack', 'counter', 'bar', 'fridge'])
+  assert.match(walk.instructions, /pantry.*spice rack.*drinks cabinet.*fridge, milk/)
   // the vermouth is used much later: it is not in the walk but taken out just in time
   assert.doesNotMatch(walk.instructions, /Vermouth/)
   assert.ok(gathers(graph, 'fridge').some((t) => /Vermouth/.test(t.instructions)))
@@ -180,7 +196,7 @@ test('with mise en place: shelf-stable gathering and set-up first, shelf-stable 
   const byTask = new Map()
   for (const it of all) if (it.kind !== 'blocked') byTask.set(it.taskId, it)
   // shelf-stable gathering and station set-up open the session, shared out between the cooks
-  const opening = all.filter((it) => /^mise:(gather-(cupboard|spice-rack|bar|counter)|get-out:)/.test(it.taskId))
+  const opening = all.filter((it) => /^mise:(gather-(pantry|spice-rack|bar|counter)|get-out:)/.test(it.taskId))
   for (const it of opening) assert.ok(it.start <= plan.startTime + 10 * 60_000, `${it.taskId} opens the session`)
   assert.ok(new Set(opening.map((it) => it.lane)).size >= 2, 'the opening trips run in parallel')
   // every measurement of a shelf-stable ingredient happens before any cooking step of its dish other than gathering/measuring

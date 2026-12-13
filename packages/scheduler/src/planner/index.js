@@ -132,6 +132,7 @@ export function plan(graph, session, options = {}) {
     passiveUntil: it.passiveUntil !== null && it.passiveUntil !== undefined ? ms(it.passiveUntil) : null,
     window: it.window ? { earliest: ms(it.window.earliest), latest: ms(it.window.latest) } : null,
     timer: it.timer ? { ...it.timer, firesAt: ms(it.timer.firesAt) } : null,
+    ...(it.after ? { after: { ...it.after, until: ms(it.after.until) } } : {}),
     inputsFrom: it.inputsFrom.map((x) => ({ ...x, byTime: ms(x.byTime) })),
     outputsTo: it.outputsTo.map((x) => ({ ...x, byTime: ms(x.byTime) })),
   }))

@@ -112,6 +112,11 @@ export default function TaskCard({
             ) : null}
 
             {item.instructions && <Typography sx={{ whiteSpace: 'pre-line' }}>{item.instructions}</Typography>}
+            {item.after && !isDone && (
+              <Typography variant="body2" color="text.secondary">
+                {participantName(session, item.after.participantId)} should be done at {item.after.placeName} by {fmtClock(item.after.until)}.
+              </Typography>
+            )}
 
             <Typography variant="subtitle2" color="text.secondary">
               Planned {fmtClock(item.start)}–{fmtClock(item.end)} ({fmtMinutes((item.end - item.start) / 1000)})
