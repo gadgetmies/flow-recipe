@@ -174,7 +174,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const group = shelf.filter((u) => u.info.storage === place)
       const list = [...new Set(group.map((u) => u.ingredient.name || u.ingredient.id))]
       const from = placeName(place)
-      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather from ${from} and set out on the counter: ${names(list)}.`, hold: Infinity, extra: { gather: true, storage: place } })
+      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather from ${from} and set out on the counter: ${names(list)}.`, hold: Infinity, extra: { gather: true, storage: place, access: [{ place, items: list.length }] } })
       for (const u of group) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
     }
   } else if (shelf.length) {
@@ -191,7 +191,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     })
     const text = `Gather in one walk and set out on the counter: ${steps.map((x) => `from ${placeName(x.place)}, ${names(x.list)}`).join('; ')}.`
     const units = steps.reduce((n, x) => n + x.list.length, 0)
-    const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, storage: null, stops } })
+    const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, storage: null, stops, access: steps.map((x) => ({ place: x.place, items: x.list.length })) } })
     for (const u of [...shelf, ...inWalk]) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
     for (const u of inWalk) freshnessEdges(g, u)
   }
@@ -221,7 +221,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const hold = Math.min(...r.uses.map((u) => u.info.hold))
       const list = [...new Set(r.uses.map((u) => u.ingredient.name || u.ingredient.id))]
       const text = `Take ${names(list)} out of the ${storage}. Use within ${minutes(hold)}; put back what is left.`
-      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage } })
+      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage, access: [{ place: storage, items: list.length }] } })
       for (const u of r.uses) {
         addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
         // each ingredient keeps its own limit (butter may stay out longer than milk)
@@ -232,9 +232,12 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
 
   // 3. getting the tools out (spec §3.10). Each tool type is brought to the stations where a task first takes it up
   // (a bowl that then travels with the dough to the hob is brought to the counter only), as many as the kitchen has
-  // and the tasks need, earliest use first. `policy.setUpBy` groups the steps: 'station' (default: set up each station
-  // in turn), 'tool' (one trip per place the tools are kept: the drawer, the bakeware cupboard..., delivering to every
-  // station) or 'type' (one step per tool type).
+  // and the tasks need, earliest use first. `policy.setUpBy` groups the steps: 'tool' (one trip per place the tools are
+  // kept, the drawer, the bakeware cupboard..., delivering to every station, so that two people never queue at the
+  // same drawer), 'station' (set up each station in turn), 'type' (one step per tool type), or 'auto' (default: by
+  // tool with more than one cook, by station for one cook, who cannot queue and walks less that way).
+  // Every generated step lists the storage places it opens (`access: [{ place, items }]`, in walking order); only one
+  // person can be at a place at a time, which the dispatcher enforces.
   const inventory = new Map((session.inventory?.tools ?? defaultInventory().tools).map((t) => [t.type, t]))
   const predsOf = new Map()
   for (const e of graph.edges) if (e.kind === 'fs' || e.kind === 'stream') {
@@ -293,7 +296,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     }
   }
   const item = (x) => (x.consumable || x.n <= 1 ? toolName(x.type, 1) : `${x.n} ${toolName(x.type, x.n)}`)
-  const by = policy?.setUpBy ?? 'station'
+  const by = !policy?.setUpBy || policy.setUpBy === 'auto' ? (people > 1 ? 'tool' : 'station') : policy.setUpBy
   const keyOf = (x) => (by === 'tool' ? x.kept : by === 'type' ? x.type : x.station)
   const groups = new Map()
   for (const x of deliveries) {
@@ -321,7 +324,8 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     }
     // one unit per tool type, plus a walk for every extra place visited or station delivered to
     const units = list.length + 2 * (stationsHere.length - 1) + 2 * (placesHere.length - 1)
-    const g = make({ id, operation: 'set-up', units, title, text, hold: Infinity, station, extra: { setUp: true, delivers: list.map((x) => ({ type: x.type, station: x.station, count: x.n })) } })
+    const access = placesHere.map((place) => ({ place, items: list.filter((x) => x.kept === place).length }))
+    const g = make({ id, operation: 'set-up', units, title, text, hold: Infinity, station, extra: { setUp: true, access, delivers: list.map((x) => ({ type: x.type, station: x.station, count: x.n })) } })
     for (const to of new Set(list.flatMap((x) => [...(usersOfType.get(x.type) ?? [])]))) addEdge({ from: g.id, to, kind: 'fs' })
   }
 }
@@ -365,14 +369,15 @@ function toolName(type, n) {
 /** Latest start (seconds relative to the earliest serve time) of every task, by a backward pass without resources. */
 function latestStarts(graph, succ) {
   const memo = new Map()
-  const serves = Object.values(graph.tasks).map((t) => t.serveWindow?.latest).filter(Number.isFinite)
+  const serveAt = (t) => t?.serveWindow?.target ?? t?.serveWindow?.latest
+  const serves = Object.values(graph.tasks).map(serveAt).filter(Number.isFinite)
   const ref = serves.length ? Math.min(...serves) : 0
   const visit = (id) => {
     if (memo.has(id)) return memo.get(id)
     memo.set(id, 0) // cycle guard
     const t = graph.tasks[id]
     const dur = (t?.active ?? 0) + (t?.passive ?? 0)
-    let lf = Number.isFinite(t?.serveWindow?.latest) ? (t.serveWindow.latest - ref) / 1000 : Infinity
+    let lf = Number.isFinite(serveAt(t)) ? (serveAt(t) - ref) / 1000 : Infinity
     for (const e of succ.get(id) ?? []) if (e.kind !== 'maxlag') lf = Math.min(lf, visit(e.to))
     const ls = (Number.isFinite(lf) ? lf : 0) - dur
     memo.set(id, ls)

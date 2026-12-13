@@ -161,7 +161,10 @@ export function replan(state, now) {
   }
 
   const session = { ...state.session, now }
-  const next = runPlanner(graph, session, { previousPlan: prev, frozen, now, mode: 'online', status: 'running', preferAssignments })
+  // keep the internal targets the previous plan needed to be on time (spec §5.7); the planner moves them further
+  // when the dishes are still at risk
+  const targets = prev?.report?.targets || {}
+  const next = runPlanner(graph, session, { previousPlan: prev, frozen, now, mode: 'online', status: 'running', preferAssignments, _targetLead: targets.lead, _notBefore: targets.notBefore })
   next.startTime = state.session.startTime ?? next.startTime
 
   // paused tasks come back as resume items under their old uuid, with their actuals

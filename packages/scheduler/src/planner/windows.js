@@ -52,9 +52,10 @@ export function computeWindows(graph, t0, opts = {}) {
     const t = tasks[id]
     let lf = INF
     if (t.kind === 'sink' && t.serveWindow) {
-      // `targetLead` plans a dish as if it had to be ready that much earlier: latest starts and the release times
-      // derived from them move with it, while the serve window itself (and so lateness) stays where it is
-      lf = toRel(t.serveWindow.latest, t0) - (opts.targetLead?.[t.dishId] || 0)
+      // aim at the serve time itself (spec §1.1: ready at the time asked for); the late tolerance only decides when a
+      // plan is reported late. `targetLead` plans a dish as if it had to be ready that much earlier: latest starts and
+      // the release times derived from them move with it, while the serve window (and so lateness) stays where it is
+      lf = toRel(t.serveWindow.target ?? t.serveWindow.latest, t0) - (opts.targetLead?.[t.dishId] || 0)
     }
     for (const e of succ.get(id)) {
       if (e.kind === 'fs' || e.kind === 'maxlag') lf = Math.min(lf, LS[e.to])

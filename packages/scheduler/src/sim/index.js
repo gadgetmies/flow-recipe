@@ -72,15 +72,42 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
   for (const lane of state.plan.lanes) sims.set(lane.participantId, { current: null, delayUntil: 0, paused: null })
 
   const itemsDone = () => state.plan.lanes.every((l) => l.items.filter((it) => WORK_KINDS.has(it.kind)).every((it) => it.status === 'done'))
+  // Streaming hand-offs (spec §3.4): a consumer may start once its producer has started (buns go on the sheet while
+  // the rest are still being rolled) and finishes no earlier than the producer plus the lag.
+  const streams = new Map() // consumer taskId → Map(producer taskId → ffLag seconds)
+  for (const e of state.graph?.edges || []) {
+    if (e.kind !== 'stream') continue
+    if (!streams.has(e.to)) streams.set(e.to, new Map())
+    streams.get(e.to).set(e.from, e.ffLag || 0)
+  }
+  const itemsOf = (taskId) => state.plan.lanes.flatMap((l) => l.items).filter((x) => x.taskId === taskId && WORK_KINDS.has(x.kind))
   const depsDone = (item) => {
-    const all = new Map()
-    for (const l of state.plan.lanes) for (const it of l.items) all.set(it.taskId, it)
+    const streamed = streams.get(item.taskId)
     return (item.dependencies || []).every((taskId) => {
-      const dep = [...all.values()].filter((x) => x.taskId === taskId && WORK_KINDS.has(x.kind))
+      const dep = itemsOf(taskId)
       if (dep.length === 0) return true
+      if (streamed?.has(taskId)) return dep.some((d) => d.status === 'started' || d.status === 'done')
       // a predecessor with a passive phase is "done" for us only when its passive phase has elapsed
       return dep.every((d) => d.status === 'done' && (!d.passiveUntil || (d.actualEnd || d.end) + ((d.passiveUntil - d.end) || 0) <= now))
     })
+  }
+  // a streaming consumer cannot finish before its producers are done (plus the lag)
+  const streamHold = (taskId) => {
+    for (const [from, lag] of streams.get(taskId) || []) {
+      const dep = itemsOf(from)
+      if (dep.some((d) => d.status !== 'done')) return true
+      if (dep.some((d) => (d.actualEnd || d.end) + lag * 1000 > now)) return true
+    }
+    return false
+  }
+  // the item's own work: a streaming consumer's planned span includes waiting for its producer
+  const ownActive = (item) => {
+    const task = state.graph?.tasks?.[item.taskId]
+    const span = Math.max(1000, item.end - item.start)
+    if (!task || !streams.has(item.taskId) || item.kind !== 'work') return span
+    const n = item.units ? item.units.to - item.units.from + 1 : task.units
+    const active = task.timeModel === 'per-unit' && task.units > 0 ? (task.perUnit || 0) * n : task.units > 0 ? (task.active || 0) * (n / task.units) : task.active || 0
+    return Math.max(1000, Math.min(span, active * 1000))
   }
 
   const apply = (ev) => {
@@ -105,7 +132,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
   const processTick = () => {
     // 1. finishes
     for (const [pid, s] of sims) {
-      if (s.current && s.current.finishAt <= now) {
+      if (s.current && s.current.finishAt <= now && !(s.current.taskId && streamHold(s.current.taskId))) {
         const uuid = s.current.uuid
         say(now, `${nameOf(pid)} done: ${s.current.title}`)
         s.current = null
@@ -156,13 +183,13 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
       if (!depsDone(next)) continue
       if (next.kind === 'appointment' && next.window && next.window.earliest > now) continue
       if (r() < lateStartProbability) { s.delayUntil = now + (60 + Math.floor(r() * 120)) * 1000; say(now, `${nameOf(lane.participantId)} dawdles before: ${next.title}`); continue }
-      const plannedActive = Math.max(1000, next.end - next.start)
+      const plannedActive = ownActive(next)
       const noise = Math.max(0.4, 1 + speedNoise * gauss(r))
       const dur = Math.round(plannedActive * noise)
       apply({ type: 'taskStarted', at: now, participantId: lane.participantId, uuid: next.uuid })
       const units = next.units ? next.units.to - next.units.from + 1 : null
       const startedAt = now
-      s.current = { uuid: next.uuid, title: next.title, finishAt: now + dur, unitsDone: (t) => (units ? Math.min(units, Math.floor(units * (t - startedAt) / dur)) : null) }
+      s.current = { uuid: next.uuid, taskId: next.taskId, title: next.title, finishAt: now + dur, unitsDone: (t) => (units ? Math.min(units, Math.floor(units * (t - startedAt) / dur)) : null) }
       say(now, `${nameOf(lane.participantId)} starts: ${next.title} (${Math.round(dur / 60000)} min)`)
     }
   }
@@ -230,7 +257,8 @@ export function simulate(cfg, onTick) {
 export function computeMetrics(plan, session, extra = {}) {
   const lateness = {}
   for (const d of plan.dishes || []) {
-    const finals = plan.lanes.flatMap((l) => l.items).filter((it) => it.dishId === d.dishId && WORK_KINDS.has(it.kind))
+    // the dish is ready when its last cooking step is done; washing up after it does not make it late
+    const finals = plan.lanes.flatMap((l) => l.items).filter((it) => it.dishId === d.dishId && WORK_KINDS.has(it.kind) && it.kind !== 'cleaning')
     const last = finals.length ? Math.max(...finals.map((it) => it.actualEnd || it.end)) : null
     lateness[d.dishId] = last === null ? null : Math.round((last - d.serveTarget) / 1000)
   }

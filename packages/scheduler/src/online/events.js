@@ -303,7 +303,7 @@ function onDeadlineChanged(state, event) {
   const session = { ...state.session, dishes: state.session.dishes.map((d) => (d === dish ? { ...d, serveTime } : d)) }
   const tasks = {}
   for (const [id, t] of Object.entries(state.graph.tasks)) {
-    tasks[id] = t.kind === 'sink' && t.dishId === dishId && t.serveWindow ? { ...t, serveWindow: { earliest: t.serveWindow.earliest + delta, latest: t.serveWindow.latest + delta } } : t
+    tasks[id] = t.kind === 'sink' && t.dishId === dishId && t.serveWindow ? { ...t, serveWindow: { ...t.serveWindow, earliest: t.serveWindow.earliest + delta, latest: t.serveWindow.latest + delta, ...(Number.isFinite(t.serveWindow.target) ? { target: t.serveWindow.target + delta } : {}) } } : t
   }
   const graph = { ...state.graph, tasks, dishes: state.graph.dishes.map((d) => (d.id === dishId ? { ...d, serveTime: d.serveTime + delta } : d)) }
   return finish(state, event, state.plan, session, graph, true, `serve time of ${dishId} moved ${lateOrEarly(delta)}`)

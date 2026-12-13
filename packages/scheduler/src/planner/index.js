@@ -163,7 +163,10 @@ export function plan(graph, session, options = {}) {
     const hold = Number.isFinite(gd.hold) ? gd.hold : null
     if (plannedServe !== null && late > 0) diagnostics.push({ code: 'LATE', message: `${gd.title} is planned ${Math.round(late / 60)} min after its serve window.`, dish: gd.id, delta: late })
     if (hold !== null && dd.spread > hold) diagnostics.push({ code: 'SPREAD', message: `${gd.title}: portions finish ${Math.round(dd.spread / 60)} min apart, more than the ${Math.round(hold / 60)} min hold.`, dish: gd.id, delta: dd.spread - hold })
-    return { dishId: gd.id, title: gd.title, serveTarget: gd.serveTime, plannedServe, spread: Math.round(dd.spread || 0), holdUsed: hold, late: late === null ? null : Math.round(late) }
+    // `behind`: how long after the serve time itself the dish is ready (the planner aims at 0); `late` counts only what
+    // is past the late tolerance and is what gets reported
+    const behind = plannedServe !== null ? Math.max(0, Math.round((plannedServe - gd.serveTime) / 1000)) : null
+    return { dishId: gd.id, title: gd.title, serveTarget: gd.serveTime, plannedServe, spread: Math.round(dd.spread || 0), holdUsed: hold, late: late === null ? null : Math.round(late), behind }
   })
   if (!d.done && !diagnostics.some((x) => x.code === 'NO_PARTICIPANTS')) diagnostics.push({ code: 'INCOMPLETE', message: 'Some tasks could not be scheduled.' })
 
@@ -175,6 +178,9 @@ export function plan(graph, session, options = {}) {
     diagnostics, diff: null, lanes, dishes,
     report: {
       toolShortages: toolShortages(lanes, s.inventory),
+      // the internal targets this plan was made with (spec §5.7): a re-plan during cooking starts from them, so the
+      // dishes that needed an earlier target keep it rather than slipping back to their plain latest starts
+      targets: { lead: { ...(options._targetLead || {}) }, notBefore: { ...(options._notBefore || {}) } },
       fairness: fairnessIndex(d.loads, d.expected),
       loads: Object.fromEntries(Object.keys(d.expected).map((id) => [id, { load: Math.round(d.loads[id] || 0), expected: Math.round(d.expected[id] || 0) }])),
       switches: Object.values(reports).reduce((a, r) => a + r.switches, 0),
@@ -202,21 +208,27 @@ export function plan(graph, session, options = {}) {
   // the session earlier by as much. A candidate wins on lateness, then on how long food waits past its holds, then on
   // the later start; when no candidate is on time, the plan says why (spec §5.7 rung 6). Then, late or not, fresh
   // producers whose output waits past its hold in the chosen plan are released just in time for their real use.
-  if (!options.frozen && !options._startRetry) {
-    const worst = (p) => Math.max(0, ...p.dishes.map((x) => (x.late === null || x.late === undefined ? 0 : x.late)))
+  // During cooking (a frozen prefix) the start is fixed, so only the internal targets move: work that is at risk
+  // moves earlier.
+  if (!options._startRetry) {
+    // aim at the serve time, not at the end of the tolerance: a dish ready within a minute of it is on target
+    const ON_TARGET = 60
+    const behindOf = (x) => Math.max(x.late || 0, (x.behind ?? 0) > ON_TARGET ? x.behind : 0)
+    const worst = (p) => Math.max(0, ...p.dishes.map(behindOf))
     const wasLate = worst(result) > 0
     if (wasLate || staleness(result, graph) > 0) {
-      const score = (p) => [worst(p), p.dishes.reduce((a, x) => a + (x.late || 0), 0), staleness(p, graph), -p.startTime]
+      const lateOf = (p) => Math.max(0, ...p.dishes.map((x) => x.late || 0))
+      const score = (p) => [lateOf(p), worst(p), p.dishes.reduce((a, x) => a + behindOf(x), 0), staleness(p, graph), -p.startTime]
       const better = (a, b) => { const x = score(a), y = score(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false }
       let best = result
-      let bestArgs = { sess: session, lead: {} }
+      let bestArgs = { sess: session, lead: { ...(options._targetLead || {}) }, notBefore: options._notBefore }
       let last = result
-      const lead = {}
+      const lead = { ...(options._targetLead || {}) }
       let shift = 0
       for (let i = 0; i < 6 && wasLate && worst(best) > 0; i++) {
         // step by the lateness that is left: lateness does not fall steadily (the dispatch is greedy), so a try that
         // did not help steps on from the last try rather than starting over
-        for (const x of last.dishes) if (x.late > 0) lead[x.dishId] = (lead[x.dishId] || 0) + Math.ceil(x.late / 60) * 60 + 60
+        for (const x of last.dishes) if (behindOf(x) > 0) lead[x.dishId] = (lead[x.dishId] || 0) + Math.ceil(behindOf(x) / 60) * 60 + 60
         if (!Object.keys(lead).length) break
         shift = Math.max(shift + (worst(last) > 0 ? 0 : 300), ...Object.values(lead))
         const sess = derivedStart ? { ...session, startTime: t0 - shift * 1000 } : session
@@ -250,7 +262,7 @@ export function plan(graph, session, options = {}) {
         best.status = result.status
       }
       if (!wasLate) return best
-      const left = worst(best)
+      const left = lateOf(best)
       const cooks = s.participants.filter((p) => p.role !== 'spectator').length
       const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16)
       if (derivedStart && best.startTime < t0) {

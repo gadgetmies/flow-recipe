@@ -94,3 +94,28 @@ test('the birthday cake simulates to the end for seeds that used to lose a due t
     assert.ok(Number.isFinite(res.metrics.lateness['bday-cake']))
   }
 })
+
+// A run where everybody works exactly as planned must serve on time. It did not: the simulator made a streaming
+// consumer (placing buns on the sheet) wait until its producer (rolling) had finished, every re-plan during cooking
+// forgot the earlier internal targets the draft needed to be on time, and the plans aimed at the end of the 5 min
+// late tolerance rather than at the serve time. A cake for 18:00 was ready at 18:19.
+test('a perfect run is ready at the serve time: streaming hand-offs overlap and re-plans keep the earlier targets', () => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../server/src/recipes')
+  const read = (id) => fs.readFileSync(path.join(dir, `${id}.xml`), 'utf8')
+  const catalogue = loadCatalogue(read('operations'), { DOMParser })
+  for (const ids of [['bday-cake'], ['buns', 'negroni']]) {
+    const session = {
+      id: 'c', startTime: null, now: null,
+      dishes: ids.map((id, i) => ({ id, recipe: parseRecipe(read(id), { DOMParser, id }), serveTime: Date.UTC(2026, 9, 12, 18) + i * 600_000 })),
+      participants: [{ id: 'Ada', name: 'Ada' }, { id: 'Bea', name: 'Bea' }],
+      inventory: defaultInventory(),
+      policy: { miseEnPlace: true, searchBudgetMs: 0, replanBudgetMs: 0 },
+    }
+    const graph = buildGraph(session, catalogue)
+    const draft = plan(graph, session, { mode: 'offline', status: 'draft' })
+    for (const d of draft.dishes) assert.ok(d.behind <= 60, `${d.dishId}: planned ${d.behind} s after its serve time`)
+    const res = simulate({ session: { ...session, startTime: draft.startTime }, catalogue, graph, seed: 1, speedNoise: 0, lateStartProbability: 0 })
+    // the planner counts a minute past the serve time as on target; the simulator adds its 5 s ticks
+    for (const [dish, late] of Object.entries(res.metrics.lateness)) assert.ok(late <= 90, `${ids.join('+')}: ${dish} ready ${late} s after its serve time`)
+  }
+})

@@ -75,6 +75,36 @@ export function dispatch(graph, session, windows, opts = {}) {
   const tools = new ToolPool(session.inventory, neededTypes, diagnostics)
   const appliances = new AppliancePool(session.inventory)
   const stations = new StationPool(session.inventory)
+  // Storage places (the drawer, the bakeware cupboard, the fridge): one person at a time (spec §3.10). Generated steps
+  // list the places they open in walking order (`task.access`); each place is busy for the part of the step spent
+  // taking things out of it, so two people are not planned to queue at the same drawer.
+  const placeBusy = new Map() // place → [[start, end]]
+  const ACCESS_OPEN = 10
+  const ACCESS_PER_ITEM = 6
+  const accessMargin = Math.max(0, ...Object.values(policy.switchMatrix || {}).filter(Number.isFinite))
+  function accessPlan(task, s, dur) {
+    const acc = task.access
+    if (!acc?.length || !(dur > 0)) return []
+    const w = acc.map((x) => (x.items || 0) + 1)
+    const W = w.reduce((a, b) => a + b, 0)
+    let off = 0
+    return acc.map((x, i) => {
+      const share = (dur * w[i]) / W
+      const seg = { place: x.place, offset: off, start: s + off, end: s + off + Math.min(share, ACCESS_OPEN + ACCESS_PER_ITEM * (x.items || 0)) }
+      off += share
+      return seg
+    })
+  }
+  // null when every place is free when this step would reach it; otherwise { place, retry } (the earliest time worth
+  // trying again). The margin covers the switch time added once a person is chosen.
+  function placeConflict(task, t) {
+    for (const seg of accessPlan(task, t, task.active || 0)) {
+      for (const [a, b] of placeBusy.get(seg.place) || []) {
+        if (a < seg.end + accessMargin && seg.start < b) return { place: seg.place, retry: Math.max(t + 1, b - seg.offset) }
+      }
+    }
+    return null
+  }
   const cleanSeconds = { rinse: session.inventory.cleaning?.rinseSeconds ?? 20, wash: session.inventory.cleaning?.washSeconds ?? 90 }
 
   // ---- task runtime state --------------------------------------------------------------------------------
@@ -603,6 +633,10 @@ export function dispatch(graph, session, windows, opts = {}) {
     if (hn) { const slot = stations.freeSlot(hn, t); if (slot) stations.acquire(slot, end) }
     const sn = stationNeed(task)
     if (sn) { const slot = stations.freeSlot(sn, t); if (slot) stations.acquire(slot, activeEnd) }
+    for (const seg of accessPlan(task, s, activeEnd - s)) {
+      if (!placeBusy.has(seg.place)) placeBusy.set(seg.place, [])
+      placeBusy.get(seg.place).push([seg.start, seg.end])
+    }
 
     r.status = 'placed'; r.start = s; r.activeEnd = activeEnd; r.end = end; r.participant = p.id
     p.freeAt = Math.max(p.freeAt, activeEnd)
@@ -758,6 +792,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (hn && !stations.freeSlot(hn, t)) { r.waitedFor = { type: hn, resource: 'holding', since: r.readySince }; r.blockedOn = hn; waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
       const sn = stationNeed(task)
       if (sn && !stations.freeSlot(sn, t)) { r.waitedFor = { type: sn, resource: 'station', since: r.readySince }; r.blockedOn = sn; waitingTimes.push(stations.nextFreeTime(sn, t)); continue }
+      const pc = task.access ? placeConflict(task, t) : null
+      if (pc) { r.waitedFor = { type: pc.place, resource: 'storage', since: r.readySince }; r.blockedOn = pc.place; waitingTimes.push(pc.retry); continue }
       const bind = requiredToolBindings(r, t)
       if (!bind.ok) {
         if (bind.needsCleaning && policy.cleaning !== 'never') { makeCleaningTask(bind.needsCleaning, task, t); placedAny = true }
