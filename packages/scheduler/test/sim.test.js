@@ -87,7 +87,9 @@ test('the birthday cake simulates to the end for seeds that used to lose a due t
     const res = simulate({ session: { ...session, startTime: draft.startTime }, catalogue, graph, seed, speedNoise: 0.25, lateStartProbability: 0.1 })
     const left = res.finalPlan.lanes.flatMap((l) => l.items).filter((it) => work.has(it.kind) && it.status !== 'done')
     assert.deepEqual(left.map((it) => it.uuid), [], `seed ${seed}: every item done`)
-    assert.ok(res.finalPlan.lanes.some((l) => l.items.some((it) => /@done$/.test(it.uuid) && it.status === 'done')), `seed ${seed}: a take-out appointment was handled`)
+    // every take-out appointment was handled (a synthetic `@done` one or a follow-up step pinned to the timer)
+    const appointments = res.finalPlan.lanes.flatMap((l) => l.items).filter((it) => it.kind === 'appointment')
+    assert.ok(appointments.length > 0 && appointments.every((it) => it.status === 'done'), `seed ${seed}: every appointment was handled`)
     assert.ok(!res.log.some((line) => / ignored: unknown item /.test(line)), `seed ${seed}: the simulator only reports on items the plan has`)
     assert.ok(Number.isFinite(res.metrics.lateness['bday-cake']))
   }
