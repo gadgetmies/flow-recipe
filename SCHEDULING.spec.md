@@ -642,6 +642,10 @@ while unscheduled not empty:
 Notes:
 
 - Team tasks (`divisible: team`) take `maxPeople` participants if free and shorten by `speedup`; otherwise one.
+- A task that returns a tool it did not list (the bowl the dough is split from, the batter bowl the moulds are filled
+  from) returns it with its last part: a batch keeps the tool bound to the food while another batch of the same step
+  still takes from it, and the last one returns it when every batch is over; a chunked task returns it when its last
+  chunk ends. A chunk's instructions name the units it covers ("… (buns 1–16 of 64)").
 - The anchored/floating split means the dispatcher does not start whipping cream at the beginning of the session just
   because a participant and a whisk are free: `r_j` forbids it.
 - The dispatcher never produces a planned interrupt: step 5 reserves the holder's lane before any later task can be

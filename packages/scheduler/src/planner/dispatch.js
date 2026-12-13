@@ -667,6 +667,13 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
   }
 
+  /** A chunk's instructions name the units it covers, so the cook handles that part only ("… (buns 1–32 of 64)"). */
+  function withUnits(task, from, to) {
+    const word = task.unitStream ? (/s$/.test(task.unitStream) ? task.unitStream : `${task.unitStream}s`) : 'units'
+    const range = from === to ? `${word.replace(/s$/, '')} ${from}` : `${word} ${from}–${to}`
+    return `${task.instructions || task.title} (${range} of ${task.units})`
+  }
+
   function itemFor(x) {
     return {
       uuid: x.uuid, taskId: x.taskId, kind: x.kind, participantId: x.participantId, start: x.start, end: x.end,
@@ -724,7 +731,19 @@ export function dispatch(graph, session, windows, opts = {}) {
     const carriedCount = {}
     for (const list of tools.instances.values()) for (const inst of list) {
       if (!inst.binding || !keys.has(inst.binding) || listed.has(inst.type) || r.boundTools.some((b) => b.instance === inst)) continue
-      if (returns.has(inst.type)) { tools.release(inst, end, 'none', { unbind: true }); r.boundTools.push({ instance: inst, soil: 'none', binding: null, reserved: false, type: inst.type, returned: true, released: true }); toolRefs.push({ type: inst.type, instanceId: inst.id }); continue }
+      if (returns.has(inst.type)) {
+        // the bowl the dough was split from goes back only with the last batch that takes from it: a later batch of
+        // the same step still needs it (and what is in it)
+        const siblings = batchSiblings(r)
+        if (siblings.some((x) => x.status === 'pending' && predKeys(x).has(inst.binding))) {
+          tools.acquire(inst, { until: end })
+          r.boundTools.push({ instance: inst, soil: 'none', binding: inst.binding, reserved: true, type: inst.type, kept: true, released: true })
+          toolRefs.push({ type: inst.type, instanceId: inst.id })
+          continue
+        }
+        const lastEnd = Math.max(end, ...siblings.filter((x) => x.status !== 'pending' && x.end !== null).map((x) => x.end))
+        tools.release(inst, lastEnd, 'none', { unbind: true }); r.boundTools.push({ instance: inst, soil: 'none', binding: null, reserved: false, type: inst.type, returned: true, released: true }); toolRefs.push({ type: inst.type, instanceId: inst.id }); continue
+      }
       if (carrierTypes.has(inst.type)) {
         carriedCount[inst.type] = (carriedCount[inst.type] || 0) + 1
         if (carriedCount[inst.type] > carriersNeeded(task, inst.type)) { carriedCount[inst.type]--; continue }
@@ -764,7 +783,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     const uuid = chunkIndex !== null ? `${r.id}/c${chunkIndex}` : r.id
     const item = itemFor({
       uuid, taskId: r.id, kind: r.isCleaning ? 'cleaning' : (fixed && r.appointmentFor ? 'appointment' : 'work'), participantId: p.id, start: s, end: activeEnd,
-      title: task.title, instructions: task.instructions, task,
+      title: task.title, instructions: chunkIndex !== null ? withUnits(task, chunkOf.from, chunkOf.to) : task.instructions, task,
       units: chunkIndex !== null ? { from: chunkOf.from, to: chunkOf.to, of: task.units } : (task.units > 1 && task.unitStream ? { from: 1, to: task.units, of: task.units } : null),
       dependencies: (pred.get(r.id) || []).map((e) => e.from), tools: toolRefs, passiveUntil: task.passive > 0 ? end : null,
       urgency: fixed && r.appointmentFor ? rt.get(r.appointmentFor).task.completion.urgency : null,
@@ -786,6 +805,13 @@ export function dispatch(graph, session, windows, opts = {}) {
     items.push(item)
     r.item = item
     return item
+  }
+
+  /** Other batch instances of the same recipe step (same dish). */
+  function batchSiblings(r) {
+    if (!r.task.batch) return []
+    if (!r._siblings) r._siblings = [...rt.values()].filter((x) => x !== r && x.task.batch && x.task.dishId === r.task.dishId && x.task.recipeTaskId === r.task.recipeTaskId)
+    return r._siblings
   }
 
   function finish(r, t) {
@@ -1015,6 +1041,8 @@ export function dispatch(graph, session, windows, opts = {}) {
           }
         }
         r.participant = r.chunks[0].participant
+        // a tool the task returns (the bowl the dough is split from) is free only once the last chunk is done
+        for (const b of r.boundTools) if (b.returned && b.instance.binding === null) b.instance.busyUntil = Math.max(b.instance.busyUntil, r.end)
         placedAny = true
         if (task.passive > 0) placeAppointment(r)
         continue
@@ -1040,7 +1068,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         // resume after the appointment, and after any later one the remainder would run into
         let resumeStart = best.block.end + (task.resumeCost || 20)
         for (let next; (next = laneBlockOverlap(p, resumeStart, resumeStart + remA, { soft: task.preemptible === 'anywhere' }));) resumeStart = next.end + (task.resumeCost || 20)
-        const item2 = itemFor({ uuid: `${r.id}/c2`, taskId: r.id, kind: 'resume', participantId: p.id, start: resumeStart, end: resumeStart + remA, title: task.title, instructions: task.instructions, task, units: unitsFirst !== null ? { from: unitsFirst + 1, to: task.units, of: task.units } : null, dependencies: (pred.get(r.id) || []).map((e) => e.from) })
+        const item2 = itemFor({ uuid: `${r.id}/c2`, taskId: r.id, kind: 'resume', participantId: p.id, start: resumeStart, end: resumeStart + remA, title: task.title, instructions: unitsFirst !== null ? withUnits(task, unitsFirst + 1, task.units) : task.instructions, task, units: unitsFirst !== null ? { from: unitsFirst + 1, to: task.units, of: task.units } : null, dependencies: (pred.get(r.id) || []).map((e) => e.from) })
         items.push(item2)
         r.activeEnd = resumeStart + remA
         r.ownActive = unitsFirst !== null ? (r.ownActive || 0) + remA : total
