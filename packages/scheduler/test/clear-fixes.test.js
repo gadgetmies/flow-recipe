@@ -82,3 +82,13 @@ test('the two transfer-to-rack batches of the buns use two different racks (revi
   assert.equal(racks.length, 2)
   assert.notEqual(racks[0], racks[1])
 })
+
+// ---- finding 15 / L3: the float window under mise en place -------------------------------------------------------
+test('with mise en place, floating work still starts at most the float window before its latest start (review L3)', () => {
+  const res = planOf(['buns', 'negroni'])
+  const items = res.plan.lanes.flatMap((l) => l.items)
+  const peel = items.find((it) => it.taskId === 'negroni-2:peel-orange' && it.kind === 'work')
+  const express = items.find((it) => it.taskId === 'negroni-2:express-peel' && it.kind === 'work')
+  assert.ok(peel && express)
+  assert.ok(express.start - peel.start <= 3600_000 + 5 * 60_000, `peel-orange runs ${Math.round((express.start - peel.start) / 60000)} min before express-peel`)
+})
