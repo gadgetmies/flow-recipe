@@ -398,6 +398,176 @@
         <timeline model="per-unit" active="0" per-unit="180" passive="0"/>
     </operation>
 
+    <!-- ===== Savoury cooking (five-course menu, docs/five-course-menu.md) ===== -->
+
+    <!-- Wash produce under the tap (leeks, cut potatoes). -->
+    <operation name="rinse" min-inputs="1" max-inputs="1" min-outputs="1"
+               attention="attended" divisible="none" preemptible="anywhere" resume-cost="10" soil="none" station="sink" tedium="1">
+        <title>Rinse</title>
+        <timeline model="sub-linear" active="30" per-unit="30" passive="0"/>
+    </operation>
+
+    <!-- Tip a pot through a colander or sieve at the sink. Hot and heavy: never interrupted. -->
+    <operation name="drain" min-inputs="1" max-inputs="1" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="never" soil="rinse" station="sink" tedium="1">
+        <title>Drain</title>
+        <timeline model="fixed" active="45" passive="0"/>
+    </operation>
+
+    <!-- Dry pieces with kitchen paper so they brown instead of steaming. Per-unit = per piece. -->
+    <operation name="pat-dry" min-inputs="1" max-inputs="1" min-outputs="1"
+               attention="attended" divisible="units" min-chunk="180" preemptible="units" soil="none" station="counter" tedium="1">
+        <title>Pat dry</title>
+        <timeline model="per-unit" active="20" per-unit="4" passive="0"/>
+    </operation>
+
+    <!-- Fast, hot browning the cook stands over (scallops): attended throughout, never left. Per-unit = per piece
+         in the pan; a pan with a capacity makes the rounds. -->
+    <operation name="sear" min-inputs="1" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="never" soil="wash" station="hob" tedium="1" requires="hot-pan">
+        <title>Sear</title>
+        <timeline model="per-unit" active="60" per-unit="10" passive="0"/>
+    </operation>
+
+    <!-- Slow browning of large pieces (chicken thighs skin side down): left alone, looked at now and then. -->
+    <operation name="brown" min-inputs="1" min-outputs="1" requires-tools="true"
+               attention="monitored" check-interval="120" check-duration="15" divisible="none" preemptible="never"
+               soil="wash" station="hob" tedium="1" requires="hot-pan">
+        <title>Brown</title>
+        <options>
+            <option name="duration" type="numeric" required="true" default-unit="minutes"/>
+        </options>
+        <timeline model="fixed" active="60" passive="0" passive-from="duration"/>
+        <completion urgency="critical" early="0" late="60" duration="30"/>
+    </operation>
+
+    <!-- Fry over medium heat with an occasional stir (bacon, mushrooms). -->
+    <operation name="saute" min-inputs="1" min-outputs="1" requires-tools="true"
+               attention="monitored" check-interval="90" check-duration="15" divisible="none" preemptible="never"
+               soil="wash" station="hob" tedium="1" requires="hot-pan">
+        <title>Sauté</title>
+        <options>
+            <option name="duration" type="numeric" required="true" default-unit="minutes"/>
+        </options>
+        <timeline model="fixed" active="30" passive="0" passive-from="duration"/>
+        <completion urgency="critical" early="0" late="60" duration="30"/>
+    </operation>
+
+    <!-- Pour a liquid into the hot pan and scrape the browned bits loose. -->
+    <operation name="deglaze" min-inputs="2" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="never" soil="wash" station="hob" tedium="1" requires="hot-pan">
+        <title>Deglaze</title>
+        <timeline model="fixed" active="60" passive="0"/>
+    </operation>
+
+    <!-- Boil a liquid down. Looked at every few minutes; over-reducing spoils it, so the end is critical. -->
+    <operation name="reduce" min-inputs="1" max-inputs="1" min-outputs="1" requires-tools="true"
+               attention="monitored" check-interval="180" check-duration="10" divisible="none" preemptible="never"
+               soil="wash" station="hob" tedium="1" requires="hot-pan">
+        <title>Reduce</title>
+        <options>
+            <option name="duration" type="numeric" required="true" default-unit="minutes"/>
+        </options>
+        <timeline model="fixed" active="30" passive="0" passive-from="duration"/>
+        <completion urgency="critical" early="0" late="60" duration="30"/>
+    </operation>
+
+    <!-- A long covered simmer or braise: bring to a simmer, then leave it, with a look every ten minutes. A few
+         minutes more do no harm, so the end is timed, not critical. -->
+    <operation name="simmer" min-inputs="1" max-inputs="1" min-outputs="1" requires-tools="true"
+               attention="monitored" check-interval="600" check-duration="20" divisible="none" preemptible="never"
+               soil="wash" station="hob" tedium="1" requires="hot-pan">
+        <title>Simmer</title>
+        <options>
+            <option name="duration" type="numeric" required="true" default-unit="minutes"/>
+        </options>
+        <timeline model="fixed" active="120" passive="0" passive-from="duration"/>
+        <completion urgency="timed" early="0" late="300" duration="30"/>
+    </operation>
+
+    <!-- Stir a paste or roux over the heat without stopping (choux panade). -->
+    <operation name="cook-stirring" min-inputs="1" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="never" soil="wash" station="hob" tedium="1.1" requires="hot-pan">
+        <title>Cook, stirring</title>
+        <timeline model="fixed" active="150" passive="0"/>
+    </operation>
+
+    <!-- Melt in a bowl over barely simmering water (chocolate and butter). -->
+    <operation name="melt-over-water" min-inputs="1" min-outputs="1" requires-tools="true"
+               attention="monitored" check-interval="90" check-duration="15" divisible="none" preemptible="never"
+               soil="wash" station="hob" tedium="1" requires="hot-pan">
+        <title>Melt over simmering water</title>
+        <timeline model="fixed" active="60" passive="360"/>
+        <completion urgency="timed" early="0" late="180" duration="30"/>
+    </operation>
+
+    <!-- Whisk cold butter into a warm reduction piece by piece (beurre blanc). Stopping breaks the sauce. -->
+    <operation name="mount-butter" min-inputs="2" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="never" soil="wash" station="hob" tedium="1.2" requires="hot-pan">
+        <title>Whisk in butter</title>
+        <timeline model="fixed" active="300" passive="0"/>
+    </operation>
+
+    <!-- Whisk oil into an acid until it holds together (vinaigrette). -->
+    <operation name="whisk-emulsion" min-inputs="2" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="never" soil="wash" station="counter" tedium="1">
+        <title>Whisk into an emulsion</title>
+        <timeline model="fixed" active="120" passive="0"/>
+    </operation>
+
+    <!-- Whisk until combined or thick (eggs and sugar, a purée with its liquid). -->
+    <operation name="whisk" min-inputs="1" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="anywhere" resume-cost="20" soil="wash" station="counter" tedium="1">
+        <title>Whisk</title>
+        <timeline model="sub-linear" active="30" per-unit="90" passive="0"/>
+    </operation>
+
+    <!-- Beat an addition into a paste in stages until smooth and glossy (eggs into choux). -->
+    <operation name="beat-in" min-inputs="2" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="anywhere" resume-cost="30" soil="wash" station="counter" tedium="1.2">
+        <title>Beat in</title>
+        <timeline model="fixed" active="240" passive="0"/>
+    </operation>
+
+    <!-- Push cooked vegetables through a food mill or ricer. -->
+    <operation name="mill" min-inputs="1" max-inputs="1" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="none" preemptible="anywhere" resume-cost="20" soil="wash" station="counter" tedium="1.2">
+        <title>Pass through a food mill</title>
+        <timeline model="sub-linear" active="60" per-unit="180" passive="0"/>
+    </operation>
+
+    <!-- Drop or pipe mounds onto a sheet. Per-unit = per mound. -->
+    <operation name="pipe" min-inputs="1" max-inputs="2" min-outputs="1"
+               attention="attended" divisible="units" min-chunk="180" preemptible="units" soil="wash" station="counter" tedium="1.1">
+        <title>Pipe</title>
+        <timeline model="per-unit" active="0" per-unit="8" passive="0"/>
+    </operation>
+
+    <!-- Leave something alone on the counter (cool a paste, rest baked food before turning it out). -->
+    <operation name="rest" min-inputs="1" max-inputs="1" min-outputs="1"
+               attention="unattended" divisible="none" preemptible="never" soil="none" station="counter" tedium="1">
+        <title>Rest</title>
+        <options>
+            <option name="duration" type="numeric" required="true" default-unit="minutes"/>
+        </options>
+        <timeline model="fixed" active="0" passive="0" passive-from="duration"/>
+        <completion urgency="timed" early="0" late="120" duration="10"/>
+    </operation>
+
+    <!-- Turn a baked pudding out of its mould onto a plate. Per-unit = per mould. -->
+    <operation name="unmould" min-inputs="1" max-inputs="1" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="units" min-chunk="60" preemptible="units" soil="wash" station="counter" tedium="1">
+        <title>Turn out</title>
+        <timeline model="per-unit" active="0" per-unit="20" passive="0"/>
+    </operation>
+
+    <!-- Arrange a portion on its plate. Per-unit = per plate; two cooks can plate side by side. -->
+    <operation name="plate" min-inputs="1" min-outputs="1" requires-tools="true"
+               attention="attended" divisible="units" min-chunk="60" preemptible="units" soil="none" station="counter" tedium="1">
+        <title>Plate</title>
+        <timeline model="per-unit" active="0" per-unit="20" passive="0"/>
+    </operation>
+
     <!-- ===== Bar ===== -->
 
     <operation name="fill" min-inputs="1" max-inputs="1" min-outputs="1"
