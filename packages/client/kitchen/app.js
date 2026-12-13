@@ -310,7 +310,8 @@ function statusOf(late) {
 /** "Go when Bea has finished at the pantry": the app cannot see when someone walks away from a storage place. */
 function handoverNote(x, small = false) {
   if (!x || !x.handover || !x.handover.length) return ''
-  const parts = x.handover.map((h) => `When <b>${esc(h.cook)}</b> has finished at the ${esc(h.label)} (about ${clock(h.until, false)}), go ahead.`)
+  // the step's instructions already say "When Ada has finished at the fridge, …" (from the planner); add the time
+  const parts = x.handover.map((h) => `<b>${esc(h.cook)}</b> should be done at the ${esc(h.label)} by ${clock(h.until, false)}.`)
   return `<div class="cc-handover${small ? ' small' : ''}">${parts.join(' ')}</div>`
 }
 

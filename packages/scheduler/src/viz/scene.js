@@ -445,23 +445,6 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
   }
   const accessItems = items.filter((x) => WORK_KINDS.has(x.kind)).map((x) => ({ x, segs: accessSegs(x) })).filter((a) => a.segs.length)
   const handoverOf = new Map()
-  for (const { x, segs } of accessItems) {
-    const out = []
-    for (const seg of segs) {
-      let prev = null
-      for (const other of accessItems) {
-        if (other.x.participantId === x.participantId) continue
-        for (const os of other.segs) {
-          if (os.place !== seg.place || os.start > seg.start) continue
-          // only when they are still there (or just leaving) as this cook arrives
-          if (os.end < seg.start - 30_000) continue
-          if (!prev || os.end > prev.until) prev = { place: seg.place, label: seg.label, participantId: other.x.participantId, cook: nameOf(other.x.participantId), until: os.end }
-        }
-      }
-      if (prev) out.push(prev)
-    }
-    if (out.length) handoverOf.set(x.uuid, out)
-  }
   // a planned wait for a storage place: say who is there, and tell the cook's next step to go once they have finished
   for (const c of cooks) {
     for (let i = 0; i < c.segments.length; i++) {
@@ -501,7 +484,10 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     })(),
     makes: (((graphTasks[baseTaskId(it.taskId)] || {}).materials || {}).outs || []).map((x) => ({ kind: x.kind, name: x.name })),
     // someone else is at one of this step's storage places just before: go when they have finished there
-    handover: handoverOf.get(it.uuid) || null,
+    // from the planner (item.after): go when that person has finished at the place; else from a planned wait
+    handover: it.after
+      ? [{ place: it.after.place, label: String(it.after.placeName || it.after.place).replace(/^the /, ''), participantId: it.after.participantId, cook: nameOf(it.after.participantId), until: it.after.until }]
+      : handoverOf.get(it.uuid) || null,
     // set-up steps: the tool instances they get out for the station
     fetches: (((graphTasks[baseTaskId(it.taskId)] || {}).delivers) || []).flatMap((d) => Array.from({ length: d.count }, (_, i) => ({ id: `${d.type}#${i + 1}`, station: d.station }))),
     // the plan's estimate of the active part when the task was started (falls back to the scheduled span)
