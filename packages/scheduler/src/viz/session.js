@@ -58,7 +58,7 @@ export function runSession({ recipes, operationsXml, DOMParser, config }) {
     for (const d of state.plan.dishes || []) dishesEta[d.dishId] = d.plannedServe
     history.push({ at: now, dishes: dishesEta })
   }
-  const sim = createSimulation({ session: { ...session, startTime: draft.startTime }, catalogue, graph, seed: cfg.seed, speedNoise: cfg.noise, lateStartProbability: cfg.late, onTick })
+  const sim = createSimulation({ session: { ...session, startTime: draft.startTime }, catalogue, graph, draft, seed: cfg.seed, speedNoise: cfg.noise, lateStartProbability: cfg.late, onTick })
 
   let status = 'ok'
   let error = null
