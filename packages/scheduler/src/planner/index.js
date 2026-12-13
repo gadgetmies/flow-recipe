@@ -270,7 +270,7 @@ export function plan(graph, session, options = {}) {
         if (wasLate && derivedStart) best.diagnostics = best.diagnostics.filter((x) => x.code !== 'REPAIR_START')
         best.status = result.status
       }
-      if (!wasLate) return best
+      if (!wasLate) return timePreheats(...alignTails(best, bestArgs))
       const left = lateOf(best)
       const cooks = s.participants.filter((p) => p.role !== 'spectator').length
       const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16)
@@ -283,10 +283,112 @@ export function plan(graph, session, options = {}) {
         // (With a fixed start, repair's REPAIR_START already proposes an earlier start or another participant.)
         best.diagnostics.push({ code: 'NEEDS_HELPER', message: `${cooks === 1 ? 'One cook cannot' : `${cooks} cooks cannot`} get every dish ready on time, however early they start: the steps that must follow each other closely do not fit. Add a helper, or serve ${Math.ceil(left / 60)} min later.`, delta: left, participants: cooks })
       }
-      return best
+      return timePreheats(...alignTails(best, bestArgs))
     }
+    return timePreheats(...alignTails(result, { sess: session, lead: options._targetLead, notBefore: options._notBefore }))
   }
   return result
+
+  /**
+   * Preheat timing (spec §5.5): the forward dispatch starts a preheat as soon as its release (LS − hold) allows and
+   * someone is free, so the oven can wait long for the first sheet. Move each preheat so the appliance is hot
+   * `preheatMarginSeconds` before its first use in this plan; where every cook is busy at that moment, try starting it
+   * just before the task that keeps them busy instead. A try is kept when nothing gets later or staler and the oven
+   * waits less. During cooking this runs on every re-plan, so a preheat that has not started yet follows slipping
+   * prep; once started it is frozen and the oven just stays hot.
+   */
+  function alignTails(chosen, args) {
+    // A dish whose appliance carriers (sheets) follow each other can be ready well before its serve time: each sheet
+    // goes in as soon as a slot frees, and nothing holds the last ones back, so the food then waits. Try the
+    // carriers that much later (all of them at once; the prep before them stays where it is) and keep it when the
+    // food is fresher without anything getting later.
+    if (options.frozen) return [chosen, args]
+    const lateOf = (p) => Math.max(0, ...p.dishes.map((x) => x.late || 0))
+    const behindOf = (p) => p.dishes.reduce((a, x) => a + (x.behind || 0), 0)
+    const score = (p) => [lateOf(p), behindOf(p), staleness(p, graph) + ovenWait(p, graph, policy.preheatMarginSeconds ?? 120).over]
+    const better = (a, b) => { const x = score(a), y = score(b); for (let i = 0; i < x.length; i++) if (Math.abs(x[i] - y[i]) > 1e-6) return x[i] < y[i]; return false }
+    const seq = new Set((graph.sequences || []).flatMap((q) => [q.from, q.to]))
+    if (!seq.size) return [chosen, args]
+    let best = chosen
+    let bestArgs = args
+    for (let round = 0; round < 2; round++) for (const d of best.dishes) {
+      const gd = graph.dishes.find((x) => x.id === d.dishId)
+      if (!gd) continue
+      const items = best.lanes.flatMap((l) => l.items).filter((it) => it.dishId === d.dishId && (it.kind === 'work' || it.kind === 'appointment' || it.kind === 'resume'))
+      if (!items.length) continue
+      const ready = Math.max(...items.map((it) => it.passiveUntil || it.end))
+      const early = Math.floor((d.serveTarget - ready) / 60000) * 60
+      if (early < 120) continue
+      const carriers = items.filter((it) => seq.has(it.taskId) && it.kind === 'work')
+      if (!carriers.length) continue
+      for (const part of [1, 0.5]) {
+        const nb = { ...(bestArgs.notBefore || {}) }
+        for (const it of carriers) nb[it.taskId] = Math.max(nb[it.taskId] || 0, it.start + Math.round(early * part) * 1000)
+        const tried = plan(graph, bestArgs.sess, { ...options, _startRetry: true, _targetLead: bestArgs.lead, _notBefore: nb })
+        if (better(tried, best)) { best = tried; bestArgs = { ...bestArgs, notBefore: nb }; break }
+      }
+    }
+    if (best !== chosen) {
+      best.status = chosen.status
+      best.diagnostics = [...best.diagnostics.filter((x) => x.code !== 'START_EARLIER' && x.code !== 'NEEDS_HELPER'), ...chosen.diagnostics.filter((x) => x.code === 'START_EARLIER' || x.code === 'NEEDS_HELPER')]
+    }
+    return [best, bestArgs]
+  }
+
+  function timePreheats(chosen, args) {
+    const margin = policy.preheatMarginSeconds ?? 120
+    const online = !!options.frozen
+    const lateOf = (p) => Math.max(0, ...p.dishes.map((x) => x.late || 0))
+    const behindOf = (p) => p.dishes.reduce((a, x) => a + (x.behind || 0), 0)
+    // a hot oven waiting is waste like food waiting past its hold: the two count together after lateness
+    const score = (p) => [lateOf(p), behindOf(p), staleness(p, graph) + ovenWait(p, graph, margin).over]
+    const better = (a, b) => { const x = score(a), y = score(b); for (let i = 0; i < x.length; i++) if (Math.abs(x[i] - y[i]) > 1e-6) return x[i] < y[i]; return false }
+    let best = chosen
+    let notBefore = { ...(args.notBefore || {}) }
+    for (let round = 0; round < (online ? 1 : 2); round++) {
+      const waits = ovenWait(best, graph, margin).list.filter((w) => w.over > 30 && !w.frozen)
+      if (!waits.length) break
+      let improved = false
+      for (const w of waits) {
+        const target = w.start + w.over * 1000
+        // cooks busy at the target with work that outlasts the heating: start before that work instead
+        const before = best.lanes.flatMap((l) => l.items).filter((it) => (it.kind === 'work' || it.kind === 'resume') && it.taskId !== w.taskId && it.start < target && it.end > target && it.start > w.start).map((it) => it.start - 1000)
+        const tries = [...new Set([target, ...before.sort((a, b) => b - a).slice(0, online ? 1 : 3)])].filter((x) => x > w.start)
+        for (const at of tries) {
+          const nb = { ...notBefore, [w.taskId]: Math.floor(at / 1000) * 1000 }
+          const tried = plan(graph, args.sess, { ...options, ...(online ? { budgetMs: 0, maxIterations: 0 } : {}), _startRetry: true, _targetLead: args.lead, _notBefore: nb })
+          if (better(tried, best)) { best = tried; notBefore = nb; improved = true; break }
+        }
+      }
+      if (!improved) break
+    }
+    if (best !== chosen) {
+      best.status = chosen.status
+      best.diagnostics = [...best.diagnostics.filter((x) => x.code !== 'START_EARLIER' && x.code !== 'NEEDS_HELPER'), ...chosen.diagnostics.filter((x) => x.code === 'START_EARLIER' || x.code === 'NEEDS_HELPER')]
+    }
+    return best
+  }
+}
+
+/**
+ * How long each preheated appliance waits hot before its first use in an emitted plan, past `margin` seconds:
+ * { list: [{ taskId, start, hotAt, firstUse, over, frozen }], over: total seconds past the margin }.
+ */
+export function ovenWait(planResult, graph, margin = 0) {
+  const items = planResult.lanes.flatMap((l) => l.items)
+  const list = []
+  for (const t of Object.values(graph.tasks)) {
+    if (t.operation !== 'preheat-oven') continue
+    const it = items.find((x) => x.taskId === t.id && x.kind === 'work')
+    if (!it || !it.passiveUntil) continue
+    const users = new Set(graph.edges.filter((e) => e.from === t.id && e.kind === 'fs').map((e) => e.to))
+    const starts = items.filter((x) => users.has(x.taskId) && (x.kind === 'work' || x.kind === 'appointment')).map((x) => x.actualStart || x.start)
+    if (!starts.length) continue
+    const firstUse = Math.min(...starts)
+    const wait = (firstUse - it.passiveUntil) / 1000
+    list.push({ taskId: t.id, start: it.start, hotAt: it.passiveUntil, firstUse, wait, over: Math.max(0, wait - margin), frozen: it.status === 'started' || it.status === 'done' })
+  }
+  return { list, over: list.reduce((a, x) => a + x.over, 0) }
 }
 
 /**
