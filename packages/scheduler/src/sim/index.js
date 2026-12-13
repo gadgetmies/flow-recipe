@@ -30,7 +30,7 @@ const WORK_KINDS = new Set(['work', 'cleaning', 'resume', 'appointment', 'check'
  * Create a stepwise simulation. The session is started (sessionStarted + first online re-plan) immediately; ticks are
  * processed by `step(ms)` / `run()`.
  *
- * @param {object} cfg { session, catalogue, graph?, seed, speedNoise, lateStartProbability, tick, maxSimHours, verbose }
+ * @param {object} cfg { session, catalogue, graph?, draft?, seed, speedNoise, lateStartProbability, tick, maxSimHours, verbose }
  * @param {function} [onTick] optional (now, state, log) → void, called after every processed tick
  * @returns {{
  *   step: (ms: number) => { now, clock, state, log, entries, done, metrics },   // advance the clock by `ms`; processes every tick it passes
@@ -56,7 +56,8 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     if (cfg.verbose) console.log(`${fmt(now)} ${msg}`)
   }
 
-  let state = createState(session, catalogue, { graph })
+  // cfg.draft: the draft the caller already planned for this session and graph (planning it again is the slowest step)
+  let state = createState(session, catalogue, { graph, draft: cfg.draft })
   const draft = state.plan
   const startTime = session.startTime ?? draft.startTime
   let now = startTime
@@ -245,7 +246,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
 
 /**
  * Run a whole simulation synchronously.
- * @param {object} cfg { session, catalogue, graph?, seed, speedNoise, lateStartProbability, tick, maxSimHours, verbose }
+ * @param {object} cfg { session, catalogue, graph?, draft?, seed, speedNoise, lateStartProbability, tick, maxSimHours, verbose }
  * @param {function} onTick optional (now, state, log) → void
  */
 export function simulate(cfg, onTick) {
