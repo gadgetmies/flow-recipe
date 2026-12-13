@@ -114,11 +114,16 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     })
   }
   // a streaming consumer cannot finish before its producers have made the units it needs (plus the lag)
+  const madeAt = new Map() // `${consumer}<${producer}` → when the producer had made the last unit the consumer needs
   const streamHold = (taskId) => {
     for (const [from, e] of streams.get(taskId) || []) {
       const dep = itemsOf(from)
       if (e.units && e.units.to < e.units.of) {
-        if (!madeUpTo(from, e.units.to)) return true
+        // the producer has made the last unit we need, and we have had our own per-unit time after it
+        if (!madeUpTo(from, e.units.to)) { madeAt.delete(`${taskId}<${from}`); return true }
+        const key = `${taskId}<${from}`
+        if (!madeAt.has(key)) madeAt.set(key, now)
+        if (madeAt.get(key) + (state.graph.tasks[taskId]?.perUnit || 0) * 1000 > now) return true
         continue
       }
       const lag = e.units ? e.ffLag + (state.graph.tasks[from]?.perUnit || 0) * (e.units.of - e.units.to) : e.ffLag || 0

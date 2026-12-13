@@ -289,14 +289,6 @@ export function plan(graph, session, options = {}) {
   }
   return result
 
-  /**
-   * Preheat timing (spec §5.5): the forward dispatch starts a preheat as soon as its release (LS − hold) allows and
-   * someone is free, so the oven can wait long for the first sheet. Move each preheat so the appliance is hot
-   * `preheatMarginSeconds` before its first use in this plan; where every cook is busy at that moment, try starting it
-   * just before the task that keeps them busy instead. A try is kept when nothing gets later or staler and the oven
-   * waits less. During cooking this runs on every re-plan, so a preheat that has not started yet follows slipping
-   * prep; once started it is frozen and the oven just stays hot.
-   */
   function alignTails(chosen, args) {
     // A dish whose appliance carriers (sheets) follow each other can be ready well before its serve time: each sheet
     // goes in as soon as a slot frees, and nothing holds the last ones back, so the food then waits. Try the
@@ -335,6 +327,14 @@ export function plan(graph, session, options = {}) {
     return [best, bestArgs]
   }
 
+  /**
+   * Preheat timing (spec §5.5): the forward dispatch starts a preheat as soon as its release (LS − hold) allows and
+   * someone is free, so the oven can wait long for the first sheet. Move each preheat so the appliance is hot
+   * `preheatMarginSeconds` before its first use in this plan; where every cook is busy at that moment, try starting it
+   * just before the task that keeps them busy instead. A try is kept when nothing gets later or staler and the oven
+   * waits less. During cooking this runs on every re-plan, so a preheat that has not started yet follows slipping
+   * prep; once started it is frozen and the oven just stays hot.
+   */
   function timePreheats(chosen, args) {
     const margin = policy.preheatMarginSeconds ?? 120
     const online = !!options.frozen
