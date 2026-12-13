@@ -111,6 +111,14 @@ test('tool set-up: by station by default, or one trip per place the tools are ke
   }
 })
 
+test('ice comes out right before the drink is made, not when the glass happens to be free', () => {
+  const { plan, graph } = run(['buns', 'negroni'], 2, { miseEnPlace: true })
+  const at = new Map(items(plan).filter((it) => it.kind !== 'blocked').map((it) => [it.taskId, it]))
+  const ice = gathers(graph, 'freezer').find((t) => /ice cubes/.test(t.instructions))
+  const build = at.get('negroni-2:build-drink')
+  assert.ok(build.start - at.get(ice.id).end <= 15 * 60_000, `ice out ${Math.round((build.start - at.get(ice.id).end) / 60000)} min before the drink`)
+})
+
 test('one cook gathers in one walk: each place once, cold items last and only when used soon', () => {
   const { graph, plan } = run(['buns', 'negroni'], 1, { miseEnPlace: true })
   const walk = graph.tasks['mise:gather-shelf']

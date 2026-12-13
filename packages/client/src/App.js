@@ -3,7 +3,7 @@ import './App.css'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Routes, Route } from 'react-router-dom'
 import { v4 as uuidV4 } from 'uuid'
-import { Alert, BottomNavigation, BottomNavigationAction, Box, Card, CardContent, Chip, Container, CssBaseline, Paper, Stack, ThemeProvider, Typography } from '@mui/material'
+import { Alert, BottomNavigation, Button, BottomNavigationAction, Box, Card, CardContent, Chip, Container, CssBaseline, Paper, Stack, ThemeProvider, Typography } from '@mui/material'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCart'
 import ChecklistIcon from '@mui/icons-material/Checklist'
@@ -21,6 +21,7 @@ import Invite from './components/Invite'
 import InitDialog from './components/InitDialog'
 import DraftPlan from './components/DraftPlan'
 import PlanLanes from './components/PlanLanes'
+import ToolsDialog, { toolLabel } from './components/ToolsDialog'
 import TaskCard from './components/TaskCard'
 import Timers from './components/Timers'
 import InterruptAlert from './components/InterruptAlert'
@@ -67,6 +68,7 @@ function MainApp() {
   const celebrationDismissedRef = useRef(false)
   const [animationRestartKey, setAnimationRestartKey] = useState(0)
   const [showGoPopup, setShowGoPopup] = useState(false)
+  const [toolsFor, setToolsFor] = useState(undefined) // undefined: closed; null or a tool type: open (that tool first)
   const previousStatusRef = useRef(null)
 
   const {
@@ -108,6 +110,9 @@ function MainApp() {
   }, [me?.isSpectator])
 
   const status = session?.status || 'draft'
+  const toolShortages = plan?.report?.toolShortages || []
+  const toolCount = (type) => session?.inventory?.tools?.find((t) => t.type === type)?.count ?? toolShortages.find((x) => x.type === type)?.count ?? 1
+  const foundTool = (type) => updateInventory({ tools: [{ type, count: toolCount(type) + 1 }] })
   const isRunning = status === 'running' || status === 'done'
 
   // GO popup when the host starts the session (cooks only)
@@ -269,6 +274,19 @@ function MainApp() {
                           </CardContent>
                         </Card>
                       )}
+                      {toolShortages.length > 0 && (
+                        <Alert
+                          severity="warning"
+                          action={
+                            <Button color="inherit" size="small" onClick={() => setToolsFor(null)}>
+                              Tools
+                            </Button>
+                          }
+                        >
+                          Waiting for {toolShortages.slice(0, 3).map((x) => toolLabel(x.type)).join(', ')}
+                          {toolShortages.length > 3 ? ` and ${toolShortages.length - 3} more` : ''}. Another one in the kitchen would save time.
+                        </Alert>
+                      )}
                       {plan && !isRunning && (
                         <Card>
                           <CardContent>
@@ -300,6 +318,8 @@ function MainApp() {
                             actAs={isHost && !own ? item.participantId : null}
                             onToggle={() => setSelected({ uuid: item.uuid, participantId: item.participantId })}
                             onEvent={sendEvent}
+                            onFoundTool={foundTool}
+                            onShowTools={(type) => setToolsFor(type)}
                           />
                         )
                       })}
@@ -350,6 +370,14 @@ function MainApp() {
           </>
         )}
       </Container>
+      <ToolsDialog
+        open={toolsFor !== undefined}
+        inventory={session?.inventory}
+        shortages={toolShortages}
+        focusType={toolsFor || null}
+        onChange={updateInventory}
+        onClose={() => setToolsFor(undefined)}
+      />
       <InterruptAlert interrupt={interrupt} plan={plan} onAcknowledge={(i) => sendEvent('appointmentAcknowledged', i.appointmentUuid)} />
       <CelebrationPopup
         open={everythingDone && celebrationShown}

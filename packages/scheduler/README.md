@@ -216,7 +216,7 @@ Plan = {
   diff: [{ participantId, changes: [{ uuid, field, from, to, reason }] }] | null,
   lanes: [Lane],
   dishes: [{ dishId, serveTarget, plannedServe, spread, holdUsed, late: seconds }],
-  report: { fairness: number, loads: { [participantId]: { load, expected } }, switches, interruptsRisk, makespan, planningMs,
+  report: { toolShortages: [{ type, waits, minutes, count, items: [uuid] }] /* longest wait first */, fairness: number, loads: { [participantId]: { load, expected } }, switches, interruptsRisk, makespan, planningMs,
             objective: { total, terms, weighted },                 // spec §4.2, lower is better
             search: { iterations, improved, budgetMs, hintsApplied },
             chains: [ Phase D analysis per per-unit chain, incl. perBurst workforce ] },
@@ -227,6 +227,7 @@ Item = {
   uuid,                               // TaskInstance id + optional `/c<n>` chunk suffix; appointments: `${taskId}@done`; cleaning: `clean:${toolType}#<n>`
   taskId,                             // the TaskInstance behind it (null for idle)
   kind: 'work'|'cleaning'|'appointment'|'check'|'setup'|'resume'|'blocked'|'idle',
+  waitedFor?: { type, resource: 'tool'|'appliance'|'station'|'holding' } /* blocked items: what the wait is for */,
   start, end,                         // epochMs planned
   status: 'planned'|'started'|'paused'|'done',
   actualStart?, actualEnd?, progress?,

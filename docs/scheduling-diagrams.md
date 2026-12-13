@@ -351,9 +351,10 @@ flowchart TB
 ```
 
 With more than one cook, shelf-stable ingredients are gathered in one step per storage place, so the trips run in
-parallel; with one cook they are one round. Fridge and freezer items are grouped by when they are needed, not by dish.
+parallel. With one cook it is one walk that visits each place once, cold items last, and takes a fridge item along
+only when it will be used well within its out-of-storage time. Fridge and freezer items are grouped by when they are needed, not by dish.
 Items whose out-of-storage time is shorter than the gathering lead (15 min) get trips of their own, right before use.
-Each station with tools gets a set-up step before the first task that uses them.
+Each station with tools gets a set-up step before the first task that uses them (policy `setUpBy`; the alternative, one trip per place the tools are kept, was close in simulation but not better).
 
 ---
 
@@ -920,11 +921,11 @@ gantt
 
 ### D36. Mise en place: buns and a negroni for two cooks
 
-From the real plan with mise en place on. Bea makes the trips to the cupboards, the drinks cabinet, the spice rack
-and the fruit bowl and sets up the bar, while Ada sets up the counter and then measures for both dishes in one run.
-Nobody's work follows a dish: Ada measures the buns' sugar and the negroni's Campari back to back. Fridge and freezer
-items come out just before use: the buns' milk, eggs and butter at 16:26, the egg for brushing at 17:18, vermouth at
-17:40 and ice at 17:50 and 17:59 for the negroni served at 18:10.
+From the real plan with mise en place on. Ada makes the trips to the cupboards, the spice rack, the drinks cabinet
+and the fruit bowl and sets up the bar, while Bea sets up the counter and then measures for both dishes in one run.
+Nobody's work follows a dish: Bea measures the buns' sugar and the negroni's Campari back to back. Fridge and
+freezer items come out just before use: the buns' milk, yeast, eggs and butter at 16:24, the egg for brushing at
+16:35, vermouth at 17:26, and ice at 17:50 and 17:58 for the negroni served at 18:10.
 
 ```mermaid
 gantt
@@ -932,30 +933,29 @@ gantt
   dateFormat HH:mm
   axisFormat %H:%M
   section Ada
-  set up the counter           :crit, a1, 16:20, 2m
-  measure sugar, cardamom, flour :a2, 16:22, 3m
-  measure bitters, rum, Campari :a3, 16:25, 4m
-  measure milk, heat milk      :a4, 16:29, 3m
-  measure yeast, eggs, butter  :a5, 16:33, 4m
-  roll buns                    :a6, 17:02, 16m
-  fridge trip (egg)            :crit, a7, 17:18, 1m
-  beat egg, brush, sprinkle    :a8, 17:19, 11m
-  measure vermouth             :a9, 17:44, 1m
-  build drink                  :a10, 17:53, 1m
-  freezer trip (large ice cube) :crit, a11, 17:59, 1m
-  transfer to rack             :a12, 18:00, 4m
+  cupboards, spice rack, bar set-up, drinks cabinet, fruit bowl :crit, a1, 16:18, 6m
+  fridge trip (milk, yeast, eggs, butter) :crit, a2, 16:24, 1m
+  peel orange, line sheets     :a3, 16:26, 5m
+  dissolve yeast, mix, knead, beat egg :a4, 16:34, 6m
+  preheat oven                 :a5, 16:52, 1m
+  split dough, place on sheets :a6, 17:02, 23m
+  brush, measure vermouth      :a7, 17:25, 5m
+  buns into the oven           :a8, 17:40, 2m
+  freezer trip (ice cubes)     :crit, a9, 17:50, 1m
+  buns out, onto the rack      :a10, 17:57, 6m
+  garnish                      :a11, 18:06, 3m
   section Bea
-  cupboards, drinks cabinet, spice rack, fruit bowl :crit, b1, 16:20, 4m
-  set up the bar               :crit, b2, 16:24, 2m
-  fridge trip (milk, yeast, eggs, butter) :crit, b3, 16:26, 1m
-  line sheets, peel orange     :b4, 16:27, 6m
-  dissolve yeast, mix, knead   :b5, 16:35, 4m
-  split dough, place on sheets :b6, 17:01, 21m
-  fridge trip (vermouth)       :crit, b7, 17:40, 1m
-  freezer trip (ice cubes)     :crit, b8, 17:50, 1m
-  fill glass                   :b9, 17:52, 1m
-  take buns out, stir, strain  :b10, 17:59, 4m
-  garnish                      :b11, 18:06, 3m
+  set up the counter           :crit, b1, 16:18, 2m
+  measure cardamom, flour, sugar, bitters, Campari, rum :b2, 16:21, 7m
+  measure milk, heat milk, measure yeast, eggs :b3, 16:28, 6m
+  fridge trip (egg)            :crit, b4, 16:35, 1m
+  measure butter and egg, raise dough :b5, 16:36, 5m
+  roll buns                    :b6, 17:02, 16m
+  brush, sprinkle, into the oven :b7, 17:19, 6m
+  fridge trip (vermouth)       :crit, b8, 17:26, 1m
+  fill glass, build drink      :b9, 17:52, 2m
+  freezer trip (large ice cube) :crit, b10, 17:58, 1m
+  stir, strain, express peel   :b11, 17:59, 3m
 ```
 
 Without mise en place there are no gathering or set-up steps; measuring still goes to one person and perishable

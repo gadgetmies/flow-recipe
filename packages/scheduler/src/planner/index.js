@@ -171,6 +171,7 @@ export function plan(graph, session, options = {}) {
     seed: policy.seed, computedAt: Date.now(), now: options.now ?? s.now ?? t0, startTime: t0, endTime,
     diagnostics, diff: null, lanes, dishes,
     report: {
+      toolShortages: toolShortages(lanes, s.inventory),
       fairness: fairnessIndex(d.loads, d.expected),
       loads: Object.fromEntries(Object.keys(d.expected).map((id) => [id, { load: Math.round(d.loads[id] || 0), expected: Math.round(d.expected[id] || 0) }])),
       switches: Object.values(reports).reduce((a, r) => a + r.switches, 0),
@@ -213,6 +214,26 @@ export function plan(graph, session, options = {}) {
     }
   }
   return result
+}
+
+/**
+ * Tools that people wait for in this plan (spec §6.3.1), most waiting first: what a participant can unblock by finding
+ * another unit. `waits` counts the waits, `minutes` their total length, `count` the units the inventory has now.
+ */
+function toolShortages(lanes, inventory) {
+  const by = new Map()
+  for (const lane of lanes) {
+    for (const it of lane.items) {
+      if (it.kind !== 'blocked' || it.waitedFor?.resource !== 'tool') continue
+      const cur = by.get(it.waitedFor.type) ?? { type: it.waitedFor.type, waits: 0, seconds: 0, items: [] }
+      cur.waits += 1
+      cur.seconds += (it.end - it.start) / 1000
+      cur.items.push(it.uuid)
+      by.set(it.waitedFor.type, cur)
+    }
+  }
+  const count = (type) => inventory?.tools?.find((t) => t.type === type)?.count ?? null
+  return [...by.values()].sort((a, b) => b.seconds - a.seconds || a.type.localeCompare(b.type)).map((x) => ({ type: x.type, waits: x.waits, minutes: Math.round(x.seconds / 6) / 10, count: count(x.type), items: x.items }))
 }
 
 /** Frozen tasks as { [taskId]: { start, end } } (relative seconds) for computeWindows' forward pass. */

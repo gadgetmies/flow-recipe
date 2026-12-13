@@ -428,7 +428,10 @@ io.on('connection', (socket) => {
   socket.on('updateInventory', ({ sessionId, participantId, inventory } = {}) => {
     try {
       if (!requireSession(socket, sessionId)) return;
-      if (!requireHost(socket, participantId, 'update the inventory')) return;
+      // Any participant may change tool counts: whoever is waiting for a tool can add one they found (spec §6.3.1).
+      // Appliances, stations and cleaning stay with the host.
+      const toolsOnly = inventory && Object.keys(inventory).every((k) => k === 'tools');
+      if (toolsOnly ? !requireSelfOrHost(socket, participantId, 'update the tools') : !requireHost(socket, participantId, 'update the inventory')) return;
       const view = sessions.getSession(sessionId);
       const merged = planning.mergeInventory(view.inventory || planning.defaultInventory(), inventory || {});
       sessions.setInventory(sessionId, merged);

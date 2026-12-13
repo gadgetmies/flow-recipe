@@ -772,6 +772,25 @@ duration estimates in the operation catalogue need calibration (§12).
 
 ---
 
+#### 6.3.1 Waiting for a tool
+
+When a step waits because every unit of a tool is in use or dirty, the plan shows the wait as a `blocked` item that
+names the tool (`waitedFor: { type, resource: 'tool' }`), and `plan.report.toolShortages` lists every tool waited
+for, longest total wait first. The participant does not have to accept the wait:
+
+- **Look for another one.** The waiting card offers "Look for another knife". If they find one, "Found one" adds a
+  unit to the kitchen's tools and the plan is redone (`resourceChanged`); the wait usually disappears. "No luck"
+  leaves everything as it was.
+- **See and edit the tools.** "Missing tools" (on the card, and on a banner while the plan has tool waits) opens the
+  kitchen's tool list with the tools waited for at the top, the one this person waits for first, so the likely fix
+  is one tap away. Below them is every other tool with a filter, and a field to add a tool the kitchen does not list
+  yet. The host's inventory settings sort tools the same way.
+
+Any participant may change tool counts; appliances, stations and cleaning settings stay with the host. This is how
+the defaults (§1.1) get corrected: in the moment, by whoever notices, rather than in settings before cooking.
+
+---
+
 ## 7. Fairness, idle and switching: rationale and tuning
 
 - **Why both over- and under-load count in `F`.** Penalising only overload lets the search park a slow or new
