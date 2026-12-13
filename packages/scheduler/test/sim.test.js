@@ -119,3 +119,35 @@ test('a perfect run is ready at the serve time: streaming hand-offs overlap and 
     for (const [dish, late] of Object.entries(res.metrics.lateness)) assert.ok(late <= 90, `${ids.join('+')}: ${dish} ready ${late} s after its serve time`)
   }
 })
+
+// Nobody marks "done at the drawer" in the app: a step that follows someone at a storage place starts once they have
+// walked away from it, at their real pace, and not when their whole step is marked done.
+test('the simulator hands a storage place over when the first cook leaves it, not when they mark their step done', () => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../server/src/recipes')
+  const read = (id) => fs.readFileSync(path.join(dir, `${id}.xml`), 'utf8')
+  const catalogue = loadCatalogue(read('operations'), { DOMParser })
+  const ids = ['cheese-cake', 'tiramisu']
+  const session = {
+    id: 'c', startTime: null, now: null,
+    dishes: ids.map((id, i) => ({ id, recipe: parseRecipe(read(id), { DOMParser, id }), serveTime: Date.UTC(2026, 9, 12, 18) + i * 600_000 })),
+    participants: [{ id: 'Ada', name: 'Ada' }, { id: 'Bea', name: 'Bea' }, { id: 'Cal', name: 'Cal' }],
+    inventory: defaultInventory(),
+    policy: { miseEnPlace: true, setUpBy: 'type', searchBudgetMs: 0, replanBudgetMs: 0 },
+  }
+  const graph = buildGraph(session, catalogue)
+  const draft = plan(graph, session, { mode: 'offline', status: 'draft' })
+  const res = simulate({ session: { ...session, startTime: draft.startTime }, catalogue, graph, draft, seed: 1, speedNoise: 0.5, lateStartProbability: 0 })
+  const all = res.finalPlan.lanes.flatMap((l) => l.items)
+  const handed = all.filter((it) => it.after && it.actualStart)
+  assert.ok(handed.length > 0, 'some steps were handed over')
+  let beforeDone = 0
+  for (const it of handed) {
+    const first = all.find((x) => x.uuid === it.after.uuid)
+    if (!first || !first.actualStart) continue
+    const scale = (first.actualEnd - first.actualStart) / Math.max(1, first.end - first.start)
+    const left = first.actualStart + (it.after.until - first.start) * scale
+    assert.ok(it.actualStart >= left - 5000, `${it.uuid} started before ${first.uuid} left ${it.after.place}`)
+    if (it.actualStart < first.actualEnd) beforeDone++
+  }
+  assert.ok(beforeDone > 0, 'at least one hand-over happened while the first cook was still busy with the rest of their step')
+})

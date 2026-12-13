@@ -24,8 +24,10 @@ export const MISE_CONTEXT_DISH = 'mise-en-place'
 /** Where an ingredient is kept and how long it may stay out (seconds; Infinity for the pantry). */
 export function ingredientStorage(ingredient, policy = {}) {
   const props = ingredient?.properties ?? {}
-  const raw = String(props.storage?.value ?? props.storage?.text ?? 'cupboard').trim().toLowerCase()
-  if (raw !== 'fridge' && raw !== 'freezer') return { storage: raw || 'cupboard', hold: Infinity }
+  // dry goods default to the pantry, not the cupboard where the bowls and plates are kept: gathering ingredients and
+  // getting out tools are separate places and do not queue for each other
+  const raw = String(props.storage?.value ?? props.storage?.text ?? 'pantry').trim().toLowerCase()
+  if (raw !== 'fridge' && raw !== 'freezer') return { storage: raw || 'pantry', hold: Infinity }
   let hold = policy?.storageHoldSeconds?.[raw] ?? DEFAULT_STORAGE_HOLD_SECONDS[raw]
   const out = props['out-of-storage']
   if (out && Number.isFinite(Number(out.number))) {
@@ -174,7 +176,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const group = shelf.filter((u) => u.info.storage === place)
       const list = [...new Set(group.map((u) => u.ingredient.name || u.ingredient.id))]
       const from = placeName(place)
-      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather from ${from} and set out on the counter: ${names(list)}.`, hold: Infinity, extra: { gather: true, storage: place, access: [{ place, items: list.length }] } })
+      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather from ${from} and set out on the counter: ${names(list)}.`, hold: Infinity, extra: { gather: true, storage: place, access: [{ place, name: from, items: list.length }] } })
       for (const u of group) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
     }
   } else if (shelf.length) {
@@ -191,7 +193,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     })
     const text = `Gather in one walk and set out on the counter: ${steps.map((x) => `from ${placeName(x.place)}, ${names(x.list)}`).join('; ')}.`
     const units = steps.reduce((n, x) => n + x.list.length, 0)
-    const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, storage: null, stops, access: steps.map((x) => ({ place: x.place, items: x.list.length })) } })
+    const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, storage: null, stops, access: steps.map((x) => ({ place: x.place, name: placeName(x.place), items: x.list.length })) } })
     for (const u of [...shelf, ...inWalk]) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
     for (const u of inWalk) freshnessEdges(g, u)
   }
@@ -221,7 +223,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const hold = Math.min(...r.uses.map((u) => u.info.hold))
       const list = [...new Set(r.uses.map((u) => u.ingredient.name || u.ingredient.id))]
       const text = `Take ${names(list)} out of the ${storage}. Use within ${minutes(hold)}; put back what is left.`
-      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage, access: [{ place: storage, items: list.length }] } })
+      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage, access: [{ place: storage, name: placeName(storage), items: list.length }] } })
       for (const u of r.uses) {
         addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
         // each ingredient keeps its own limit (butter may stay out longer than milk)
@@ -324,7 +326,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     }
     // one unit per tool type, plus a walk for every extra place visited or station delivered to
     const units = list.length + 2 * (stationsHere.length - 1) + 2 * (placesHere.length - 1)
-    const access = placesHere.map((place) => ({ place, items: list.filter((x) => x.kept === place).length }))
+    const access = placesHere.map((place) => ({ place, name: toolPlaceName(place), items: list.filter((x) => x.kept === place).length }))
     const g = make({ id, operation: 'set-up', units, title, text, hold: Infinity, station, extra: { setUp: true, access, delivers: list.map((x) => ({ type: x.type, station: x.station, count: x.n })) } })
     for (const to of new Set(list.flatMap((x) => [...(usersOfType.get(x.type) ?? [])]))) addEdge({ from: g.id, to, kind: 'fs' })
   }

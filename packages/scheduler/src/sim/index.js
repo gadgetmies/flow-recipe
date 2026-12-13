@@ -101,6 +101,20 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     }
     return false
   }
+  // When the person a step follows at a storage place (`item.after`) walks away from it: their visit at the planned
+  // offset, scaled by how fast they really work, plus a few seconds to step aside. Until they have started, the
+  // place is theirs; if the plan no longer has their step, or they never come, the planned start counts.
+  const WALK_AWAY_MS = 10_000
+  const leftPlaceAt = (item) => {
+    const after = item.after
+    const blocker = state.plan.lanes.flatMap((l) => l.items).find((x) => x.uuid === after.uuid)
+    if (!blocker) return item.start
+    if (!blocker.actualStart) return now >= after.until + 10 * 60_000 ? item.start : Infinity
+    const planned = Math.max(1, blocker.end - blocker.start)
+    const cur = sims.get(blocker.participantId)?.current
+    const actual = blocker.actualEnd ? blocker.actualEnd - blocker.actualStart : cur && cur.uuid === blocker.uuid ? cur.finishAt - blocker.actualStart : planned
+    return blocker.actualStart + (after.until - blocker.start) * (actual / planned) + WALK_AWAY_MS
+  }
   // the item's own work: a streaming consumer's planned span includes waiting for its producer
   const ownActive = (item) => {
     const task = state.graph?.tasks?.[item.taskId]
@@ -180,7 +194,9 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         .filter((it) => WORK_KINDS.has(it.kind) && it.status !== 'done' && it.status !== 'started')
         .sort((a, b) => a.start - b.start)[0]
       if (!next) continue
-      if (next.start > now) continue
+      // a step that follows someone at a storage place goes when they have left it (nobody marks that in the app),
+      // otherwise at its planned start
+      if (next.after) { if (leftPlaceAt(next) > now) continue } else if (next.start > now) continue
       if (!depsDone(next)) continue
       if (next.kind === 'appointment' && next.window && next.window.earliest > now) continue
       if (r() < lateStartProbability) { s.delayUntil = now + (60 + Math.floor(r() * 120)) * 1000; say(now, `${nameOf(lane.participantId)} dawdles before: ${next.title}`); continue }
