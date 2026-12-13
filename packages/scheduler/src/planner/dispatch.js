@@ -1143,6 +1143,13 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
     }
     for (const w of waitingTimes) if (w > t + 1e-9) next = Math.min(next, w)
+    // a streaming consumer whose producer was placed in this round becomes ready once the first unit is made, which
+    // may be long before the producer ends
+    for (const r of rt.values()) {
+      if (r.status !== 'pending') continue
+      const at = predsSatisfiedAt(r)
+      if (at !== null && at > t + 1e-9) next = Math.min(next, at)
+    }
     for (const p of participants) {
       if (p.freeAt > t + 1e-9) next = Math.min(next, p.freeAt)
       for (const b of p.blocked) { if (b.start > t + 1e-9) next = Math.min(next, b.start); if (b.end > t + 1e-9) next = Math.min(next, b.end) }

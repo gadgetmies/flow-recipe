@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { DOMParser } from '@xmldom/xmldom'
 import { planSession } from '../src/index.js'
 import { normaliseSession, computeWindows, dispatch } from '../src/planner/index.js'
+import { defaultInventory } from '../src/inventory.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = path.resolve(here, '../../server/src/recipes')
@@ -27,26 +28,51 @@ function run(ids, { cooks = 2, policy = {}, dish = {} } = {}) {
 const items = (plan) => plan.lanes.flatMap((l) => l.items)
 const work = (plan, taskId) => items(plan).find((it) => it.taskId === taskId && it.kind !== 'blocked')
 
+// A two-sheet line: Ada rolls 32 buns (30 s each); placing a sheet takes 80 s, brushing it 80 s with the brush.
+// Placing sheet 2 needs buns 9–32, so it is ready while sheet 1 is still being placed and then waits for the rolling.
+function lineGraph() {
+  const base = (id, extra) => ({ id, dishId: 'd', recipeTaskId: id.split('#')[0].slice(2), operation: 'x', title: id, instructions: id, units: 16, unitStream: 'bun', batch: null, active: 80, passive: 0, timeModel: 'per-unit', perUnit: 5, attention: 'attended', divisible: 'none', preemptible: 'never', resumeCost: 10, completion: null, context: { dish: 'd', station: 'counter', tool: null }, tedium: 1, requires: [], tools: [], appliance: null, returnsTools: [], hold: Infinity, outputs: [{ id: `${id.split('#')[0].slice(2)}-out` }], inputs: [], kind: 'work', ...extra })
+  const brush = { dish: 'd', station: 'counter', tool: 'pastry-brush' }
+  const tasks = {
+    'd:roll': base('d:roll', { units: 32, active: 960, perUnit: 30 }),
+    'd:place#b1': base('d:place#b1', { batch: { index: 1, of: 2 }, inputs: [{ ref: 'roll-out' }] }),
+    'd:place#b2': base('d:place#b2', { batch: { index: 2, of: 2 }, inputs: [{ ref: 'roll-out' }] }),
+    'd:brush#b1': base('d:brush#b1', { batch: { index: 1, of: 2 }, inputs: [{ ref: 'place-out' }], context: brush }),
+    'd:brush#b2': base('d:brush#b2', { batch: { index: 2, of: 2 }, inputs: [{ ref: 'place-out' }], context: brush }),
+  }
+  const st = (from, to, a, b, of, pu) => ({ from, to, kind: 'stream', lag: pu * (a + 1) + 10, ffLag: 5 - pu * (of - b), hold: null, unitStream: 'bun', units: { from: a, to: b, of }, handoff: 10 })
+  const edges = [st('d:roll', 'd:place#b1', 0, 16, 32, 30), st('d:roll', 'd:place#b2', 8, 32, 32, 30), st('d:place#b1', 'd:brush#b1', 0, 16, 16, 5), st('d:place#b2', 'd:brush#b2', 0, 16, 16, 5)]
+  const w = (LS) => ({ ES: 0, LS, LF: LS + 80, r: -Infinity, anchored: false, duration: 80, slack: LS })
+  const windows = { 'd:roll': w(0), 'd:place#b1': w(600), 'd:place#b2': w(600), 'd:brush#b1': w(900), 'd:brush#b2': w(900) }
+  return { graph: { tasks, edges, order: Object.keys(tasks), buffers: [], dishes: [], sequences: [] }, windows }
+}
+function runLine(policy = {}) {
+  const { graph, windows } = lineGraph()
+  const s = normaliseSession({ id: 's', dishes: [], participants: [{ id: 'Ada', name: 'Ada' }, { id: 'Bea', name: 'Bea' }], inventory: defaultInventory(), policy: { miseEnPlace: true, ...policy } })
+  s.t0 = 0
+  for (const p of s.participants) p.availabilityRel = null
+  const d = dispatch(graph, s, windows, { now: 0 })
+  return (id) => d.items.find((it) => it.taskId === id)
+}
+
+test('a streaming consumer starts when the first unit it needs is made, not when its producer ends', () => {
+  const at = runLine()
+  assert.ok(at('d:place#b1').start < 120, `placing sheet 1 starts at ${at('d:place#b1').start}`)
+})
+
 test('a ready batch fills the wait inside a stretched streaming step and delays nothing', () => {
-  // with no hand-washing after the egg wash, brushing sheet 1 (80 s + switches) fits in the ~2 min that placing
-  // sheet 2 waits for its buns to be rolled
-  const policy = { switchMatrix: { afterCleaning: 0 } }
-  const off = run(['buns'], { policy: { ...policy, fillStretchedSteps: false } }).plan
-  const on = run(['buns'], { policy }).plan
-  const place2Off = work(off, 'buns:place-on-sheet#b2')
-  const place2On = work(on, 'buns:place-on-sheet#b2')
-  const brush1Off = work(off, 'buns:brush-buns#b1')
-  const brush1On = work(on, 'buns:brush-buns#b1')
-  // without the rule the placer is booked for sheet 2 while the buns come, and brushes sheet 1 afterwards
-  assert.ok(brush1Off.start >= place2Off.end, 'baseline: brush sheet 1 after placing sheet 2')
-  assert.ok(place2Off.end - place2Off.start > 150_000, 'baseline: placing sheet 2 is stretched')
-  // with it, the same person brushes sheet 1 first and comes back to sheet 2 in time
-  assert.equal(brush1On.participantId, place2On.participantId)
-  assert.ok(brush1On.end <= place2On.start, 'brush sheet 1 inside the wait')
-  assert.ok(brush1On.start < brush1Off.start - 60_000, 'sheet 1 is brushed earlier')
-  assert.ok(place2On.end <= place2Off.end + 15_000, 'placing sheet 2 ends (about) when its buns are there, as before')
-  assert.ok(place2On.end - place2On.start < place2Off.end - place2Off.start, 'less waiting inside the step')
-  for (const d of on.dishes) assert.ok((d.late || 0) <= ((off.dishes.find((x) => x.dishId === d.dishId) || {}).late || 0))
+  const off = runLine({ fillStretchedSteps: false })
+  const on = runLine()
+  // without the rule Bea is booked for placing sheet 2 while the buns come (470 s for 80 s of work) and sheet 1 is
+  // brushed only once someone is free again
+  assert.ok(off('d:place#b2').end - off('d:place#b2').start > 400)
+  assert.ok(off('d:brush#b1').start >= off('d:place#b2').end)
+  // with it, she brushes sheet 1 first and comes back to sheet 2, which still ends when its last bun is rolled
+  assert.equal(on('d:brush#b1').participantId, on('d:place#b2').participantId)
+  assert.ok(on('d:brush#b1').end <= on('d:place#b2').start)
+  assert.ok(on('d:brush#b1').start < off('d:brush#b1').start - 300)
+  assert.equal(on('d:place#b2').end, off('d:place#b2').end)
+  assert.ok(on('d:brush#b2').end <= off('d:brush#b2').end)
 })
 
 test('the bowl a batched step takes from goes back with the last batch, not the first', () => {
