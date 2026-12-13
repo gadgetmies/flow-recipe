@@ -1,34 +1,96 @@
 # Scheduler review
 
-Review of `packages/scheduler` as it is at commit `5ac8bd0` on `spec/scheduling-algorithm`. No scheduler code was
-changed. The visual companion is [`scheduler-review.html`](scheduler-review.html) (lane timelines of the worked
-example, the buns task graph).
+Review of `packages/scheduler`. No scheduler code was changed. The visual companion is
+[`scheduler-review.html`](scheduler-review.html) (lane timelines of the worked example, the buns task graph).
+
+Two passes:
+
+- **First pass** at commit `5ac8bd0`: how the algorithm works, planning cost, heuristics, online behaviour.
+- **Second pass** at commit `7c31cca` (per-chunk completion, fill-in work, fresh servings, tail alignment replaced
+  by a rule in the windows): every earlier finding re-checked, and the emitted plans read step by step as a cook
+  would, which the first pass did not do.
 
 ## Outcome
 
-The planner gets the sample sessions on time in the draft. It does so with a greedy forward dispatcher wrapped in
-four layers of "plan the whole session again and compare", and most of that repeated work changes nothing. During
-cooking, the online layer can produce plans that break their own invariants, and one simulated session never
-finishes.
+The drafts are on time, but the plan handed to the cooks has logical gaps, and during cooking a small delay can
+leave a session stuck. Planning cost, the focus of the first pass, has dropped to a quarter and matters less.
 
-| | Default session (buns + Rum Negroni, 2 cooks, mise en place, seed 1) |
+| At `7c31cca`, default session (buns + Rum Negroni, 2 cooks, mise en place, seed 1) | |
 |---|---|
-| Full plans per draft | 11 |
-| Dispatcher runs per draft | 1,027 (4.0 s) |
-| Same draft without the search | 18 dispatcher runs, 0.1 s, equal lateness, freshness and oven wait |
-| Oven waits hot, first dispatch → final | 563 s → 108 s |
-| Food waiting past its hold, first dispatch → final | 1,142 s → 145 s |
-| Simulated runs ending with an `INVARIANT` diagnostic | 6 of 20 |
+| Containers holding finished food that are washed or reused before the serve | 4 across the sample menus |
+| Steps that put something back, or switch the oven off | 0 |
+| Simulated runs that never finish | 1 of 20 (3 cooks, seed 2) |
+| Simulated runs showing an `INVARIANT` diagnostic | 8 of 20 |
+| Full plans / dispatcher runs / time per draft | 3 / 283 / 1.1 s (was 11 / 1,027 / 4.0 s) |
 
-Top five findings (details in [Findings](#findings)):
+Top five:
 
-1. A start that is up to 90 s late moves a take-out but not the step after it; the lane order inverts and the
-   1-cook simulation never finishes.
-2. Plans made during cooking break invariants: overlapping items, a tool booked twice, a bake without a take-out.
-3. 97 % of the planning time is the search, which runs inside each of the 11 plans and buys about 2 % of the
-   objective. The just-in-time loop tries 6 full plans and keeps none with 2–4 cooks.
-4. The search and the retry loops score plans by different rules that pull against each other.
-5. With one cook the oven waits hot for 18 min; the fix is found and rejected over 35 s.
+1. The container a finished dish sits in is released when its last step ends, so it is washed or reused before
+   serving (soup bowl, tiramisu dish, negroni glass, cooling rack).
+2. Nothing is put back, switched off or closed out: such actions exist only as words inside other instructions.
+3. A timer that starts up to 90 s late moves its follow-up but not the steps that depend on it; the lane order
+   inverts and a simulated session never finishes.
+4. Re-plans during cooking break invariants in 8 of 20 simulated runs.
+5. Prepared food waits without a limit when it has no hold (orange peel 80 min, coffee 86 min), because mise en
+   place switches the float window off for every step.
+
+## Logic errors a cook would notice
+
+Found by printing each plan in time order with its instructions and tools, and by four checks run over the sample
+menus (2 cooks, search off): a container of a final output used again before the serve; instructions that contain
+a second action; ingredients sharing a name; results that wait over 45 min with no hold.
+
+| # | Sev | Finding | Evidence | Suggested fix |
+|---|---|---|---|---|
+| L1 | High | A reserved container of a dish's last step is released at that step's end | `dispatch.js:852-857`; list below | Keep it bound until the dish's serve |
+| L2 | High | No put-back, switch-off or put-away steps; the action is text in another step | `mise.js:225`; no task turns the oven off | Generate return steps as tasks; keep instructions to one action |
+| L3 | High | Steps without a hold run as early as their inputs allow under mise en place | `dispatch.js:935-941`; list below | Float window for non-mise steps; flag long waits |
+| L4 | Med | Gathering text merges ingredients that share a name; consumable inputs are not fetched | `mise.js:177,224`; `buns.xml:32,74` | List by ingredient id with its type; treat consumables as items to get out |
+| L5 | Med | Measured ingredients have no container | "Measure 900 g white bread flour into kitchen scale", then sugar and cardamom onto the same scale | Diagnose a measure step without a holding tool |
+| L6 | Med | One lining step for four sheets lists one sheet | `buns:line-sheets` has 4 units, tools `{baking-sheet#1}` | Bind one instance per unit |
+| L7 | Med | Two fridge trips for eggs 30 s apart | 16:27 Bea "milk, yeast, egg and butter"; 16:28 Ada "egg" | Merge trips whose release times overlap |
+| L8 | Med | Buns stay on the hot sheet 8 min while a cook is idle | out 17:38, to the rack 17:46; Bea idle 17:40–17:46 | See finding 7 (the hold delays the transfer) |
+| L9 | Med | The drink is built on ice 5 min before stirring and strained 14 min before the serve | fill 17:46, build 17:48, stir 17:53, strain 17:56, serve 18:10 | Holds in the recipe; spec §14 "ready too early" |
+| L10 | Low | The end of a passive step without a follow-up says "Raise is done; take care of it." | `dispatch.js:696` | Name the next step, or drop the item when the next step follows at once |
+| L11 | Low | Instruction text built from output names reads wrong | "Sprinkle brushed bun on sugar", "Take baking oven ready bun out of oven", "Measure 2 orange bitters" | Review `graph/instructions.js` templates per operation |
+
+### L1. Finished food loses its container
+
+`finish()` keeps a reserved tool bound only when the task has a successor that is not the dish sink
+(`hasSuccessors`). For the last step of a dish the tool is released and marked dirty, and the idle-time cleaning
+filler or a sibling batch takes it.
+
+| Menu | What happens |
+|---|---|
+| buns + negroni | `cooling-rack#1` takes sheets 1–2 at 17:46 and sheets 3–4 at 17:56; `cooling-rack#2` is fetched and never used |
+| buns + negroni | "Rinse the rocks-glass" at 18:06; the negroni in it is served at 18:10 |
+| tomato soup + sandwich | `bowl#1` holds the ladled soup; washed at 17:50, serve 18:00 |
+| cheese cake + tiramisu | `square-dish#1` holds the chilled tiramisu; washed at 17:58, serve 18:10 |
+
+`checkPlan` does not see it: it only compares tool use between work items of unrelated tasks on different lanes.
+
+### L2. Actions that exist only as text
+
+- "Take milk, yeast, egg and butter out of the fridge. Use within 1 h; put back what is left." There is no task
+  for putting anything back, so nobody is assigned to it and no time is planned. For ice the sentence makes no
+  sense. (The orchestrator has this fix in hand on another branch.)
+- The same pattern, not yet reported: the oven is switched on by a task and never off; pantry items, spirits and
+  tools are fetched by tasks and never returned; "Cover the dough with a towel" needs no return of the towel.
+- A check for it: an instruction should hold one action. The `; `, "then", "put back" scan above lists the
+  generated steps that break this in every menu.
+
+### L3. Early work with no limit
+
+| Step | Waits | For |
+|---|---|---|
+| `negroni:peel-orange` (16:39) | 80 min | `express-peel` at 17:59 |
+| `layer-cake:grate-chocolate` | 71 min | `sprinkle-curls` |
+| `bday-cake:grate-lime` | 74 min | `sprinkle-lime` |
+| `tiramisu:pour-coffee` | 86 min | `dip-ladyfingers` |
+
+The float window (start no more than an hour before the latest start) is skipped for every floating task when
+`policy.miseEnPlace` is on, not only for gathering, measuring and set-up. Whether each wait is harmful is a recipe
+question; the scheduler neither limits nor reports it.
 
 ## How the algorithm works
 
@@ -205,12 +267,6 @@ sequenceDiagram
       Core-->>Plan: keep the first better try
     end
   end
-  opt dish ready 2 min or more early, offline only
-    loop 2 rounds, each dish, full then half
-      Plan->>Core: notBefore on the oven carriers (alignTails)
-      Core-->>Plan: keep if better on late, behind, staleness + oven wait
-    end
-  end
   loop up to 2 rounds (1 online), each waiting preheat, up to 4 times
     Plan->>Core: notBefore on the preheat (timePreheats)
     Core-->>Plan: keep if better
@@ -219,7 +275,9 @@ sequenceDiagram
 ```
 
 Each arrow to "C to H" is a complete plan, including Phase D and the 100-move search. Nested calls carry
-`_startRetry` so they do not recurse (`index.js:214-289`, `300-370`).
+`_startRetry` so they do not recurse. The diagram shows `7c31cca`: the tail-alignment loop of `5ac8bd0` is gone;
+the backward pass now ties a take-out's latest start and release to its bake (`windows.js`, `completionFollowUps`),
+and the just-in-time loop does the rest. With fresh servings declared, `plan()` runs all of this once per variant.
 
 ## Worked example
 
@@ -244,39 +302,56 @@ lag 960 s).
 
 Session start: 16:19:53.
 
-**What each layer changes.**
+**What each layer changes** (at `7c31cca`).
 
 | Stage | Oven hot | Sheet 1 in | Oven waits | Past hold | Objective |
 |---|---|---|---|---|---|
-| First dispatch | 17:01:41 | 17:11:04 | 563 s | 1,142 s | 388.5 |
-| After hints + search | 17:01:41 | 17:11:04 | 563 s | 1,142 s | 388.5 |
-| After tail alignment | 17:00:40 | 17:20:15 | 1,175 s | 138 s | 408.3 |
-| Final (preheat timed) | 17:19:25 | 17:21:13 | 108 s | 145 s | 396.3 |
+| First dispatch | 17:09:46 | 17:10:34 | 48 s | 1,185 s | 379.7 |
+| After hints + search | 17:09:46 | 17:10:34 | 48 s | 1,185 s | 379.7 |
+| Final (just-in-time releases) | 17:21:44 | 17:22:43 | 59 s | 80 s | 429.8 |
 
-- Phase D proposes a 2-person pipeline for the bun line; the hinted dispatch is not better and is dropped.
+- Phase D proposes a 2-person pipeline for the bun line. It is rejected in the first plan and applied in the
+  final one.
 - Phase F's 100 moves find nothing in the first plan.
-- The just-in-time loop tries 6 plans, keeps none.
-- Tail alignment releases the four "put in" steps at 17:19:04, 17:22:03, 17:35:14 and 17:38:13.
-- Preheat timing releases the preheat at 16:50:25.
+- The just-in-time loop tries 2 plans and keeps 1: the take-outs of sheets 1–2 are released at 17:36, the rack
+  transfer at 17:47:36, the garnish at 18:01:40. The bakes, the preheat (16:52:44) and sheets 3–4 follow.
+- Preheat timing has nothing to do.
 
 **Final lanes, the bun line.**
 
 | Time | Ada | Bea |
 |---|---|---|
-| 16:20–16:42 | gather, measure everything, line sheets, beat egg | gather, milk, dough, raise dough (timer to 16:58), peel orange |
-| 16:51 | – | start preheat (hot 17:19:25) |
-| 16:59–17:07 | roll sheet 1, place sheets 1–2 | split dough, roll sheet 2 |
-| 17:07–17:11 | sprinkle sheets 1–2 | brush sheets 1–2 |
-| 17:11–17:21 | roll sheet 4, place 4, sprinkle 3–4 | roll sheet 3, place 3, brush 3–4 |
-| 17:21–17:24 | fridge trip, measure vermouth, sheet 2 in (17:23:21) | sheet 1 in (17:21:13) |
-| 17:36–17:40 | – | sheet 1 out, sheet 3 in, sheet 2 out, sheet 4 in |
-| 17:46–17:58 | build drink, sheet 4 out (17:55), rack 2 | rack 1, sheet 3 out (17:52), stir, strain |
-| 18:01–18:04 | garnish | – |
+| 16:20–16:42 | get tools, measure everything, line sheets, beat egg | gather, milk, dough, raise dough (timer to 16:58), peel orange |
+| 16:53 | start preheat (hot 17:21:44) | – |
+| 16:59–17:08 | roll sheet 1, place sheets 1–2 | split dough, roll sheet 2 |
+| 17:08–17:21 | roll 3, sprinkle 2, place 3–4, sprinkle 3–4 | brush 1–2, sprinkle 1, roll 4, brush 3–4 |
+| 17:21–17:25 | sheet 2 in (17:23:20) | fridge trip, sheet 1 in (17:22:43), measure vermouth |
+| 17:38–17:40 | sheet 1 out, sheet 3 in | sheet 2 out, sheet 4 in |
+| 17:45–17:58 | ice, build drink, sheet 3 out, strain | rack 1, stir, sheet 4 out, rack 2 |
+| 17:59–18:06 | express peel, garnish, rinse the glass | wash up |
 
-Sheets 1–2 are ready at 17:11 and wait 10 min for the oven. Each cook is idle for about 57–61 min of the 105 min
-session, mostly during the proof and the bakes.
+Each cook is idle for about 60 of the 107 min, mostly during the proof and the bakes.
 
-## Findings
+## Findings from the first pass
+
+The table and the details below were measured at `5ac8bd0`. Status at `7c31cca`:
+
+| # | Status at `7c31cca` | New numbers |
+|---|---|---|
+| 1 | Still there, different trigger | 1 cook seed 1 now finishes. 3 cooks seed 2 hangs: the dough timer's `raise-dough@done` moves to 17:00:38, `split-dough/c1`, which waits for it, stays at 17:00:33 ahead of it on Bea's lane. `oven-timeline.mjs --sim --cooks 3 --seed 2` |
+| 2 | Still there | 8 of 20 runs: lane overlaps (cleaning with a bake step, `raise-dough@done` with `split-dough`), `baking-sheet#1` and `kitchen-scale#1` booked twice, timers without an appointment |
+| 3 | Smaller, same shape | 3 plans, 283 dispatches, 1.06 s. Without the search: 29 ms, past hold 95 s (80 with), oven wait 62 s (59), objective 436 (430). `npm test`: 128 pass, 14 s |
+| 4 | Still there | objective 380 after the first dispatch, 430 in the final plan. A `fresh` term exists, only for dishes that declare fresh servings |
+| 5 | Still there | 1 cook: oven waits 1,132 s; the try with 45 s scores `[0, 43, 412]` against `[0, 0, 1447]` and is rejected. Simulated: 1,590 s |
+| 6 | Unchanged | – |
+| 7 | Unchanged | see L8 |
+| 8 | Changed | hints are now applied with 2 and 3 cooks; with them off the result differs slightly (past hold 95 s vs 80 s). The orchestrator lists the cell choice for split + roll as a known gap |
+| 9 | Still there | `CRITICAL_PATH` in 18 of 20 simulated runs, first after 3–8 min |
+| 10 | Still there | `objective.js:203` |
+| 11 | Not re-checked | – |
+| 12 | Improved | 2 cooks seeds 1–6: sheet 1 first, oven waits 70–190 s. 3 cooks seed 1: sheet 2 first |
+| 13 | Still there | `search.js:208-210`; null moves 344 of 500 with 1 cook |
+| 14–20 | Unchanged or not re-checked | the just-in-time loop of finding 3 now earns its keep: 2 tries, 1 kept |
 
 Severity: **High** = wrong or stuck plans, or a large cost for little gain; **Medium** = weak heuristic,
 misleading output or a clear inefficiency; **Low** = tidy-up.
@@ -525,7 +600,114 @@ sheets are lined at 16:33, 34 min before their latest start; harmless here, but 
 `claude/batching-docs` (merged into `spec/scheduling-algorithm` after `5ac8bd0`) documents `targetLead`, tail
 alignment and `preheatMarginSeconds`; the rows above were not re-checked against it.
 
+## A simpler algorithm
+
+The request: fewer branches, and a single method that gets a good plan directly instead of trying variations. This
+section measures the complexity and names where one rule could replace several layers. None of the proposals was
+prototyped; each is a design direction with the code it would remove.
+
+### Complexity today (`7c31cca`)
+
+Cyclomatic complexity = 1 + decision points (`if`, loops, `?:`, `&&`, `||`, `??`, `case`, `catch`) of a
+function's own body; nested functions are counted on their own.
+
+| Function | Complexity | Lines | Max nesting |
+|---|---|---|---|
+| `dispatch` (`dispatch.js:35`) | 269 | 1,236 | 6 |
+| `buildDish` (`build.js:131`) | 145 | 382 | 4 |
+| `planOne` (`index.js:60`) | 100 | 298 | 6 |
+| `objectiveOf` (`objective.js:43`) | 99 | 176 | 4 |
+| `place` (inside `dispatch`) | 90 | 122 | 4 |
+| `applyIngredientHandling` (`mise.js:62`) | 76 | 272 | 4 |
+| `computeWindows` (`windows.js:71`) | 71 | 125 | 4 |
+
+- `dispatch.js` holds 792 decision points in 1,271 lines; the planner folder 1,826. A common lint limit per
+  function is 10–20; 30 functions are above 20.
+- The planner and graph code read 27 different `policy.*` settings.
+- One `plan()` call runs the whole pipeline 3–11 times.
+
+Numbers worth tracking from now on: complexity and length per function (eslint `complexity`,
+`max-lines-per-function`, `max-depth`), the count of policy settings, full plans per `plan()` call, and the count
+of hard-coded operation and tool names (finding 14).
+
+### Why the layers exist
+
+Every goal is stated at the end of the session (ready at the serve time, fresh at the serve time, oven hot when
+the first sheet is ready), but the dispatcher builds the plan from the start, asking "what can begin now?". Each
+layer on top corrects one consequence of that:
+
+| Layer | Corrects |
+|---|---|
+| Release times `r = LS − hold`, float window, `tripNeededNow` | a forward dispatcher starts things too early |
+| Slack at every step | the latest starts ignore people, so they are too late |
+| Start-earlier / `targetLead` loop | the same, when the slack was not enough |
+| Just-in-time `notBefore` loop | release times computed without people are too early |
+| Take-out coupling in the windows (was tail alignment) | sheets rush through and the food waits |
+| Preheat timing loop | the preheat started at its release, not for its first use |
+| Search | the greedy order is sometimes poor |
+
+### Proposals
+
+| # | Proposal | Replaces | Addresses |
+|---|---|---|---|
+| S1 | Build the plan backward from the serve times, with people and oven slots | windows' release times, slack per step, the three retry loops, `tripNeededNow`, start-time probing | findings 3–6, L8, L9 |
+| S2 | Store the plan as order decisions and derive the times | `shiftLinkedAppointment`, `crossesFixedItem`, most threshold logic | findings 1, 2, 9 |
+| S3 | One lexicographic score | the objective plus three `score`/`better` pairs | findings 4, 5 |
+| S4 | One resource model: capacity over an interval, with contents | four pools, `keepsAppliance`, `heldForUs`, carrier binding, `placeBusy` | L1, L2, L6, finding 14 |
+| S5 | Drop Phase D; replace the search by one deterministic improvement pass, or nothing | `pipeline.js` (472 lines), `search.js` | findings 3, 8, 13 |
+
+**S1. Backward list scheduling.** Take the tasks in reverse topological order. Place each dish's sink at its
+serve time. Place every other task as late as its already-placed successors and its resources (a cook, an oven
+slot, a tool) allow. One pass, no retries.
+
+- A producer lands right before its consumer, so a hold is met whenever the people allow it, and the gap that
+  remains is the true minimum.
+- The preheat ends where the first bake starts. Sheets 3–4 land before the serve, sheets 1–2 one bake earlier.
+- The session start is the earliest placed task. A margin is added once, at the serve.
+- With few cooks the work simply stacks earlier; no `targetLead` search is needed.
+- Then one forward pass from the start (each task as early as its predecessors and resources allow, keeping the
+  order) closes needless gaps for steps with no hold. This backward-then-forward pair is the standard "double
+  justification" for resource-constrained project scheduling and is reported to be close to the best known
+  heuristics on its own.
+- Mise en place steps are the exception by intent: they are placed forward from the start.
+- During cooking "now" is fixed: run the forward pass from now in the stored order; if a dish ends late, re-run
+  the backward pass on what is left.
+- Risk: appointments (who is free when a timer fires) are easier forward than backward. In a backward pass the
+  take-out is placed first and the bake before it, which is simpler than today's pinning, but needs a prototype.
+
+**S2. Order, not times.** A plan is the precedence edges plus, per cook and per resource, the sequence of items.
+Times are the longest path through those edges. A delay then moves everything that depends on it and nothing
+else, in one linear pass, and can never invert a lane. A re-plan is needed only when the derived times make a
+dish late or break a hold.
+
+**S3. One score.** Lateness, then age of the food at the serve, then minutes a heated appliance waits, then
+fairness and switches, each with a stated tolerance. The generator's priority rule, any improvement step and the
+tests use the same function.
+
+**S4. One resource model.** A cook, an oven slot, a bowl, a drawer and a counter are all "capacity over an
+interval". A container additionally has contents: it is occupied from the step that fills it until the step that
+empties it or the serve. An item with a home (fridge, cupboard, oven "off") generates its return step by the same
+rule that generated its fetch step. That removes the per-kind branches and makes L1 and L2 impossible by
+construction.
+
+**S5. Less machinery.** Batches are real tasks now, which was Phase D's purpose. The search costs 97 % of the
+time for 2–7 % of an objective the retry loops do not judge by. With S1 the forward pass is the improvement step.
+
+Suggested order: S3 (small), S2 (fixes the stuck sessions), then a prototype of S1 beside the current planner,
+compared on the sample menus with the checks of this review.
+
 ## Open questions
+
+Logic:
+
+- Should every "take out" have a generated "put back" (and "switch on" a "switch off"), or should recipes declare
+  them? Who does them and when: right after the last use, or as idle-time fillers with a deadline?
+- Until when is a final output's container reserved: the serve time, or a later "cleared" event?
+- Should a result that waits long without a declared hold be a diagnostic, so recipes get their missing holds?
+- Should the plan checker grow physical checks (a container holds one thing at a time until it is emptied; every
+  item taken out is returned; one action per instruction)?
+
+Planning and online:
 
 1. Should Phase F run at all for a draft, given what it buys? If yes, once at the end, on which objective?
 2. Is "ready up to 60 s after the serve time" on target everywhere, or only in the first retry loop?
