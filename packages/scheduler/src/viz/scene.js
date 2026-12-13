@@ -339,6 +339,31 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     if (cs.free < end) segs.push({ t0: cs.free, t1: end, type: 'done', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: truncatedAt !== null ? 'stopped' : 'all done', holding: [] })
   }
 
+  // ---- ingredients and products at stations ----
+  // A gathered ingredient waits on the counter until the first step that uses it starts; a product waits where it was
+  // made until a step that takes it starts (or to the end, for what is served). Food inside an appliance is drawn by
+  // the appliance, not here.
+  const stationItems = []
+  const done = items.filter((x) => WORK_KINDS.has(x.kind) && x.kind !== 'appointment' && itemFixture.has(x.uuid))
+  const matsOf = (x) => (graphTasks[baseTaskId(x.taskId)] || {}).materials || { ins: [], outs: [], gathered: [] }
+  for (const x of done) {
+    const m = matsOf(x)
+    const fixtureId = itemFixture.get(x.uuid)
+    const inAppliance = fixtureById[fixtureId].slots > 0 && x.passiveUntil && x.passiveUntil > x.end
+    const users = (pred) => done.filter((y) => y.start >= x.end - 1 && pred(y)).sort((a, b) => a.start - b.start)
+    if (graphTasks[baseTaskId(x.taskId)] && graphTasks[baseTaskId(x.taskId)].storage) {
+      for (const g of m.gathered) {
+        const u = users((y) => matsOf(y).ins.some((i) => i.kind === 'ingredient' && i.name === g.name))[0]
+        stationItems.push({ fixtureId, kind: 'ingredient', name: g.name, t0: x.end, t1: u ? u.start : end })
+      }
+    }
+    if (inAppliance) continue
+    for (const o of m.outs) {
+      const u = users((y) => (y.dependencies || []).includes(x.taskId) && matsOf(y).ins.some((i) => i.id === o.id))[0]
+      stationItems.push({ fixtureId, kind: 'product', name: o.name, t0: x.end, t1: u ? u.start : end, dishId: x.dishId })
+    }
+  }
+
   // start the view just before the first action (the plan's start can precede it)
   const firstAction = Math.min(...cooks.map((c) => (c.segments.find((g) => g.type !== 'idle') || { t0: Infinity }).t0))
   const viewStart = Number.isFinite(firstAction) ? Math.max(start, firstAction - 3000) : start
@@ -383,6 +408,8 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     tools: (it.tools || []).map((t) => t.instanceId),
     passiveUntil: it.passiveUntil || null,
     waitedFor: it.waitedFor || null,
+    // the plan's estimate of the active part when the task was started (falls back to the scheduled span)
+    estimate: it.plannedStart && it.plannedEnd ? it.plannedEnd - it.plannedStart : it.end - it.start,
     units: it.units || null,
   }))
 
@@ -394,6 +421,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     items: slimItems,
     tools,
     slots,
+    stationItems,
     dishes: sessionDishes,
     doneTimes,
     totalTasks: allItems.filter((it) => WORK_KINDS.has(it.kind)).length,
@@ -446,6 +474,11 @@ export function toolsAt(scene, t) {
     out.push({ id, type: rec.type, at: e.at, state: e.state, cook: e.cook || null })
   }
   return out
+}
+
+/** Ingredients and products sitting at stations at `t`: [{ fixtureId, kind, name, dishId }]. */
+export function stationItemsAt(scene, t) {
+  return (scene.stationItems || []).filter((s) => s.t0 <= t && t < s.t1)
 }
 
 /** Busy appliance slots at `t`. */

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DOMParser } from '@xmldom/xmldom'
 import { defaultInventory } from '../src/inventory.js'
-import { buildScene, cookAt, kitchenLayout, kitchenNeeds, progressAt, runSession, slotsAt, toolsAt, WALK_SECONDS_PER_TILE } from '../src/viz/index.js'
+import { buildScene, cookAt, kitchenLayout, kitchenNeeds, progressAt, runSession, slotsAt, stationItemsAt, toolsAt, WALK_SECONDS_PER_TILE } from '../src/viz/index.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = path.resolve(here, '../../server/src/recipes')
@@ -172,4 +172,18 @@ test('runSession: a real session is deterministic and every cook is somewhere se
   const done = progressAt(scene, scene.end)
   assert.equal(done.remaining, 0)
   assert.ok(done.dishes.every((d) => d.ready))
+})
+
+test('scene: gathered ingredients and made products wait at their station until used', () => {
+  const recipes = { 'tomato-soup': read('tomato-soup'), sandwich: read('sandwich') }
+  const { scene } = runSession({ recipes, operationsXml: read('operations'), DOMParser, config: { recipes: ['tomato-soup', 'sandwich'], cooks: 2, mise: true, seed: 1 } })
+  assert.ok(scene.stationItems.some((s) => s.kind === 'ingredient'))
+  assert.ok(scene.stationItems.some((s) => s.kind === 'product'))
+  for (const s of scene.stationItems) {
+    assert.ok(s.t1 >= s.t0, `${s.name}`)
+    assert.ok(scene.layout.fixtures.some((f) => f.id === s.fixtureId))
+  }
+  const one = scene.stationItems.find((s) => s.kind === 'ingredient' && s.t1 > s.t0)
+  assert.ok(stationItemsAt(scene, (one.t0 + one.t1) / 2).some((s) => s.name === one.name && s.fixtureId === one.fixtureId))
+  assert.ok(!stationItemsAt(scene, one.t1).some((s) => s === one))
 })

@@ -88,7 +88,7 @@ const escAttr = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<':
  * Icon for an ingredient (a round "fresh produce" token) or a product made in the session (a bowl with contents),
  * coloured from its name, with its initial and a tooltip.
  */
-export function materialIcon(m, size = 20) {
+export function materialIcon(m, size = 20, tipSuffix = '') {
   const c = `hsl(${hue(m.name)} 62% 46%)`
   const letter = escAttr(String(m.name).trim().charAt(0).toUpperCase())
   const shape =
@@ -97,5 +97,5 @@ export function materialIcon(m, size = 20) {
       : `<path d="M2 8 H18 A8 8 0 0 1 2 8 Z" fill="#fafafa" stroke="#5f7d8c" stroke-width="1.3"/><ellipse cx="10" cy="8" rx="8" ry="3.2" fill="${c}"/>`
   const ty = m.kind === 'ingredient' ? 13.8 : 8.6
   const fs = m.kind === 'ingredient' ? 10.5 : 7
-  return `<span class="ic" title="${escAttr(m.name)} (${m.kind})"><svg width="${size}" height="${size}" viewBox="0 0 20 20" aria-label="${escAttr(m.name)}">${shape}<text x="10" y="${ty}" font-size="${fs}" font-weight="700" text-anchor="middle" fill="#fff" font-family="system-ui,sans-serif">${letter}</text></svg></span>`
+  return `<span class="ic ${m.kind}" title="${escAttr(m.name)} (${m.kind})${escAttr(tipSuffix)}"><svg width="${size}" height="${size}" viewBox="0 0 20 20" aria-label="${escAttr(m.name)}">${shape}<text x="10" y="${ty}" font-size="${fs}" font-weight="700" text-anchor="middle" fill="#fff" font-family="system-ui,sans-serif">${letter}</text></svg></span>`
 }

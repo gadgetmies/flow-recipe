@@ -3,7 +3,7 @@
 // other sessions are simulated in the browser with the bundled scheduler (deterministic for a given seed).
 
 import { runSession, progressAt, cookAt } from '../../scheduler/src/viz/index.js'
-import { createKitchen, DISH_COLOURS, shortTitle } from './iso.js'
+import { createKitchen, DISH_COLOURS, shortTitle, fmtTimer as dur } from './iso.js'
 import { glyphSvg, materialIcon } from './glyphs.js'
 
 const data = JSON.parse(document.getElementById('kitchen-data').textContent)
@@ -316,10 +316,30 @@ function updateUi(force = false) {
       const chips =
         toolsShown.map((id) => `<span class="chip">${glyphSvg(id.split('#')[0])}${esc(id)}</span>`).join('') +
         mats.map((m) => `<span class="chip">${m.made ? '→ ' : ''}${materialIcon(m, 16)}${esc(m.name)}</span>`).join('')
+      // time: the plan's estimate for the task against the time spent so far
+      let timeRow = ''
+      if (it && active) {
+        const spent = Math.max(0, t - it.start)
+        const est = it.estimate || it.end - it.start
+        const over = spent > est
+        const pct = Math.min(100, (spent / Math.max(1, est)) * 100)
+        timeRow = `<div class="cc-time"><span>${dur(spent)} of est. ${dur(est)}</span><span class="tbar"><i class="${over ? 'over' : ''}" style="width:${pct.toFixed(1)}%"></i></span>${over ? `<span class="over">+${dur(spent - est)}</span>` : `<span class="muted">${dur(est - spent)} left</span>`}</div>`
+      } else if (it && (st.type === 'walk' || st.type === 'fetch')) {
+        timeRow = `<div class="cc-time muted">task est. ${dur(it.estimate || it.end - it.start)}</div>`
+      }
+      const last = scene.items.filter((x) => x.participantId === c.id && x.end <= t && x.kind !== 'blocked').pop()
+      const lastRow = last ? (() => {
+        const took = last.end - last.start
+        const diff = took - (last.estimate || took)
+        const cls = diff > 5000 ? 'over' : diff < -5000 ? 'under' : ''
+        return `<div class="cc-next muted">last: ${esc(shortTitle(last.title))} took ${dur(took)} (est. ${dur(last.estimate || took)}${cls ? `, <span class="${cls}">${diff > 0 ? '+' : '−'}${dur(Math.abs(diff))}</span>` : ''})</div>`
+      })() : ''
       return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
         <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
+        ${timeRow}
         ${chips ? `<div class="chips">${chips}</div>` : ''}
-        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))}</div>` : ''}</div>`
+        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · est. ${dur(next.estimate || next.end - next.start)}</div>` : ''}
+        ${lastRow}</div>`
     })
     .join('')
   // log

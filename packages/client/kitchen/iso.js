@@ -1,7 +1,7 @@
 // Isometric kitchen renderer: inline SVG for the room, fixtures, tools and cooks, plus an HTML overlay for text
 // (labels, speech bubbles, timers) so that text stays legible when the SVG is scaled down to phone width.
 
-import { cookAt, slotsAt, toolsAt } from '../../scheduler/src/viz/index.js'
+import { cookAt, slotsAt, stationItemsAt, toolsAt } from '../../scheduler/src/viz/index.js'
 import { glyph, glyphSvg, materialIcon } from './glyphs.js'
 
 const TW = 64 // tile width (px in the SVG's own units)
@@ -205,11 +205,39 @@ export function createKitchen(container, scene) {
     .filter((f) => f.label && f.kind !== 'microwave')
     .map((f) => ({ f, p: f.kind === 'fruit-bowl' ? topAt(f, 0.5, 0.5, f.h + 0.3) : f.wall === 'left' ? iso(f.x + f.w, f.y + f.d / 2, 0.3) : iso(f.x + f.w / 2, f.y + f.d, 0.3) }))
   const overlay = container.querySelector('.overlay')
-  overlay.innerHTML = `<div class="labels">${fixtureLabels.map(({ f, p }) => `<div class="flabel" style="${posStyle(p)}">${esc(f.label)}</div>`).join('')}</div><div class="timers"></div><div class="bubbles"></div>`
+  overlay.innerHTML = `<div class="labels">${fixtureLabels.map(({ f, p }) => `<div class="flabel" style="${posStyle(p)}">${esc(f.label)}</div>`).join('')}</div><div class="trays"></div><div class="timers"></div><div class="bubbles"></div>`
   const timersEl = overlay.querySelector('.timers')
   const bubblesEl = overlay.querySelector('.bubbles')
   const bubbleEls = new Map()
   const bubblePos = new Map()
+  const traysEl = overlay.querySelector('.trays')
+  const trayEls = new Map()
+  const trayContent = new Map()
+  const trayEl = (f) => {
+    if (!trayEls.has(f.id)) {
+      const el = document.createElement('div')
+      el.className = `tray ${f.wall}`
+      const p = f.kind === 'sink' ? topAt(f, 0.82, 0.5) : topAt(f, 0.5, 0.5)
+      el.setAttribute('style', posStyle(p))
+      el.style.maxWidth = `${Math.max(2, frontLen(f)) * 62}px`
+      el.hidden = true
+      traysEl.appendChild(el)
+      trayEls.set(f.id, el)
+    }
+    return trayEls.get(f.id)
+  }
+  const cookName = (id) => (scene.cooks.find((c) => c.id === id) || {}).name || id
+  const STATE = { out: 'ready', 'in-use': 'in use', resting: 'resting', clean: 'clean, drying', dirty: 'dirty, waiting to be washed', 'in-appliance': 'inside' }
+  const toolTip = (x) => `${x.id} (tool): ${STATE[x.state] || x.state}${x.state === 'in-use' && x.cook ? ` by ${cookName(x.cook)}` : ''}`
+  const dedupeFood = (list) => {
+    const m = new Map()
+    for (const x of list) {
+      const k = `${x.kind}/${x.name}`
+      if (m.has(k)) m.get(k).n++
+      else m.set(k, { ...x, n: 1 })
+    }
+    return [...m.values()]
+  }
   const bubbleEl = (cook) => {
     if (!bubbleEls.has(cook.id)) {
       const el = document.createElement('div')
@@ -314,39 +342,41 @@ export function createKitchen(container, scene) {
       if (f.kind === 'fridge' && own.length) {
         own.forEach((x, k) => labels.push({ cls: 'timer cold', p: iso(f.x + f.w / 2, f.y + f.d, f.h - 0.5 - k * 0.55), html: `${esc(shortTitle(x.label))} · ${x.timerEnd && x.timerEnd > t ? fmtTimer(x.timerEnd - t) : 'ready'}` }))
       }
-      // tools on the top (not those inside an appliance)
+      // what sits on the top: drawn as an HTML tray of icons (with tooltips) below; the sink shows the washing-up
       const here = (byFixture[f.id] || []).filter((tl) => !(slotTools.has(tl.id) && tl.state === 'in-appliance' && (f.kind === 'hob' || f.kind === 'oven' || f.kind === 'fridge')))
       if (f.kind === 'sink') {
-        const dirty = here.filter((x) => x.state === 'dirty')
-        const washing = here.filter((x) => x.state === 'washing')
-        const clean = here.filter((x) => x.state !== 'dirty' && x.state !== 'washing')
-        dirty.slice(0, 6).forEach((tl, i) => {
-          const p = topAt(f, 0.72 + (i % 2) * 0.12, 0.25 + Math.floor(i / 2) * 0.22)
-          s += glyph(tl.type, p[0], p[1] - i * 2, 0.9, 'opacity=".9"')
-        })
-        if (dirty.length) labels.push({ cls: 'badge dirty', p: topAt(f, 0.85, 0.5, f.h + 0.75), html: `${dirty.length} dirty` })
-        washing.forEach((tl) => {
+        for (const tl of here.filter((x) => x.state === 'washing')) {
           const p = topAt(f, 0.47, 0.5)
           s += glyph(tl.type, p[0], p[1], 0.9)
           s += `<g class="bubbles"><circle cx="${p[0] - 8}" cy="${p[1] - 14}" r="3.5"/><circle cx="${p[0] + 6}" cy="${p[1] - 20}" r="2.5"/><circle cx="${p[0] + 1}" cy="${p[1] - 26}" r="2"/></g>`
-        })
-        clean.slice(0, 4).forEach((tl, i) => {
-          const p = topAt(f, 0.12 + (i % 2) * 0.13, 0.3 + Math.floor(i / 2) * 0.3)
-          s += glyph(tl.type, p[0], p[1], 0.8)
-        })
-      } else if (here.length) {
-        const shownTools = here.slice(0, Math.max(3, frontLen(f) * 6))
-        const cs = cells(f, shownTools.length)
-        shownTools.forEach((tl, i) => {
-          const p = topAt(f, cs[i][0], cs[i][1])
-          s += glyph(tl.type, p[0], p[1], 1.05, tl.state === 'in-use' ? 'class="inuse"' : '')
-        })
-        if (here.length > shownTools.length) labels.push({ cls: 'badge', p: topAt(f, 0.9, 0.5, f.h + 0.6), html: `+${here.length - shownTools.length}` })
+        }
       }
-      if (f.kind === 'fridge' || f.kind === 'freezer' || f.kind === 'cupboard') {
-        // nothing more: closed doors
-      }
+      trayContent.set(f.id, here.filter((x) => x.state !== 'washing'))
       parts.push([depthOf(f), s])
+    }
+
+    // trays: tools, ingredients and products at each station
+    const foodAt = {}
+    for (const m of stationItemsAt(scene, t)) (foodAt[m.fixtureId] = foodAt[m.fixtureId] || []).push(m)
+    for (const f of fixtures) {
+      if (f.kind === 'microwave') continue
+      const tl = trayContent.get(f.id) || []
+      const food = foodAt[f.id] || []
+      const icons = [
+        ...tl.map((x) => ({ key: `${x.id}/${x.state}/${x.cook || ''}`, html: `<span class="ic t ${x.state}" title="${esc(toolTip(x))}">${glyphSvg(x.type, 18)}</span>` })),
+        ...dedupeFood(food).map((m) => ({ key: `${m.kind}/${m.name}/${m.n}`, html: materialIcon(m, 18, m.n > 1 ? ` ×${m.n}` : '') })),
+      ]
+      const el = trayEl(f)
+      const max = Math.max(5, frontLen(f) * 5)
+      const key = icons.map((i) => i.key).join('|')
+      if (el.dataset.key !== key) {
+        el.dataset.key = key
+        const extra = icons.length > max ? icons.length - (max - 1) : 0
+        const shownIcons = extra ? icons.slice(0, max - 1) : icons
+        const rest = extra ? [...tl.map(toolTip), ...dedupeFood(food).map((m) => `${m.name} (${m.kind})`)].slice(max - 1) : []
+        el.innerHTML = shownIcons.map((i) => i.html).join('') + (extra ? `<span class="ic more" title="${esc(rest.join('\n'))}">+${extra}</span>` : '')
+        el.hidden = icons.length === 0
+      }
     }
 
     // cooks
@@ -402,7 +432,15 @@ export function createKitchen(container, scene) {
     for (const l of labels) html += `<div class="${l.cls}" style="${posStyle(l.p)}">${l.html}</div>`
     timersEl.innerHTML = html
 
+    // trays on the stations are obstacles for the popups (they hardly move, so the popups stay steady)
+    const stageBox = stage.getBoundingClientRect()
     const targets = []
+    for (const el of trayEls.values()) {
+      if (el.hidden) continue
+      const r = el.getBoundingClientRect()
+      targets.push({ x: r.left - stageBox.left + r.width / 2, y: r.bottom - stageBox.top, w: r.width, h: r.height })
+    }
+    const trayCount = targets.length
     for (const b of bubbles.slice().sort((p, q) => scene.cooks.indexOf(p.cook) - scene.cooks.indexOf(q.cook))) {
       const el = bubbleEl(b.cook)
       const content = bubbleHtml(b.st, b.it, b.cook)
@@ -413,16 +451,46 @@ export function createKitchen(container, scene) {
       }
       const w = el.offsetWidth
       const h = el.offsetHeight
-      // anchor: the bubble's bottom centre just above the cook's hat; stack above earlier bubbles it would cover
-      let x = (b.p[0] - vb.x) * scale
-      let y = (b.p[1] - 74 - vb.y) * scale
-      x = Math.min(Math.max(x, w / 2 + 2), rect.width - w / 2 - 2)
-      for (let guard = 0; guard < targets.length + 1; guard++) {
-        const hit = targets.find((q) => Math.abs(q.x - x) < (q.w + w) / 2 + 4 && y > q.y - q.h - 4 && y - h < q.y + 4)
-        if (!hit) break
-        y = hit.y - hit.h - 6
+      // anchor: the bubble's bottom centre just above the cook's hat. Stack above anything it would cover; when that
+      // would leave the view, try beside the cook, then below the feet; never place it outside the view.
+      const x0 = (b.p[0] - vb.x) * scale
+      const head = (b.p[1] - 74 - vb.y) * scale
+      const feet = (b.p[1] - vb.y) * scale
+      const clampX = (v) => Math.min(Math.max(v, w / 2 + 2), rect.width - w / 2 - 2)
+      const collide = (cx, cy) => targets.find((q) => Math.abs(q.x - cx) < (q.w + w) / 2 + 4 && cy > q.y - q.h - 4 && cy - h < q.y + 4)
+      const inView = (cy) => cy - h >= 2 && cy <= rect.height - 2
+      const climb = (cx, cy) => {
+        for (let guard = 0; guard <= targets.length; guard++) {
+          const hit = collide(cx, cy)
+          if (!hit) break
+          cy = hit.y - hit.h - 6
+        }
+        return cy
       }
+      let spot = null
+      const tries = [
+        [clampX(x0), head],
+        [clampX(x0 + w / 2 + 24), head + 30 * scale],
+        [clampX(x0 - w / 2 - 24), head + 30 * scale],
+      ]
+      for (const [cx, cy0] of tries) {
+        const cy = climb(cx, cy0)
+        if (!collide(cx, cy) && inView(cy)) { spot = [cx, cy]; break }
+      }
+      if (!spot) {
+        // below the cook, pushed down past anything in the way
+        let cy = feet + h + 8
+        for (let guard = 0; guard <= targets.length; guard++) {
+          const hit = collide(clampX(x0), cy)
+          if (!hit) break
+          cy = hit.y + h + 6
+        }
+        if (inView(cy)) spot = [clampX(x0), cy]
+      }
+      if (!spot) spot = [clampX(x0), Math.min(Math.max(head, h + 2), rect.height - 2)]
+      const [x, y] = spot
       targets.push({ x, y, w, h })
+      void trayCount
       const prev = bubblePos.get(b.cook.id)
       const k = snap || !prev ? 1 : 1 - Math.exp(-dtReal / 160)
       const nx = prev ? prev.x + (x - prev.x) * k : x
