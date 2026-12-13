@@ -307,6 +307,13 @@ function statusOf(late) {
   return { cls: 'late', text: `late +${m} min` }
 }
 
+/** "Go when Bea has finished at the pantry": the app cannot see when someone walks away from a storage place. */
+function handoverNote(x, small = false) {
+  if (!x || !x.handover || !x.handover.length) return ''
+  const parts = x.handover.map((h) => `When <b>${esc(h.cook)}</b> has finished at the ${esc(h.label)} (about ${clock(h.until, false)}), go ahead.`)
+  return `<div class="cc-handover${small ? ' small' : ''}">${parts.join(' ')}</div>`
+}
+
 function updateUi(force = false) {
   const now = performance.now()
   if (!force && now - app.lastUi < 120) return
@@ -391,9 +398,9 @@ function updateUi(force = false) {
       return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
         <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
         ${timeRow}
-        ${it ? `${!active ? `<div class="cc-next muted">for: ${esc(it.title)}</div>` : ''}${it.instructions ? `<div class="cc-instr">${esc(it.instructions)}</div>` : ''}${taskChips(it)}` : ''}
+        ${it ? `${!active ? `<div class="cc-next muted">for: ${esc(it.title)}</div>` : ''}${handoverNote(it)}${it.instructions ? `<div class="cc-instr">${esc(it.instructions)}</div>` : ''}${taskChips(it)}` : ''}
         ${carrying}
-        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · est. ${dur(next.estimate || next.end - next.start)}</div>${next.instructions ? `<div class="cc-instr small">${esc(next.instructions)}</div>` : ''}${taskChips(next, true)}` : ''}
+        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · est. ${dur(next.estimate || next.end - next.start)}</div>${handoverNote(next, true)}${next.instructions ? `<div class="cc-instr small">${esc(next.instructions)}</div>` : ''}${taskChips(next, true)}` : ''}
         ${lastRow}</div>`
     })
     .join('')

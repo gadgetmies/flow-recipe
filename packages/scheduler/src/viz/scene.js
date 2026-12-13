@@ -148,7 +148,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     if (it.waitedFor) {
       const w = it.waitedFor
       const who = w.resource === 'tool' ? whoHas(w.type, from) : null
-      if (w.resource === 'storage') return { type: 'wait', label: `waiting for a turn at the ${String(w.type).replace(/-/g, ' ')}` }
+      if (w.resource === 'storage') return { type: 'wait', label: `waiting for a turn at the ${String(w.type).replace(/-/g, ' ')}`, place: w.type }
       return { type: 'wait', label: `waiting for ${w.resource === 'appliance' ? 'the ' : ''}${w.type}${who ? ` (${who} has it)` : ''}` }
     }
     let blocker = null
@@ -183,7 +183,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       if (cs.free < from) segs.push({ t0: cs.free, t1: from, type: 'idle', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: '', holding: [] })
       const w = it.waitedFor
       const label = !w ? it.title : w.resource === 'storage' ? `waiting for a turn at the ${String(w.type).replace(/-/g, ' ')}` : `waiting for ${w.resource === 'appliance' ? 'the ' : ''}${w.type}`
-      segs.push({ t0: from, t1: Math.max(from, it.end), type: 'wait', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label, itemUuid: it.uuid, holding: [] })
+      segs.push({ t0: from, t1: Math.max(from, it.end), type: 'wait', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label, itemUuid: it.uuid, holding: [], ...(w && w.resource === 'storage' ? { place: w.type } : {}) })
       cs.free = Math.max(from, it.end)
       continue
     }
@@ -276,7 +276,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     // gap before leaving
     if (ts > cs.free) {
       const g = gapLabel(it, cs.free, ts)
-      segs.push({ t0: cs.free, t1: ts, type: g.type, from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: g.label, itemUuid: it.uuid, holding: [] })
+      segs.push({ t0: cs.free, t1: ts, type: g.type, from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: g.label, itemUuid: it.uuid, holding: [], ...(g.place ? { place: g.place } : {}) })
     }
     let t = ts
     const droppedEarly = new Set()
@@ -420,6 +420,66 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     }
   })
 
+  // ---- hand-overs at storage places ----
+  // A place (pantry, drawer, cupboard) is free again once the cook has taken their things and walked away, which
+  // the app cannot observe. When a step's turn at a place comes right after someone else's, the cook is told to go
+  // once that person has finished there. Each step's time at a place follows the planner's model (spec §3.10): the
+  // step is split over its places by item count, about 10 s plus 6 s per item at each.
+  const accessSegs = (x) => {
+    const gt = graphTasks[baseTaskId(x.taskId)] || {}
+    const acc = gt.access
+    if (!acc || !acc.length) return []
+    const dur = x.end - x.start
+    const w = acc.map((a) => (a.items || 0) + 1)
+    const W = w.reduce((a, b) => a + b, 0)
+    let off = 0
+    return acc.map((a, i) => {
+      const share = (dur * w[i]) / W
+      // the same place name can mean the pantry (gathering ingredients) or a tool cupboard (getting tools out)
+      const kind = gt.storage ? STORAGE_TO_FIXTURE[a.place] || a.place : KEPT_TO_FIXTURE[a.place] || STORAGE_TO_FIXTURE[a.place] || a.place
+      const f = fixturesFor(layout, kind)[0]
+      const seg = { raw: a.place, place: `${f ? f.id : ''}/${gt.storage ? 'food' : 'tools'}/${a.place}`, label: PLACE_LABELS[gt.storage ? `food:${a.place}` : a.place] || (f ? f.label.toLowerCase() : String(a.place).replace(/-/g, ' ')), start: x.start + off, end: x.start + off + Math.min(share, (10 + 6 * (a.items || 0)) * 1000) }
+      off += share
+      return seg
+    })
+  }
+  const accessItems = items.filter((x) => WORK_KINDS.has(x.kind)).map((x) => ({ x, segs: accessSegs(x) })).filter((a) => a.segs.length)
+  const handoverOf = new Map()
+  for (const { x, segs } of accessItems) {
+    const out = []
+    for (const seg of segs) {
+      let prev = null
+      for (const other of accessItems) {
+        if (other.x.participantId === x.participantId) continue
+        for (const os of other.segs) {
+          if (os.place !== seg.place || os.start > seg.start) continue
+          // only when they are still there (or just leaving) as this cook arrives
+          if (os.end < seg.start - 30_000) continue
+          if (!prev || os.end > prev.until) prev = { place: seg.place, label: seg.label, participantId: other.x.participantId, cook: nameOf(other.x.participantId), until: os.end }
+        }
+      }
+      if (prev) out.push(prev)
+    }
+    if (out.length) handoverOf.set(x.uuid, out)
+  }
+  // a planned wait for a storage place: say who is there, and tell the cook's next step to go once they have finished
+  for (const c of cooks) {
+    for (let i = 0; i < c.segments.length; i++) {
+      const g = c.segments[i]
+      if (g.type !== 'wait' || !g.place) continue
+      let who = null
+      for (const { x, segs } of accessItems) {
+        if (x.participantId === c.id) continue
+        for (const os of segs) if (os.raw === g.place && os.start < g.t1 && os.end > g.t0 - 30_000 && (!who || os.end > who.until)) who = { participantId: x.participantId, cook: nameOf(x.participantId), until: os.end, label: os.label }
+      }
+      if (!who) continue
+      g.label = `waiting for ${who.cook} to finish at the ${who.label}`
+      const blockedItem = items.find((x) => x.uuid === g.itemUuid)
+      const next = blockedItem && blockedItem.kind !== 'blocked' ? { itemUuid: blockedItem.uuid } : c.segments.slice(i + 1).find((n) => n.itemUuid && n.itemUuid !== g.itemUuid && n.type !== 'idle' && n.type !== 'wait')
+      if (next && !handoverOf.has(next.itemUuid)) handoverOf.set(next.itemUuid, [{ place: g.place, label: who.label, participantId: who.participantId, cook: who.cook, until: who.until }])
+    }
+  }
+
   const slimItems = items.map((it) => ({
     uuid: it.uuid,
     participantId: it.participantId,
@@ -440,6 +500,8 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       return [...m.ins, ...((graphTasks[baseTaskId(it.taskId)] || {}).storage ? m.gathered : [])].map((x) => ({ kind: x.kind, name: x.name }))
     })(),
     makes: (((graphTasks[baseTaskId(it.taskId)] || {}).materials || {}).outs || []).map((x) => ({ kind: x.kind, name: x.name })),
+    // someone else is at one of this step's storage places just before: go when they have finished there
+    handover: handoverOf.get(it.uuid) || null,
     // set-up steps: the tool instances they get out for the station
     fetches: (((graphTasks[baseTaskId(it.taskId)] || {}).delivers) || []).flatMap((d) => Array.from({ length: d.count }, (_, i) => ({ id: `${d.type}#${i + 1}`, station: d.station }))),
     // the plan's estimate of the active part when the task was started (falls back to the scheduled span)
@@ -470,6 +532,26 @@ export function shortName(dishId, title) {
   const fromId = String(dishId || '').replace(/-\d+$/, '').replace(/-/g, ' ')
   const base = fromId || String(title || '')
   return base.charAt(0).toUpperCase() + base.slice(1)
+}
+
+/** Names of storage places as a cook would say them (tools by `kept`; 'food:' for ingredient places). */
+const PLACE_LABELS = {
+  'food:cupboard': 'pantry',
+  'food:pantry': 'pantry',
+  'food:spice-rack': 'spice rack',
+  'food:counter': 'fruit bowl and bread box',
+  'food:bar': 'drinks cabinet',
+  'food:fridge': 'fridge',
+  'food:freezer': 'freezer',
+  cupboard: 'dish cupboard',
+  bakeware: 'bakeware cupboard',
+  pots: 'pot cupboard',
+  appliances: 'appliance shelf',
+  glassware: 'glass cabinet',
+  drawer: 'utensil drawer',
+  'knife-block': 'knife block',
+  linen: 'towel drawer',
+  'wrap-drawer': 'foil and film drawer',
 }
 
 // ---- queries (used by the renderer every frame) ----

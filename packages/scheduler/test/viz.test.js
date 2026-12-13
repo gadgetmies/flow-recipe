@@ -92,7 +92,7 @@ test('scene: cooks walk to the station before the item and stand there while wor
   assert.ok(walk.t1 - walk.t0 >= tiles * WALK_SECONDS_PER_TILE * 1000 - 1)
   const mid = cookAt(ada, (walk.t0 + walk.t1) / 2)
   assert.equal(mid.type, 'walk')
-  assert.ok(Math.abs(mid.x - (walk.from.x + walk.to.x) / 2) < 1e-9)
+  assert.ok(Math.abs(mid.x - (walk.from.x + walk.to.x) / 2) < 1e-6) // epoch-ms rounding
   assert.deepEqual(mid.holding, ['pot#1']) // the pot travels with the food
   // the knife and the pot were fetched from where they are kept before chopping
   assert.ok(ada.segments.some((s) => s.type === 'fetch' && s.itemUuid === 'chop'))
@@ -186,4 +186,22 @@ test('scene: gathered ingredients and made products wait at their station until 
   const one = scene.stationItems.find((s) => s.kind === 'ingredient' && s.t1 > s.t0)
   assert.ok(stationItemsAt(scene, (one.t0 + one.t1) / 2).some((s) => s.name === one.name && s.fixtureId === one.fixtureId))
   assert.ok(!stationItemsAt(scene, one.t1).some((s) => s === one))
+})
+
+test('scene: dry ingredients and tools are fetched from separate places; hand-overs at a place are noted', () => {
+  const recipes = { buns: read('buns'), negroni: read('negroni') }
+  const { scene } = runSession({ recipes, operationsXml: read('operations'), DOMParser, config: { recipes: ['buns', 'negroni'], cooks: 2, mise: true, seed: 1 } })
+  const kinds = new Set(scene.layout.fixtures.map((f) => f.kind))
+  for (const k of ['pantry', 'cupboard', 'pots', 'drawers']) assert.ok(kinds.has(k), k)
+  const segs = scene.cooks.flatMap((c) => c.segments)
+  // flour comes from the pantry; bowls from the dish cupboard
+  assert.ok(segs.some((g) => g.type === 'fetch' && g.fixtureId === 'pantry' && g.carry.some((m) => /flour/.test(m.name))))
+  assert.ok(segs.some((g) => g.type === 'fetch' && g.fixtureId === 'cupboard'))
+  assert.ok(!segs.some((g) => g.type === 'fetch' && g.fixtureId === 'cupboard' && g.carry.some((m) => m.kind === 'ingredient')))
+  for (const it of scene.items.filter((x) => x.handover)) {
+    for (const h of it.handover) {
+      assert.notEqual(h.participantId, it.participantId)
+      assert.ok(h.until > it.start - 90_000 && h.label)
+    }
+  }
 })

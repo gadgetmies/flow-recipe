@@ -529,7 +529,7 @@ export function createKitchen(container, scene) {
     const mats = (active ? st.uses : st.carry || []).map((m) => materialIcon(m))
     const makes = active && st.makes && st.makes.length ? [`<span class="arrow">→</span>`, ...st.makes.map((m) => materialIcon(m))] : []
     const icons = [...tools, ...mats, ...makes]
-    return `<div class="bh"><b>${esc(cook.name)}</b><span class="verb">${VERBS[st.type] || st.type}</span>${dish ? `<span class="dish">${esc(dish.short)}</span>` : ''}</div>${text ? `<div class="bt">${esc(text)}</div>` : ''}${active && it && it.instructions && it.instructions !== it.title ? `<div class="bx">${esc(it.instructions)}</div>` : ''}${icons.length ? `<div class="bi">${icons.join('')}</div>` : ''}`
+    return `<div class="bh"><b>${esc(cook.name)}</b><span class="verb">${VERBS[st.type] || st.type}</span>${dish ? `<span class="dish">${esc(dish.short)}</span>` : ''}</div>${text ? `<div class="bt">${esc(text)}</div>` : ''}${active && it && it.instructions && it.instructions !== it.title ? `<div class="bx">${esc(it.instructions)}</div>` : ''}${it && it.handover && (st.type === 'wait' || st.type === 'idle' || st.type === 'walk') ? `<div class="bh2">after ${esc(it.handover.map((h) => `${h.cook} at the ${h.label}`).join(', '))}</div>` : ''}${icons.length ? `<div class="bi">${icons.join('')}</div>` : ''}`
   }
 
   return { render, viewBox: vb, dishColour, fixtureById }

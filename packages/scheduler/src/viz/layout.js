@@ -9,9 +9,9 @@
 
 /** Where a tool type lives (inventory `kept`) → which fixture holds it. */
 export const KEPT_TO_FIXTURE = {
-  cupboard: 'cupboard',
-  bakeware: 'cupboard',
-  pots: 'cupboard',
+  cupboard: 'cupboard', // bowls, cups, plates, dishes
+  bakeware: 'pots',
+  pots: 'pots',
   appliances: 'cupboard',
   glassware: 'bar',
   drawer: 'drawers',
@@ -22,7 +22,9 @@ export const KEPT_TO_FIXTURE = {
 
 /** Gathering storage place (graph task `storage`) → fixture kind. */
 export const STORAGE_TO_FIXTURE = {
-  cupboard: 'cupboard',
+  // dry goods live in the pantry, apart from the cupboards that hold the tools
+  cupboard: 'pantry',
+  pantry: 'pantry',
   'spice-rack': 'spice-rack',
   counter: 'fruit-bowl', // "the fruit bowl and bread box"
   bar: 'bar',
@@ -35,9 +37,11 @@ export const STATION_TO_FIXTURE = { counter: 'counter', hob: 'hob', oven: 'oven'
 
 const LABELS = {
   corner: '',
+  pantry: 'Pantry',
+  pots: 'Pans & bakeware',
   fridge: 'Fridge',
   freezer: 'Freezer',
-  cupboard: 'Cupboard',
+  cupboard: 'Dishes',
   drawers: 'Drawers',
   'spice-rack': 'Spices',
   counter: 'Counter',
@@ -110,10 +114,12 @@ export function kitchenLayout(needs) {
   add(back, 'drawers', 1, 0.9)
   if (needs.hobSlots > 0) add(back, 'hob', 2, 0.9, { slots: needs.hobSlots })
   if (needs.ovenSlots > 0) add(back, 'oven', 1, 1.6, { slots: needs.ovenSlots })
+  add(back, 'pots', 1, 0.9)
   if (needs.sink) add(back, 'sink', 2, 0.9)
 
-  add(left, 'cupboard', 1, 2.2)
+  add(left, 'pantry', 1, 2.2)
   add(left, 'spice-rack', 1, 1.3)
+  add(left, 'cupboard', 1, 2.2)
   for (let i = 2; i <= needs.counters; i++) add(left, 'counter', 2, 0.9, { index: i })
 
   const bar = needs.stations.has('bar') || needs.storage.has('bar') || needs.kept.has('glassware')
@@ -171,7 +177,7 @@ export function fixturesFor(layout, kind) {
   const list = layout.fixtures.filter((f) => f.kind === kind)
   if (list.length > 0) return list
   // graceful fallbacks when the inventory lacks the place
-  const fallback = { bar: 'counter', freezer: 'fridge', 'fruit-bowl': 'counter', 'spice-rack': 'cupboard', drawers: 'counter', fridge: 'counter' }
+  const fallback = { pantry: 'cupboard', pots: 'cupboard', bar: 'counter', freezer: 'fridge', 'fruit-bowl': 'counter', 'spice-rack': 'cupboard', drawers: 'counter', fridge: 'counter' }
   return fallback[kind] ? fixturesFor(layout, fallback[kind]) : layout.fixtures.filter((f) => f.kind === 'counter')
 }
 
