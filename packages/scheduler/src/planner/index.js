@@ -216,7 +216,10 @@ export function plan(graph, session, options = {}) {
     const behindOf = (x) => Math.max(x.late || 0, (x.behind ?? 0) > ON_TARGET ? x.behind : 0)
     const worst = (p) => Math.max(0, ...p.dishes.map(behindOf))
     const wasLate = worst(result) > 0
-    if (wasLate || staleness(result, graph) > 0) {
+    // A re-plan during cooking runs on every event, so it only tries to catch up (fewer tries, no freshness tuning);
+    // the just-in-time releases it inherits through `_notBefore` stay in force.
+    const online = !!options.frozen
+    if (wasLate || (!online && staleness(result, graph) > 0)) {
       const lateOf = (p) => Math.max(0, ...p.dishes.map((x) => x.late || 0))
       const score = (p) => [lateOf(p), worst(p), p.dishes.reduce((a, x) => a + behindOf(x), 0), staleness(p, graph), -p.startTime]
       const better = (a, b) => { const x = score(a), y = score(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false }
@@ -225,14 +228,15 @@ export function plan(graph, session, options = {}) {
       let last = result
       const lead = { ...(options._targetLead || {}) }
       let shift = 0
-      for (let i = 0; i < 6 && wasLate && worst(best) > 0; i++) {
+      for (let i = 0; i < (online ? 3 : 6) && wasLate && worst(best) > 0; i++) {
         // step by the lateness that is left: lateness does not fall steadily (the dispatch is greedy), so a try that
         // did not help steps on from the last try rather than starting over
         for (const x of last.dishes) if (behindOf(x) > 0) lead[x.dishId] = (lead[x.dishId] || 0) + Math.ceil(behindOf(x) / 60) * 60 + 60
         if (!Object.keys(lead).length) break
         shift = Math.max(shift + (worst(last) > 0 ? 0 : 300), ...Object.values(lead))
         const sess = derivedStart ? { ...session, startTime: t0 - shift * 1000 } : session
-        last = plan(graph, sess, { ...options, _startRetry: true, _targetLead: { ...lead } })
+        // during cooking the tries skip the search; the chosen targets are searched once below
+        last = plan(graph, sess, { ...options, ...(online ? { budgetMs: 0, maxIterations: 0 } : {}), _startRetry: true, _targetLead: { ...lead } })
         if (worst(last) === 0 && staleness(last, graph) > staleness(best, graph) + 60) {
           // on time only by leaving food waiting: aim a little later again for the dishes that are on time
           for (const x of last.dishes) if (lead[x.dishId]) lead[x.dishId] = Math.max(0, lead[x.dishId] - 120)
@@ -241,7 +245,7 @@ export function plan(graph, session, options = {}) {
       }
       // then let fresh producers (a preheated oven, warm milk) go just in time for their real use in that plan: all
       // at once, else one at a time (moving one can make another's move pointless), kept only when nothing gets later
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < (online ? 0 : 3); i++) {
         const all = justInTimeReleases(best, graph, bestArgs.notBefore, 1)
         if (!all) break
         const half = justInTimeReleases(best, graph, bestArgs.notBefore, 0.5) || {}
@@ -256,6 +260,10 @@ export function plan(graph, session, options = {}) {
         if (!won) break
         best = won.tight
         bestArgs = { ...bestArgs, notBefore: won.notBefore }
+      }
+      if (online && best !== result) {
+        const searched = plan(graph, bestArgs.sess, { ...options, _startRetry: true, _targetLead: bestArgs.lead, _notBefore: bestArgs.notBefore })
+        if (!better(best, searched)) best = searched
       }
       if (best !== result) {
         if (wasLate && derivedStart) best.diagnostics = best.diagnostics.filter((x) => x.code !== 'REPAIR_START')

@@ -401,7 +401,9 @@ None of the steps belongs to a dish; each one is a single trip or a single stati
 - The internal targets a plan needed (`report.targets`: each dish's lead and the just-in-time releases) carry over
   to every re-plan during cooking, and a re-plan that finds a dish behind moves its target earlier again (the start
   is fixed then, so the work moves). Without that, the first re-plan after Start fell back to the plain latest starts
-  and a cake planned for 18:00 slid to 18:19 in a simulation where everybody worked exactly as planned.
+  and a cake planned for 18:00 slid to 18:19 in a simulation where everybody worked exactly as planned. A re-plan runs on
+  every event, so its catch-up is cheaper than the draft's: at most three tries, each without the search, then one
+  search for the chosen targets, and no freshness tuning (the just-in-time releases it inherits stay in force).
 - Gathering and setting up are activities of their own, separate from measuring. They have no owner, so one person
   can take ingredients out or set up the counter while another measures, and several trips in a row cost only the
   instruction read.
