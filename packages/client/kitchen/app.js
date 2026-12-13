@@ -390,3 +390,46 @@ if (fromHash) load(fromHash.config, { t: fromHash.t })
 else show(data.presets[0].result, 0)
 requestAnimationFrame(frame)
 window.__kitchen = app
+
+// ---------- instant tooltips ----------
+// The browser's own title tooltips appear after a delay; this one shows at once. Any element with a title (icons,
+// chips, tray items) gets it: the title moves to data-tip on first hover so the native tooltip never competes.
+{
+  const tip = document.createElement('div')
+  tip.className = 'tip'
+  tip.hidden = true
+  document.body.appendChild(tip)
+  let current = null
+  const place = (e) => {
+    const pad = 12
+    const r = tip.getBoundingClientRect()
+    let x = e.clientX + pad
+    let y = e.clientY + pad
+    if (x + r.width > window.innerWidth - 4) x = e.clientX - r.width - pad
+    if (y + r.height > window.innerHeight - 4) y = e.clientY - r.height - pad
+    tip.style.transform = `translate(${Math.max(4, x)}px, ${Math.max(4, y)}px)`
+  }
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest && e.target.closest('[title], [data-tip]')
+    if (!el || el.closest('dialog')) { tip.hidden = true; current = null; return }
+    if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title') }
+    current = el
+    tip.textContent = el.dataset.tip
+    tip.hidden = false
+    place(e)
+  })
+  document.addEventListener('mousemove', (e) => {
+    if (!current) return
+    if (!current.isConnected || !current.contains(e.target)) {
+      // the element under the pointer was re-rendered: pick up its replacement, else hide
+      const el = e.target.closest && e.target.closest('[title], [data-tip]')
+      if (!el) { tip.hidden = true; current = null; return }
+      if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title') }
+      current = el
+      tip.textContent = el.dataset.tip
+      tip.hidden = false
+    }
+    place(e)
+  })
+  document.addEventListener('mouseleave', () => { tip.hidden = true; current = null })
+}
