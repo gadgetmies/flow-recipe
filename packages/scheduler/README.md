@@ -289,3 +289,29 @@ node bin/demo.js --recipes buns,tiramisu,negroni --participants 4 --sheets 2 --s
 ```js
 planSession({ recipes: { [id]: xmlString }, operationsXml, session, DOMParser }) → { catalogue, graph, plan }
 ```
+
+## 9. Kitchen visualisation (viz/)
+
+Pure data for the isometric kitchen view (`packages/client/kitchen/`, a development tool). No DOM.
+
+```js
+runSession({ recipes: { [id]: xml }, operationsXml, DOMParser, config: { recipes: [id], cooks, mise, seed } })
+  → { config, scene, metrics, status: 'ok'|'stalled'|'error', error }   // deterministic per config; a stalled or
+                                                                         // failing simulation is cut at that point
+buildScene({ plan, graphTasks, participants, inventory, history?, entries?, truncatedAt? }) → Scene
+Scene = {
+  start, end, layout: { width, depth, fixtures: [{ id, kind, label, x, y, w, d, h, wall, spots: [{x,y}], slots, on? }] },
+  cooks: [{ id, name, color, segments: [{ t0, t1, type: walk|fetch|work|clean|appointment|wait|idle|done,
+            from, to, fixtureId, label, itemUuid, holding: [instanceId] }] }],
+  items, tools: { [instanceId]: { type, track: [{ t, at: fixtureId, state, cook? }] } },
+  slots: [{ fixtureId, slot, t0, t1, timerEnd, label, tools, kind: food|preheat, mode }],
+  dishes: [{ id, title, short, serveTarget, finish, total, doneTimes, eta: [{ at, value }] }],
+  doneTimes, totalTasks, entries, truncatedAt, reason,
+}
+cookAt(cook, t), toolsAt(scene, t), slotsAt(scene, t), progressAt(scene, t)   // queries for any moment
+```
+
+Tool states: `stored` (where the inventory keeps it), `carried`, `in-use`, `out` (at a station), `resting` (passive
+phase outside an appliance), `in-appliance`, `dirty` (by the sink, a wash follows), `washing`, `clean`. The view fills
+in what the plan does not say (walking at `WALK_SECONDS_PER_TILE`, detours to fetch tools, which spot of a station a
+cook uses, appliance slot numbers); see the header of `viz/scene.js`.

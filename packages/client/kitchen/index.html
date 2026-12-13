@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Kitchen simulation</title>
+<meta name="description" content="Isometric, animated view of a simulated multi-cook cooking session planned by the flow-recipe scheduler." />
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<header class="top">
+  <div class="title"><h1>Kitchen simulation</h1><p id="summary"></p></div>
+  <button id="change" type="button">Session…</button>
+</header>
+<main class="layout">
+  <section class="kitchen-panel" aria-label="Kitchen">
+    <div id="kitchen"></div>
+    <div id="banner" hidden></div>
+    <div id="cooks" class="cooks" aria-live="off"></div>
+  </section>
+  <section class="progress-panel" aria-label="Progress">
+    <div class="clockrow"><div id="clock" class="clock"></div><div id="counts"></div></div>
+    <h2>Dishes</h2>
+    <div id="dishes"></div>
+    <h2>Cooks' lanes <span class="muted" style="text-transform:none;letter-spacing:0">· tap to jump</span></h2>
+    <div id="lanes-wrap"><canvas id="lanes" aria-label="Timeline of every cook; tap to jump to a time"></canvas></div>
+    <div id="legend"></div>
+    <h2>Events</h2>
+    <ol id="log"></ol>
+    <p class="note">Simulated with noisy task durations and late starts; the plan is re-made online as the session drifts. Walking, fetching and which counter spot each cook uses are filled in by the view. Times are the session's clock.</p>
+  </section>
+</main>
+<footer class="controls">
+  <div class="ctl-inner">
+    <div id="mini" aria-label="Progress summary"></div>
+    <div class="rows">
+      <div class="row first">
+        <button id="play" type="button" aria-label="Play"></button>
+        <button id="back" class="skip" type="button" aria-label="Back 5 minutes">−5m</button>
+        <span id="tnow"></span>
+        <input id="scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Session time" />
+        <button id="fwd" class="skip" type="button" aria-label="Forward 5 minutes">+5m</button>
+      </div>
+      <div class="row second"><div id="speeds" role="group" aria-label="Playback speed"></div></div>
+    </div>
+  </div>
+</footer>
+<dialog id="session">
+  <form id="session-form" method="dialog">
+    <h3>Choose a session</h3>
+    <div id="presets"></div>
+    <fieldset><legend>Recipes</legend><div id="recipes"></div></fieldset>
+    <fieldset><legend>Cooks</legend>
+      <div class="seg">
+        <label><input type="radio" name="cooks" value="1" /><span>1</span></label>
+        <label><input type="radio" name="cooks" value="2" /><span>2</span></label>
+        <label><input type="radio" name="cooks" value="3" /><span>3</span></label>
+        <label><input type="radio" name="cooks" value="4" /><span>4</span></label>
+      </div>
+    </fieldset>
+    <label class="check"><input id="mise" type="checkbox" /> Mise en place (gather ingredients and set up stations first)</label>
+    <fieldset><legend>Random seed (same seed → same session)</legend>
+      <div class="seedrow"><input id="seed" type="number" min="1" step="1" inputmode="numeric" /><button id="dice" class="btn" type="button">Random</button></div>
+    </fieldset>
+    <div id="form-error"></div>
+    <div class="actions"><button id="cancel" class="btn" type="button">Cancel</button><button class="primary" type="submit">Simulate</button></div>
+  </form>
+</dialog>
+<div id="busy" hidden>Simulating…</div>
+<script type="application/json" id="kitchen-data">__DATA__</script>
+<script>/*__JS__*/</script>
+</body>
+</html>

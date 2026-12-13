@@ -1,0 +1,454 @@
+// Scene for the isometric kitchen visualisation: turns a (simulated) plan into what can be seen at any moment —
+// where each cook is and what they do, where every tool instance is, which appliance slots are busy, and how far each
+// dish has got. Pure data, no DOM; times are epoch ms like the plan.
+//
+// What the plan does not say, and how it is filled in here:
+//  - Walking: items only name a station. Cooks walk from spot to spot at WALK_SECONDS_PER_TILE, starting early enough
+//    to arrive at the item's start when they are free, else eating into the start of the item (its set-up time).
+//  - Fetching: a tool that is still where it is kept (inventory `kept`), or that another cook left at another station,
+//    is picked up on the way (a detour with a short dwell). Gathering trips walk to their storage place first.
+//  - Which counter / which spot: stations are kinds; each cook gets a free spot of that kind, preferring the one they
+//    used last.
+//  - Dirty tools: after a use that is followed by a wash, the tool is put by the sink until it is washed.
+//  - Appliance slots: assigned greedily (lowest free slot) from the moment the food goes in until it is taken out.
+
+import { baseTaskId, distance, fixturesFor, kitchenLayout, kitchenNeeds, KEPT_TO_FIXTURE, STATION_TO_FIXTURE, STORAGE_TO_FIXTURE } from './layout.js'
+
+export const WALK_SECONDS_PER_TILE = 0.8
+export const LEG_OVERHEAD_SECONDS = 1
+export const FETCH_SECONDS = 3
+export const COOK_COLOURS = ['#e4572e', '#2e86ab', '#7a9e1f', '#a14ebf', '#f0a202', '#1b998b']
+
+const WORK_KINDS = new Set(['work', 'cleaning', 'resume', 'appointment', 'check'])
+
+/**
+ * @param {object} args
+ *   plan          final (simulated) plan
+ *   graphTasks    { [taskId]: { storage?, delivers?, appliance?, operation? } } (a slim copy of graph.tasks is enough)
+ *   participants  [{ id, name }]
+ *   inventory     the session inventory (tool `kept`, stations, appliances, holding)
+ *   history       optional [{ at, dishes: { [dishId]: plannedServe } }]: the plan's estimate over time
+ *   entries       optional sim log [{ at, text }]
+ *   truncatedAt   optional epoch ms: the simulation stopped early (stall or error); later items are dropped
+ * @returns Scene (see README §9)
+ */
+export function buildScene({ plan, graphTasks = {}, participants = [], inventory, history = [], entries = [], truncatedAt = null, reason = null }) {
+  const toolKept = {}
+  for (const t of inventory.tools || []) toolKept[t.type] = t.kept
+  const allItems = plan.lanes.flatMap((l) => l.items.map((it) => ({ ...it, participantId: it.participantId || l.participantId })))
+  const items = allItems
+    .filter((it) => WORK_KINDS.has(it.kind) || it.kind === 'blocked')
+    .filter((it) => truncatedAt === null || it.status === 'done' || (it.status === 'started' && it.start < truncatedAt))
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+
+  const needs = kitchenNeeds({ inventory, items, graphTasks, toolKept })
+  const layout = kitchenLayout(needs)
+  const fixtureById = Object.fromEntries(layout.fixtures.map((f) => [f.id, f]))
+
+  const start = items.length ? Math.min(...items.map((it) => it.start)) - 60_000 : plan.startTime
+  const lastEnd = items.length ? Math.max(...items.map((it) => Math.max(it.end, it.passiveUntil || 0))) : start
+  const end = truncatedAt !== null ? truncatedAt : lastEnd + 120_000
+
+  // ---- cooks ----
+  const cookIds = plan.lanes.map((l) => l.participantId)
+  const nameOf = (id) => (participants.find((p) => p.id === id) || {}).name || id
+  const door = (i) => ({ x: layout.width / 2 - (cookIds.length - 1) / 2 + i, y: layout.depth - 0.6 })
+  const cooks = cookIds.map((id, i) => ({ id, name: nameOf(id), color: COOK_COLOURS[i % COOK_COLOURS.length], segments: [] }))
+  const cookState = new Map(cooks.map((c, i) => [c.id, { cook: c, pos: door(i), fixtureId: null, spotKey: null, free: start, lastSpot: {} }]))
+
+  // ---- tools ----
+  const tools = {} // instanceId → { type, track: [{ t, at, state, cook? }] }
+  const typeOf = (instanceId) => String(instanceId).split('#')[0]
+  const keptFixture = (type) => {
+    const kind = KEPT_TO_FIXTURE[toolKept[type]] || 'cupboard'
+    return fixturesFor(layout, kind)[0].id
+  }
+  const tool = (instanceId) => {
+    if (!tools[instanceId]) {
+      const type = typeOf(instanceId)
+      tools[instanceId] = { type, track: [{ t: start, at: keptFixture(type), state: 'stored' }] }
+    }
+    return tools[instanceId]
+  }
+  const toolNow = (instanceId, t) => {
+    const tr = tool(instanceId).track
+    let i = tr.length - 1
+    while (i > 0 && tr[i].t > t) i--
+    return tr[i]
+  }
+  const move = (instanceId, t, at, state, cook = null) => {
+    const tr = tool(instanceId).track
+    // keep the track sorted even when cooks' items interleave
+    const entry = { t, at, state, ...(cook ? { cook } : {}) }
+    let i = tr.length
+    while (i > 0 && tr[i - 1].t > t) i--
+    tr.splice(i, 0, entry)
+  }
+
+  const cleanedInstance = (it) => {
+    const m = /^clean:(.+?#\d+)(?::|$)/.exec(it.uuid || '') || /\(([\w-]+#\d+)\)/.exec(it.instructions || '')
+    return m ? m[1] : null
+  }
+  // every event that touches a tool instance, to look ahead (is the next thing a wash?)
+  const toolEvents = {}
+  for (const it of items) {
+    const ids = it.kind === 'cleaning' ? [cleanedInstance(it)].filter(Boolean) : (it.tools || []).map((t) => t.instanceId)
+    for (const id of ids) (toolEvents[id] = toolEvents[id] || []).push(it)
+  }
+  const nextEvent = (instanceId, after) => (toolEvents[instanceId] || []).find((e) => e.start >= after)
+
+  // ---- spots ----
+  const occupancy = new Map() // spotKey → [[t0, t1, cookId]]
+  const spotKey = (fixtureId, i) => `${fixtureId}/${i}`
+  const isFree = (key, t0, t1, cookId) => (occupancy.get(key) || []).every(([a, b, c]) => c === cookId || b <= t0 || a >= t1)
+  const occupy = (key, t0, t1, cookId) => {
+    if (!occupancy.has(key)) occupancy.set(key, [])
+    occupancy.get(key).push([t0, t1, cookId])
+  }
+  const chooseSpot = (kind, cs, t0, t1) => {
+    const fixtures = fixturesFor(layout, kind).filter((f) => !f.on)
+    const candidates = fixtures.flatMap((f) => f.spots.map((s, i) => ({ fixtureId: f.id, key: spotKey(f.id, i), spot: s })))
+    const free = candidates.filter((c) => isFree(c.key, t0, t1, cs.cook.id))
+    const pool = free.length ? free : candidates
+    const last = cs.lastSpot[kind]
+    const same = pool.find((c) => c.key === cs.spotKey) || pool.find((c) => c.key === last)
+    if (same) return same
+    return pool.slice().sort((a, b) => distance(a.spot, cs.pos) - distance(b.spot, cs.pos))[0]
+  }
+
+  // ---- appliance slots ----
+  const slots = [] // { fixtureId, slot, t0, t1, timerEnd, label, dishId, tools, kind }
+  const slotFree = (fixtureId, slot, t0, t1) => slots.every((s) => s.fixtureId !== fixtureId || s.slot !== slot || s.kind !== 'food' || s.t1 <= t0 || s.t0 >= t1)
+  const takeSlot = (fixture, t0, t1) => {
+    for (let i = 0; i < Math.max(1, fixture.slots); i++) if (slotFree(fixture.id, i, t0, t1)) return i
+    return 0
+  }
+
+  const itemsByTask = new Map()
+  for (const it of items) {
+    if (!itemsByTask.has(it.taskId)) itemsByTask.set(it.taskId, [])
+    itemsByTask.get(it.taskId).push(it)
+  }
+  const appointmentEnd = (taskId) => {
+    const a = (itemsByTask.get(taskId) || []).find((x) => x.kind === 'appointment')
+    return a ? a.end : null
+  }
+
+  // ---- waits ----
+  const whoHas = (type, t) => {
+    for (const [id, rec] of Object.entries(tools)) {
+      if (rec.type !== type) continue
+      const st = [...rec.track].reverse().find((e) => e.t <= t)
+      if (st && st.cook && (st.state === 'in-use' || st.state === 'carried')) return nameOf(st.cook)
+    }
+    return null
+  }
+  const gapLabel = (it, from, to) => {
+    if (it.kind === 'appointment') return { type: 'wait', label: `timer: ${it.timer ? it.timer.title : it.title.replace(/^Finish: /, '')}` }
+    if (it.waitedFor) {
+      const w = it.waitedFor
+      const who = w.resource === 'tool' ? whoHas(w.type, from) : null
+      return { type: 'wait', label: `waiting for ${w.resource === 'appliance' ? 'the ' : ''}${w.type}${who ? ` (${who} has it)` : ''}` }
+    }
+    let blocker = null
+    let blockerEnd = -Infinity
+    for (const taskId of it.dependencies || []) {
+      for (const d of itemsByTask.get(taskId) || []) {
+        const e = Math.max(d.end, d.passiveUntil || 0)
+        if (e > blockerEnd) { blockerEnd = e; blocker = d }
+      }
+    }
+    if (blocker && blockerEnd > from + 10_000 && blockerEnd <= to + 30_000) {
+      if (blocker.passiveUntil && blocker.passiveUntil >= blocker.end && blocker.passiveUntil > from) return { type: 'wait', label: `waiting: ${blocker.title.toLowerCase()} (timer)` }
+      if (blocker.participantId !== it.participantId) return { type: 'wait', label: `waiting for ${nameOf(blocker.participantId)}: ${blocker.title.toLowerCase()}` }
+      return { type: 'wait', label: `waiting: ${blocker.title.toLowerCase()}` }
+    }
+    return { type: 'idle', label: to - from > 30_000 ? 'free' : '' }
+  }
+
+  const segKind = (it) => (it.kind === 'cleaning' ? 'clean' : it.kind === 'appointment' ? 'appointment' : 'work')
+  const legSeconds = (a, b) => (distance(a, b) < 0.05 ? 0 : distance(a, b) * WALK_SECONDS_PER_TILE + LEG_OVERHEAD_SECONDS)
+
+  for (const it of items) {
+    const cs = cookState.get(it.participantId)
+    if (!cs) continue
+    const segs = cs.cook.segments
+    const task = graphTasks[baseTaskId(it.taskId)] || {}
+
+    if (it.kind === 'blocked') {
+      const from = Math.max(cs.free, it.start)
+      if (cs.free < from) segs.push({ t0: cs.free, t1: from, type: 'idle', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: '', holding: [] })
+      const w = it.waitedFor
+      segs.push({ t0: from, t1: Math.max(from, it.end), type: 'wait', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: w ? `waiting for ${w.type}` : it.title, itemUuid: it.uuid, holding: [] })
+      cs.free = Math.max(from, it.end)
+      continue
+    }
+
+    const kind = STATION_TO_FIXTURE[(it.context && it.context.station) || 'counter'] || 'counter'
+    const dest = chooseSpot(kind, cs, it.start, it.end)
+    const destFixture = fixtureById[dest.fixtureId]
+
+    // tools this item moves: its own tools, plus what a set-up step gets out
+    const itemTools = it.kind === 'cleaning' ? [cleanedInstance(it)].filter(Boolean) : (it.tools || []).map((t) => t.instanceId)
+    const delivered = []
+    if (task.delivers) for (const d of task.delivers) for (let i = 1; i <= d.count; i++) delivered.push(`${d.type}#${i}`)
+    const moving = [...new Set([...itemTools, ...delivered])]
+
+    // waypoints: storage place for gathering, then wherever the tools are (not where we are going)
+    const stops = [] // { fixtureId, spot, dwell, label, pick: [instanceIds] }
+    const addStop = (fixtureId, dwell, label, pick = []) => {
+      if (fixtureId === dest.fixtureId) return
+      const ex = stops.find((s) => s.fixtureId === fixtureId)
+      if (ex) { ex.pick.push(...pick); ex.dwell = Math.max(ex.dwell, dwell); return }
+      const f = fixtureById[fixtureId]
+      stops.push({ fixtureId, spot: f.spots[0], dwell, label, pick: [...pick] })
+    }
+    const duration = it.end - it.start
+    if (task.storage) {
+      const f = fixturesFor(layout, STORAGE_TO_FIXTURE[task.storage] || task.storage)[0]
+      addStop(f.id, Math.max(5, (duration / 1000) * 0.5), it.title)
+    }
+    const carriedFromHere = []
+    for (const id of moving) {
+      const now = toolNow(id, Math.max(cs.free, it.start - 1))
+      if (now.state === 'in-use' && now.cook && now.cook !== it.participantId) continue // someone else holds it; it will free up
+      if (now.at === dest.fixtureId) continue
+      if (now.at === cs.fixtureId && cs.fixtureId) { carriedFromHere.push(id); continue }
+      addStop(now.at, FETCH_SECONDS, `getting ${typeOf(id)} from the ${(fixtureById[now.at] || {}).label || now.at}`.toLowerCase(), [id])
+    }
+    // nearest-neighbour order of the stops
+    const ordered = []
+    let cur = cs.pos
+    while (stops.length) {
+      stops.sort((a, b) => distance(a.spot, cur) - distance(b.spot, cur))
+      const s = stops.shift()
+      ordered.push(s)
+      cur = s.spot
+    }
+    const legs = []
+    cur = cs.pos
+    for (const s of ordered) {
+      legs.push({ type: 'walk', from: cur, to: s.spot, ms: legSeconds(cur, s.spot) * 1000, fixtureId: s.fixtureId })
+      legs.push({ type: 'fetch', from: s.spot, to: s.spot, ms: s.dwell * 1000, fixtureId: s.fixtureId, label: s.label, pick: s.pick })
+      cur = s.spot
+    }
+    legs.push({ type: 'walk', from: cur, to: dest.spot, ms: legSeconds(cur, dest.spot) * 1000, fixtureId: dest.fixtureId })
+    const walkMs = legs.filter((l) => l.type === 'walk').reduce((a, l) => a + l.ms, 0)
+    const totalMs = legs.reduce((a, l) => a + l.ms, 0)
+
+    // fit the travel: leave early by the walking time when free, keep at least part of the item for the work itself
+    const ts = Math.max(cs.free, it.start - walkMs)
+    const minWork = Math.min(duration, Math.max(5000, duration * 0.35))
+    const room = Math.max(0, it.end - minWork - ts)
+    const scale = totalMs > room && totalMs > 0 ? room / totalMs : 1
+
+    // gap before leaving
+    if (ts > cs.free) {
+      const g = gapLabel(it, cs.free, ts)
+      segs.push({ t0: cs.free, t1: ts, type: g.type, from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: g.label, itemUuid: it.uuid, holding: [] })
+    }
+    let t = ts
+    const holding = [...carriedFromHere]
+    for (const id of carriedFromHere) move(id, t, null, 'carried', it.participantId)
+    for (const leg of legs) {
+      const ms = leg.ms * scale
+      if (ms <= 0) continue
+      if (leg.type === 'walk') {
+        segs.push({ t0: t, t1: t + ms, type: 'walk', from: leg.from, to: leg.to, fixtureId: leg.fixtureId, label: it.title, itemUuid: it.uuid, holding: [...holding] })
+      } else {
+        segs.push({ t0: t, t1: t + ms, type: 'fetch', from: leg.from, to: leg.to, fixtureId: leg.fixtureId, label: leg.label, itemUuid: it.uuid, holding: [...holding] })
+        for (const id of leg.pick) { holding.push(id); move(id, t + ms, null, 'carried', it.participantId) }
+      }
+      t += ms
+    }
+    const arrive = Math.min(t, it.end)
+    const workTools = it.kind === 'cleaning' ? itemTools : (it.tools || []).map((x) => x.instanceId)
+    segs.push({ t0: arrive, t1: it.end, type: segKind(it), from: dest.spot, to: dest.spot, fixtureId: dest.fixtureId, label: it.title, itemUuid: it.uuid, holding: workTools })
+    occupy(dest.key, arrive, it.end, it.participantId)
+
+    // tool states at arrival and after the item
+    for (const id of delivered) if (!workTools.includes(id)) move(id, arrive, dest.fixtureId, 'out')
+    for (const id of holding) if (!workTools.includes(id) && !delivered.includes(id)) move(id, arrive, dest.fixtureId, 'out')
+    for (const id of workTools) move(id, arrive, dest.fixtureId, it.kind === 'cleaning' ? 'washing' : 'in-use', it.participantId)
+
+    const passiveEnd = it.passiveUntil && it.passiveUntil > it.end ? it.passiveUntil : null
+    const holds = passiveEnd && destFixture.slots > 0
+    let release = it.end
+    if (passiveEnd) {
+      const nexts = workTools.map((id) => nextEvent(id, it.end)).filter(Boolean).map((e) => e.start)
+      release = Math.max(passiveEnd, appointmentEnd(it.taskId) || 0, ...(nexts.length ? [Math.min(...nexts)] : []))
+    }
+    for (const id of workTools) {
+      if (it.kind === 'cleaning') { move(id, it.end, dest.fixtureId, 'clean'); continue }
+      if (holds) { move(id, it.end, dest.fixtureId, 'in-appliance'); continue }
+      if (passiveEnd) { move(id, it.end, dest.fixtureId, 'resting'); continue }
+      const nx = nextEvent(id, it.end)
+      if (nx && nx.kind === 'cleaning') {
+        const sink = fixturesFor(layout, 'sink')[0]
+        move(id, it.end, sink.id, 'dirty')
+      } else move(id, it.end, dest.fixtureId, 'out')
+    }
+
+    // appliance slots: hob burners, oven shelves, fridge shelves
+    const isPreheat = task.operation === 'preheat' || /^preheat/i.test(it.title)
+    if (isPreheat && destFixture.kind === 'oven') {
+      slots.push({ fixtureId: destFixture.id, slot: -1, t0: it.start, t1: passiveEnd || it.end, timerEnd: passiveEnd, label: `preheat ${(task.appliance && task.appliance.mode) || ''}`.trim(), dishId: it.dishId, tools: [], kind: 'preheat', mode: (task.appliance && task.appliance.mode) || null })
+    } else if (destFixture.slots > 0 && (holds || (kind === 'hob' && workTools.length))) {
+      const t0 = arrive
+      const t1 = holds ? release : it.end
+      const slot = takeSlot(destFixture, t0, t1)
+      slots.push({ fixtureId: destFixture.id, slot, t0, t1, timerEnd: passiveEnd, label: it.title, dishId: it.dishId, tools: workTools, kind: 'food', mode: (task.appliance && task.appliance.mode) || null })
+    }
+
+    cs.pos = dest.spot
+    cs.fixtureId = dest.fixtureId
+    cs.spotKey = dest.key
+    cs.lastSpot[kind] = dest.key
+    cs.free = it.end
+  }
+
+  // a preheated oven stays hot until the last food in it comes out
+  for (const p of slots.filter((s) => s.kind === 'preheat')) {
+    const later = slots.filter((s) => s.kind === 'food' && s.fixtureId === p.fixtureId && s.t0 >= p.t0).map((s) => s.t1)
+    if (later.length) p.t1 = Math.max(p.t1, ...later)
+  }
+
+  // close every lane
+  for (const cs of cookState.values()) {
+    const segs = cs.cook.segments
+    if (segs.length === 0 || segs[0].t0 > start) {
+      const first = segs.length ? segs[0].t0 : end
+      segs.unshift({ t0: start, t1: first, type: 'idle', from: segs.length ? segs[0].from : cs.pos, to: segs.length ? segs[0].from : cs.pos, fixtureId: null, label: 'not started', holding: [] })
+    }
+    if (cs.free < end) segs.push({ t0: cs.free, t1: end, type: 'done', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: truncatedAt !== null ? 'stopped' : 'all done', holding: [] })
+  }
+
+  // ---- progress ----
+  const work = items.filter((it) => WORK_KINDS.has(it.kind))
+  const doneTimes = work.map((it) => it.end).sort((a, b) => a - b)
+  const sessionDishes = (plan.dishes || []).map((d) => {
+    const own = work.filter((it) => it.dishId === d.dishId)
+    const allOwn = allItems.filter((it) => it.dishId === d.dishId && WORK_KINDS.has(it.kind))
+    const finished = truncatedAt === null || allOwn.every((it) => it.status === 'done')
+    const finish = own.length ? Math.max(...own.map((it) => it.end)) : null
+    return {
+      id: d.dishId,
+      title: d.title,
+      short: shortName(d.dishId, d.title),
+      serveTarget: d.serveTarget,
+      finish: finished ? finish : null,
+      total: allOwn.length,
+      doneTimes: own.map((it) => it.end).sort((a, b) => a - b),
+      eta: history.map((h) => ({ at: h.at, value: h.dishes[d.dishId] })).filter((h) => h.value),
+      firstStart: own.length ? Math.min(...own.map((it) => it.start)) : null,
+    }
+  })
+
+  const slimItems = items.map((it) => ({
+    uuid: it.uuid,
+    participantId: it.participantId,
+    kind: it.kind,
+    start: it.start,
+    end: it.end,
+    title: it.title,
+    instructions: it.instructions,
+    dishId: it.dishId,
+    station: it.context ? it.context.station : null,
+    tools: (it.tools || []).map((t) => t.instanceId),
+    passiveUntil: it.passiveUntil || null,
+    waitedFor: it.waitedFor || null,
+    units: it.units || null,
+  }))
+
+  return {
+    start,
+    end,
+    layout,
+    cooks,
+    items: slimItems,
+    tools,
+    slots,
+    dishes: sessionDishes,
+    doneTimes,
+    totalTasks: allItems.filter((it) => WORK_KINDS.has(it.kind)).length,
+    entries: entries.filter((e) => !truncatedAt || e.at <= truncatedAt),
+    truncatedAt,
+    reason,
+  }
+}
+
+/** A short dish name for tight places: 'tomato-soup' → 'Tomato soup' (titles can be long). */
+export function shortName(dishId, title) {
+  const fromId = String(dishId || '').replace(/-\d+$/, '').replace(/-/g, ' ')
+  const base = fromId || String(title || '')
+  return base.charAt(0).toUpperCase() + base.slice(1)
+}
+
+// ---- queries (used by the renderer every frame) ----
+
+function bisect(list, t, key = 't0') {
+  let lo = 0
+  let hi = list.length - 1
+  if (hi < 0 || t < list[0][key]) return -1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (list[mid][key] <= t) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
+/** Where a cook is at `t` and what they do: { x, y, type, label, itemUuid, holding, fixtureId, walking, dx, dy }. */
+export function cookAt(cook, t) {
+  const segs = cook.segments
+  const i = Math.max(0, bisect(segs, t))
+  const s = segs[i]
+  if (!s) return null
+  const span = s.t1 - s.t0
+  const f = span > 0 ? Math.min(1, Math.max(0, (t - s.t0) / span)) : 1
+  const x = s.from.x + (s.to.x - s.from.x) * f
+  const y = s.from.y + (s.to.y - s.from.y) * f
+  return { x, y, type: s.type, label: s.label, itemUuid: s.itemUuid || null, holding: s.holding || [], fixtureId: s.fixtureId, walking: s.type === 'walk', dx: s.to.x - s.from.x, dy: s.to.y - s.from.y, until: s.t1 }
+}
+
+/** Every tool instance's state at `t`: [{ id, type, at, state, cook }] (stored tools included). */
+export function toolsAt(scene, t) {
+  const out = []
+  for (const [id, rec] of Object.entries(scene.tools)) {
+    const i = bisect(rec.track, t, 't')
+    const e = rec.track[Math.max(0, i)]
+    out.push({ id, type: rec.type, at: e.at, state: e.state, cook: e.cook || null })
+  }
+  return out
+}
+
+/** Busy appliance slots at `t`. */
+export function slotsAt(scene, t) {
+  return scene.slots.filter((s) => s.t0 <= t && t < s.t1)
+}
+
+/** How many of the sorted numbers are ≤ t. */
+const countUpTo = (sorted, t) => {
+  let lo = 0
+  let hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (sorted[mid] <= t) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/** Progress at `t`: tasks done/remaining overall and per dish, with the estimate of the plan at that time. */
+export function progressAt(scene, t) {
+  const done = countUpTo(scene.doneTimes, t)
+  const dishes = scene.dishes.map((d) => {
+    const dDone = countUpTo(d.doneTimes, t)
+    const ready = d.finish !== null && t >= d.finish
+    const etaEntry = d.eta.length ? d.eta[Math.max(0, bisect(d.eta, t, 'at'))] : null
+    const eta = ready ? d.finish : etaEntry && etaEntry.at <= t ? etaEntry.value : d.eta.length ? d.eta[0].value : d.finish
+    const late = eta !== null && eta !== undefined ? Math.round((eta - d.serveTarget) / 1000) : null
+    return { id: d.id, title: d.title, short: d.short, serveTarget: d.serveTarget, done: dDone, total: d.total, ready, eta, late }
+  })
+  return { done, total: scene.totalTasks, remaining: scene.totalTasks - done, dishes }
+}

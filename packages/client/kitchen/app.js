@@ -1,0 +1,358 @@
+// Kitchen simulation page: an isometric view of a simulated cooking session next to its progress, with playback
+// controls. Self-contained: recipes, the operation catalogue and a few pre-computed sessions are embedded in the page;
+// other sessions are simulated in the browser with the bundled scheduler (deterministic for a given seed).
+
+import { runSession, progressAt, cookAt } from '../../scheduler/src/viz/index.js'
+import { createKitchen, DISH_COLOURS, shortTitle } from './iso.js'
+import { glyphSvg } from './glyphs.js'
+
+const data = JSON.parse(document.getElementById('kitchen-data').textContent)
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const pad = (n) => String(n).padStart(2, '0')
+const clock = (t, secs = true) => {
+  const d = new Date(t)
+  return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}${secs ? `:${pad(d.getUTCSeconds())}` : ''}`
+}
+const SPEEDS = [1, 10, 60, 300]
+const keyOf = (c) => `${c.recipes.join(',')}|${c.cooks}|${c.mise ? 1 : 0}|${c.seed}`
+
+const app = {
+  result: null,
+  scene: null,
+  kitchen: null,
+  t: 0,
+  playing: false,
+  speed: 60,
+  cache: new Map(data.presets.map((p) => [keyOf(p.config), p.result])),
+  lastUi: 0,
+  lastHash: 0,
+  snap: true,
+}
+
+// ---------- session selection ----------
+
+function parseHash() {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''))
+  if (!h.get('recipes')) return null
+  const known = new Set(data.recipeList.map((r) => r.id))
+  const recipes = h.get('recipes').split(',').filter((id) => known.has(id))
+  if (!recipes.length) return null
+  const cooks = Math.min(4, Math.max(1, Number(h.get('cooks')) || 2))
+  const seed = Math.max(1, Math.floor(Number(h.get('seed')) || 1))
+  return { config: { recipes, cooks, mise: h.get('mise') === '1', seed }, t: Number(h.get('t')) || 0, speed: Number(h.get('speed')) || null }
+}
+
+function writeHash(force = false) {
+  const now = performance.now()
+  if (!force && now - app.lastHash < 1000) return
+  app.lastHash = now
+  const c = app.result.config
+  const params = new URLSearchParams({ recipes: c.recipes.join(','), cooks: c.cooks, mise: c.mise ? 1 : 0, seed: c.seed, t: Math.round((app.t - app.scene.start) / 1000), speed: app.speed })
+  history.replaceState(null, '', `#${params.toString()}`)
+}
+
+function compute(config) {
+  const key = keyOf(config)
+  if (app.cache.has(key)) return app.cache.get(key)
+  const res = runSession({ recipes: data.recipes, operationsXml: data.operationsXml, DOMParser: window.DOMParser, config })
+  const slim = { config: res.config, scene: res.scene, status: res.status, error: res.error }
+  app.cache.set(key, slim)
+  return slim
+}
+
+function load(config, { t = null } = {}) {
+  const busy = $('busy')
+  busy.hidden = false
+  setTimeout(() => {
+    try {
+      const res = compute(config)
+      show(res, t)
+    } catch (e) {
+      $('form-error').textContent = `Could not simulate: ${e.message}`
+      $('session').showModal?.()
+    } finally {
+      busy.hidden = true
+    }
+  }, 30)
+}
+
+function show(res, tOffsetSeconds) {
+  app.result = res
+  app.scene = res.scene
+  app.kitchen = createKitchen($('kitchen'), app.scene)
+  app.t = tOffsetSeconds ? Math.min(app.scene.end, app.scene.start + tOffsetSeconds * 1000) : app.scene.start
+  app.snap = true
+  const slider = $('scrub')
+  slider.min = 0
+  slider.max = Math.round((app.scene.end - app.scene.start) / 1000)
+  const c = res.config
+  const titles = c.recipes.map((id) => (data.recipeList.find((r) => r.id === id) || { title: id }).title)
+  $('summary').textContent = `${titles.join(' + ')} · ${c.cooks} cook${c.cooks > 1 ? 's' : ''} · mise en place ${c.mise ? 'on' : 'off'} · seed ${c.seed}`
+  const banner = $('banner')
+  banner.hidden = !app.scene.truncatedAt
+  banner.textContent = app.scene.truncatedAt ? `${app.scene.reason} The view ends at ${clock(app.scene.truncatedAt, false)}; try another seed for a full session.` : ''
+  $('legend').innerHTML =
+    app.scene.dishes.map((d, i) => `<span><i style="background:${DISH_COLOURS[i % DISH_COLOURS.length]}"></i>${esc(d.title)}</span>`).join('') +
+    `<span><i style="background:#9e9e9e"></i>Mise en place</span><span><i style="background:#26a69a"></i>Cleaning</span><span><i style="background:#e53935"></i>Timer due</span>`
+  fillForm(c)
+  updateUi(true)
+  writeHash(true)
+}
+
+// ---------- form ----------
+
+function fillForm(c) {
+  $('recipes').innerHTML = data.recipeList
+    .map((r) => `<label class="check"><input type="checkbox" name="recipe" value="${esc(r.id)}" ${c.recipes.includes(r.id) ? 'checked' : ''}/> ${esc(r.title)}</label>`)
+    .join('')
+  for (const el of document.querySelectorAll('input[name=cooks]')) el.checked = Number(el.value) === c.cooks
+  $('mise').checked = !!c.mise
+  $('seed').value = c.seed
+  $('form-error').textContent = ''
+}
+
+function readForm() {
+  const recipes = [...document.querySelectorAll('input[name=recipe]:checked')].map((el) => el.value)
+  const cooks = Number((document.querySelector('input[name=cooks]:checked') || { value: 2 }).value)
+  return { recipes, cooks, mise: $('mise').checked, seed: Math.max(1, Math.floor(Number($('seed').value) || 1)) }
+}
+
+$('presets').innerHTML = data.presets.map((p, i) => `<button type="button" class="preset" data-i="${i}">${esc(p.label)}</button>`).join('')
+$('presets').addEventListener('click', (e) => {
+  const b = e.target.closest('.preset')
+  if (!b) return
+  const p = data.presets[Number(b.dataset.i)]
+  $('session').close()
+  load(p.config)
+})
+$('change').addEventListener('click', () => {
+  fillForm(app.result.config)
+  $('session').showModal()
+})
+$('dice').addEventListener('click', () => {
+  $('seed').value = 1 + Math.floor(Math.random() * 999)
+})
+$('cancel').addEventListener('click', () => $('session').close())
+$('session-form').addEventListener('submit', (e) => {
+  e.preventDefault()
+  const cfg = readForm()
+  if (!cfg.recipes.length) {
+    $('form-error').textContent = 'Pick at least one recipe.'
+    return
+  }
+  $('session').close()
+  app.playing = false
+  load(cfg)
+})
+
+// ---------- playback ----------
+
+function setPlaying(p) {
+  app.playing = p
+  if (p && app.t >= app.scene.end) app.t = app.scene.start
+  $('play').setAttribute('aria-label', p ? 'Pause' : 'Play')
+  $('play').innerHTML = p ? '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M6 5h4v14H6zM14 5h4v14h-4z" fill="currentColor"/></svg>' : '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>'
+}
+$('play').addEventListener('click', () => setPlaying(!app.playing))
+$('speeds').innerHTML = SPEEDS.map((s) => `<button type="button" data-s="${s}">${s}×</button>`).join('')
+$('speeds').addEventListener('click', (e) => {
+  const b = e.target.closest('button')
+  if (!b) return
+  app.speed = Number(b.dataset.s)
+  updateUi(true)
+})
+$('scrub').addEventListener('input', (e) => {
+  app.t = app.scene.start + Number(e.target.value) * 1000
+  app.snap = true
+  updateUi(true)
+})
+$('back').addEventListener('click', () => seek(app.t - 5 * 60000))
+$('fwd').addEventListener('click', () => seek(app.t + 5 * 60000))
+function seek(t) {
+  app.t = Math.max(app.scene.start, Math.min(app.scene.end, t))
+  app.snap = true
+  updateUi(true)
+}
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('dialog')) return
+  if (e.key === ' ') { e.preventDefault(); setPlaying(!app.playing) }
+  if (e.key === 'ArrowRight') seek(app.t + 60000)
+  if (e.key === 'ArrowLeft') seek(app.t - 60000)
+})
+
+// lanes: tap or drag to seek
+const lanes = $('lanes')
+let dragging = false
+const laneSeek = (e) => {
+  const r = lanes.getBoundingClientRect()
+  const x = e.clientX - r.left
+  const { x0, w } = laneGeom(r.width)
+  seek(app.scene.start + ((x - x0) / w) * (app.scene.end - app.scene.start))
+}
+lanes.addEventListener('pointerdown', (e) => { dragging = true; lanes.setPointerCapture(e.pointerId); laneSeek(e) })
+lanes.addEventListener('pointermove', (e) => { if (dragging) laneSeek(e) })
+lanes.addEventListener('pointerup', () => { dragging = false })
+lanes.addEventListener('pointercancel', () => { dragging = false })
+
+// ---------- progress UI ----------
+
+const LABEL_W = 40
+const laneGeom = (width) => ({ x0: LABEL_W, w: Math.max(10, width - LABEL_W - 6) })
+
+function drawLanes() {
+  const scene = app.scene
+  const wrap = $('lanes-wrap')
+  const width = wrap.clientWidth
+  const rowH = 20
+  const axisH = 16
+  const height = scene.cooks.length * rowH + axisH + 4
+  const dpr = window.devicePixelRatio || 1
+  if (lanes.width !== Math.round(width * dpr) || lanes.height !== Math.round(height * dpr)) {
+    lanes.width = Math.round(width * dpr)
+    lanes.height = Math.round(height * dpr)
+    lanes.style.height = `${height}px`
+  }
+  const g = lanes.getContext('2d')
+  g.setTransform(dpr, 0, 0, dpr, 0, 0)
+  g.clearRect(0, 0, width, height)
+  const { x0, w } = laneGeom(width)
+  const span = scene.end - scene.start
+  const X = (t) => x0 + ((t - scene.start) / span) * w
+  const dishIdx = Object.fromEntries(scene.dishes.map((d, i) => [d.id, i]))
+  const css = getComputedStyle(document.documentElement)
+  const ink = css.getPropertyValue('--ink').trim() || '#222'
+  const muted = css.getPropertyValue('--muted').trim() || '#777'
+  const line = css.getPropertyValue('--line').trim() || '#ddd'
+  // axis ticks
+  const step = span > 4 * 3600e3 ? 3600e3 : span > 90 * 60e3 ? 30 * 60e3 : 15 * 60e3
+  g.font = '10px system-ui, sans-serif'
+  g.textAlign = 'center'
+  for (let t = Math.ceil(scene.start / step) * step; t <= scene.end; t += step) {
+    g.fillStyle = line
+    g.fillRect(X(t), 0, 1, height - axisH)
+    g.fillStyle = muted
+    g.fillText(clock(t, false), Math.min(width - 14, Math.max(x0 + 14, X(t))), height - 4)
+  }
+  scene.cooks.forEach((c, r) => {
+    const y = r * rowH + 3
+    g.fillStyle = c.color
+    g.fillRect(2, y + 3, 4, rowH - 8)
+    g.fillStyle = ink
+    g.textAlign = 'left'
+    g.fillText(c.name, 9, y + rowH / 2 + 3)
+    for (const it of scene.items) {
+      if (it.participantId !== c.id) continue
+      const future = it.start > app.t
+      g.globalAlpha = future ? 0.35 : 1
+      let col = it.kind === 'cleaning' ? '#26a69a' : it.kind === 'appointment' ? '#e53935' : it.dishId && dishIdx[it.dishId] !== undefined ? DISH_COLOURS[dishIdx[it.dishId] % DISH_COLOURS.length] : '#9e9e9e'
+      if (it.kind === 'blocked') col = '#bdbdbd'
+      const a = X(it.start)
+      const b = Math.max(a + 1.2, X(it.end))
+      g.fillStyle = col
+      g.fillRect(a, y + 2, b - a, rowH - 6)
+      if (it.passiveUntil && it.passiveUntil > it.end) {
+        g.fillRect(b, y + rowH / 2 - 1, Math.max(0, X(it.passiveUntil) - b), 2)
+      }
+    }
+    g.globalAlpha = 1
+  })
+  const nx = X(app.t)
+  g.fillStyle = '#e53935'
+  g.fillRect(nx - 1, 0, 2, height - axisH)
+}
+
+function statusOf(late) {
+  if (late === null || late === undefined) return { cls: '', text: '' }
+  const m = Math.round(late / 60)
+  if (late <= 60) return { cls: 'ok', text: late < -60 ? `${-m} min early` : 'on time' }
+  if (late <= 300) return { cls: 'warn', text: `+${m} min (within 5)` }
+  return { cls: 'late', text: `late +${m} min` }
+}
+
+function updateUi(force = false) {
+  const now = performance.now()
+  if (!force && now - app.lastUi < 120) return
+  app.lastUi = now
+  const scene = app.scene
+  const t = app.t
+  $('clock').textContent = clock(t)
+  $('tnow').textContent = clock(t, false)
+  $('scrub').value = Math.round((t - scene.start) / 1000)
+  $('scrub').style.setProperty('--p', `${((t - scene.start) / (scene.end - scene.start)) * 100}%`)
+  for (const b of $('speeds').children) b.classList.toggle('on', Number(b.dataset.s) === app.speed)
+  const pr = progressAt(scene, t)
+  $('counts').innerHTML = `<b>${pr.done}</b> done · <b>${pr.remaining}</b> to go <span class="muted">of ${pr.total} tasks</span>`
+  $('dishes').innerHTML = pr.dishes
+    .map((d, i) => {
+      const s = statusOf(d.late)
+      const pct = d.total ? Math.round((d.done / d.total) * 100) : 0
+      const when = d.ready ? `ready ${clock(d.eta, false)}` : d.eta ? `ETA ${clock(d.eta, false)}` : ''
+      return `<div class="dish"><div class="dish-head"><i style="background:${DISH_COLOURS[i % DISH_COLOURS.length]}"></i><b>${esc(d.title)}</b><span class="serve">serve ${clock(d.serveTarget, false)}</span></div>
+        <div class="bar"><div style="width:${pct}%;background:${DISH_COLOURS[i % DISH_COLOURS.length]}"></div></div>
+        <div class="dish-foot"><span>${d.done}/${d.total} tasks${d.ready ? ' ✓' : ''}</span><span>${when} <em class="${s.cls}">${s.text}</em></span></div></div>`
+    })
+    .join('')
+  $('mini').innerHTML =
+    `<span><b>${pr.done}</b>/${pr.total}</span>` +
+    pr.dishes
+      .map((d, i) => {
+        const s = statusOf(d.late)
+        return `<span class="mini-dish"><i style="background:${DISH_COLOURS[i % DISH_COLOURS.length]}"></i>${esc(d.short)} <em class="${s.cls}">${d.ready ? '✓' : ''}${s.text.replace(' (within 5)', '')}</em></span>`
+      })
+      .join('')
+  // cooks
+  $('cooks').innerHTML = scene.cooks
+    .map((c) => {
+      const st = cookAt(c, t)
+      const it = st.itemUuid ? scene.items.find((x) => x.uuid === st.itemUuid) : null
+      const next = scene.items.find((x) => x.participantId === c.id && x.start > t && x.uuid !== st.itemUuid && x.kind !== 'blocked')
+      const verb = { walk: 'Walking', fetch: 'Fetching', work: 'Working', clean: 'Washing up', appointment: 'Timer!', wait: 'Waiting', idle: 'Free', done: 'Done' }[st.type] || st.type
+      const doing = st.type === 'walk' ? `to: ${shortTitle(st.label)}` : st.type === 'idle' ? (st.label && st.label !== 'free' ? st.label : '') : st.label
+      const dish = it && it.dishId ? scene.dishes.find((d) => d.id === it.dishId) : null
+      const toolsShown = st.type === 'walk' || st.type === 'fetch' ? st.holding : it && ['work', 'clean', 'appointment'].includes(st.type) ? it.tools : []
+      const chips = toolsShown.map((id) => `<span class="chip">${glyphSvg(id.split('#')[0])}${esc(id)}</span>`).join('')
+      return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
+        <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
+        ${chips ? `<div class="chips">${chips}</div>` : ''}
+        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))}</div>` : ''}</div>`
+    })
+    .join('')
+  // log
+  const entries = scene.entries.filter((e) => e.at <= t && !/ starts: | done: /.test(e.text)).slice(-4).reverse()
+  $('log').innerHTML = entries.length ? entries.map((e) => `<li class="${/^INTERRUPT/.test(e.text) ? 'int' : /^replan/.test(e.text) ? 'rep' : ''}"><time>${clock(e.at, false)}</time> ${esc(e.text)}</li>`).join('') : '<li class="muted">Nothing unusual yet.</li>'
+  drawLanes()
+  if (!app.playing) writeHash()
+}
+
+// ---------- loop ----------
+
+let last = performance.now()
+function frame(now) {
+  const dt = Math.min(100, now - last)
+  last = now
+  if (app.scene) {
+    if (app.playing) {
+      app.t += dt * app.speed
+      if (app.t >= app.scene.end) {
+        app.t = app.scene.end
+        setPlaying(false)
+      }
+      writeHash()
+    }
+    app.kitchen.render(app.t, { snap: app.snap, realNow: now, dtReal: dt })
+    app.snap = false
+    updateUi()
+  }
+  requestAnimationFrame(frame)
+}
+
+window.addEventListener('resize', () => app.scene && updateUi(true))
+
+const fromHash = parseHash()
+if (fromHash && fromHash.speed && SPEEDS.includes(fromHash.speed)) app.speed = fromHash.speed
+setPlaying(false)
+if (fromHash) load(fromHash.config, { t: fromHash.t })
+else show(data.presets[0].result, 0)
+requestAnimationFrame(frame)
+window.__kitchen = app

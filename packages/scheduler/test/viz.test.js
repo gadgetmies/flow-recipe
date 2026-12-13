@@ -1,0 +1,167 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DOMParser } from '@xmldom/xmldom'
+import { defaultInventory } from '../src/inventory.js'
+import { buildScene, cookAt, kitchenLayout, kitchenNeeds, progressAt, runSession, slotsAt, toolsAt, WALK_SECONDS_PER_TILE } from '../src/viz/index.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const dir = path.resolve(here, '../../server/src/recipes')
+const read = (id) => fs.readFileSync(path.join(dir, `${id}.xml`), 'utf8')
+const T0 = Date.UTC(2026, 9, 11, 17, 0, 0)
+const min = (n) => T0 + n * 60_000
+
+const item = (over) => ({
+  kind: 'work',
+  status: 'done',
+  dishId: 'soup',
+  tools: [],
+  dependencies: [],
+  inputsFrom: [],
+  outputsTo: [],
+  passiveUntil: null,
+  waitedFor: null,
+  ...over,
+  taskId: over.taskId || over.uuid,
+  context: { station: over.station || 'counter' },
+})
+
+function tinyPlan() {
+  return {
+    startTime: min(0),
+    dishes: [{ dishId: 'soup', title: 'Soup', serveTarget: min(30) }],
+    lanes: [
+      {
+        participantId: 'a',
+        items: [
+          item({ uuid: 'chop', title: 'Chop', start: min(1), end: min(5), tools: [{ type: 'knife', instanceId: 'knife#1' }, { type: 'pot', instanceId: 'pot#1' }] }),
+          item({ uuid: 'boil', title: 'Boil', station: 'hob', start: min(6), end: min(7), passiveUntil: min(20), tools: [{ type: 'pot', instanceId: 'pot#1' }] }),
+          item({ uuid: 'clean:knife#1:1', kind: 'cleaning', dishId: null, title: 'Wash knife', station: 'sink', start: min(8), end: min(9) }),
+          item({ uuid: 'serve', title: 'Serve', station: 'hob', start: min(21), end: min(22), dependencies: ['boil'], tools: [{ type: 'pot', instanceId: 'pot#1' }] }),
+        ],
+      },
+      { participantId: 'b', items: [item({ uuid: 'stir', title: 'Stir', station: 'hob', start: min(8), end: min(10), dependencies: ['chop'], tools: [{ type: 'spoon', instanceId: 'spoon#1' }] })] },
+    ],
+  }
+}
+
+test('layout: every station and storage place the session uses gets a fixture, nothing overlaps', () => {
+  const needs = kitchenNeeds({
+    inventory: defaultInventory(),
+    items: [{ context: { station: 'bar' }, tools: [], taskId: 'x' }, { context: { station: 'oven' }, tools: [], taskId: 'mise:gather-spice-rack' }],
+    graphTasks: { 'mise:gather-spice-rack': { storage: 'spice-rack' } },
+  })
+  const layout = kitchenLayout(needs)
+  const kinds = new Set(layout.fixtures.map((f) => f.kind))
+  for (const k of ['counter', 'hob', 'oven', 'sink', 'fridge', 'freezer', 'cupboard', 'spice-rack', 'bar', 'fruit-bowl', 'microwave']) assert.ok(kinds.has(k), k)
+  assert.equal(layout.fixtures.filter((f) => f.kind === 'counter').length, 2) // inventory: counter × 2
+  const tiles = new Set()
+  for (const f of layout.fixtures.filter((x) => !x.on)) {
+    for (let x = f.x; x < f.x + f.w; x++) for (let y = f.y; y < f.y + f.d; y++) {
+      assert.ok(!tiles.has(`${x},${y}`), `${f.id} overlaps at ${x},${y}`)
+      tiles.add(`${x},${y}`)
+    }
+  }
+  for (const f of layout.fixtures) for (const s of f.spots) {
+    assert.ok(!tiles.has(`${Math.floor(s.x)},${Math.floor(s.y)}`), `${f.id} spot is inside a fixture`)
+    assert.ok(s.x > 0 && s.x < layout.width && s.y > 0 && s.y < layout.depth)
+  }
+  // no bar without drinks
+  const plain = kitchenLayout(kitchenNeeds({ inventory: defaultInventory(), items: [{ context: { station: 'counter' }, tools: [], taskId: 'y' }] }))
+  assert.ok(!plain.fixtures.some((f) => f.kind === 'bar'))
+})
+
+test('scene: cooks walk to the station before the item and stand there while working', () => {
+  const scene = buildScene({ plan: tinyPlan(), participants: [{ id: 'a', name: 'Ada' }, { id: 'b', name: 'Bea' }], inventory: defaultInventory() })
+  const ada = scene.cooks.find((c) => c.id === 'a')
+  // contiguous segments
+  for (let i = 1; i < ada.segments.length; i++) assert.equal(ada.segments[i].t0, ada.segments[i - 1].t1)
+  const hob = scene.layout.fixtures.find((f) => f.kind === 'hob')
+  // while boiling Ada stands at a hob spot
+  const atBoil = cookAt(ada, min(6.9))
+  assert.equal(atBoil.type, 'work')
+  assert.equal(atBoil.fixtureId, hob.id)
+  assert.ok(hob.spots.some((s) => s.x === atBoil.x && s.y === atBoil.y))
+  // she walked there (from the counter) just before, taking visible time proportional to the distance
+  const walk = ada.segments.find((s) => s.type === 'walk' && s.itemUuid === 'boil')
+  assert.ok(walk)
+  assert.ok(walk.t1 <= min(6) + 1)
+  const tiles = Math.hypot(walk.to.x - walk.from.x, walk.to.y - walk.from.y)
+  assert.ok(walk.t1 - walk.t0 >= tiles * WALK_SECONDS_PER_TILE * 1000 - 1)
+  const mid = cookAt(ada, (walk.t0 + walk.t1) / 2)
+  assert.equal(mid.type, 'walk')
+  assert.ok(Math.abs(mid.x - (walk.from.x + walk.to.x) / 2) < 1e-9)
+  assert.deepEqual(mid.holding, ['pot#1']) // the pot travels with the food
+  // the knife and the pot were fetched from where they are kept before chopping
+  assert.ok(ada.segments.some((s) => s.type === 'fetch' && s.itemUuid === 'chop'))
+  // waiting for the timer before serving
+  const wait = cookAt(ada, min(15))
+  assert.equal(wait.type, 'wait')
+  assert.match(wait.label, /boil/)
+})
+
+test('scene: tools, dirty pile, appliance slots and progress over time', () => {
+  const scene = buildScene({ plan: tinyPlan(), participants: [{ id: 'a', name: 'Ada' }, { id: 'b', name: 'Bea' }], inventory: defaultInventory() })
+  const tool = (t, id) => toolsAt(scene, t).find((x) => x.id === id)
+  assert.equal(tool(min(0), 'knife#1').state, 'stored')
+  assert.equal(tool(min(3), 'knife#1').state, 'in-use')
+  const sink = scene.layout.fixtures.find((f) => f.kind === 'sink')
+  assert.deepEqual([tool(min(5.5), 'knife#1').state, tool(min(5.5), 'knife#1').at], ['dirty', sink.id]) // waits by the sink
+  assert.equal(tool(min(8.5), 'knife#1').state, 'washing')
+  assert.equal(tool(min(12), 'pot#1').state, 'in-appliance')
+  const busy = slotsAt(scene, min(12))
+  assert.equal(busy.length, 1)
+  assert.equal(busy[0].timerEnd, min(20))
+  assert.ok(busy[0].tools.includes('pot#1'))
+  // Bea uses another burner spot while Ada's pot boils (no two cooks on one spot)
+  const bea = scene.cooks.find((c) => c.id === 'b')
+  const a = cookAt(scene.cooks[0], min(9.5))
+  const b = cookAt(bea, min(9.5))
+  assert.ok(a.x !== b.x || a.y !== b.y)
+  const p0 = progressAt(scene, min(0))
+  const p1 = progressAt(scene, min(23))
+  assert.deepEqual([p0.done, p0.total], [0, 5])
+  assert.deepEqual([p1.done, p1.remaining], [5, 0])
+  assert.equal(p1.dishes[0].ready, true)
+  assert.equal(p1.dishes[0].late, (min(22) - min(30)) / 1000)
+})
+
+test('scene: a truncated simulation drops what did not happen', () => {
+  const plan = tinyPlan()
+  plan.lanes[0].items[3].status = 'planned'
+  const scene = buildScene({ plan, participants: [], inventory: defaultInventory(), truncatedAt: min(12), reason: 'stalled' })
+  assert.equal(scene.end, min(12))
+  assert.ok(!scene.items.some((it) => it.uuid === 'serve'))
+  assert.equal(scene.dishes[0].finish, null)
+})
+
+test('runSession: a real session is deterministic and every cook is somewhere sensible all the time', () => {
+  const recipes = { 'tomato-soup': read('tomato-soup'), sandwich: read('sandwich') }
+  const cfg = { recipes: ['tomato-soup', 'sandwich'], cooks: 3, mise: true, seed: 4 }
+  const a = runSession({ recipes, operationsXml: read('operations'), DOMParser, config: cfg })
+  const b = runSession({ recipes, operationsXml: read('operations'), DOMParser, config: cfg })
+  assert.equal(a.status, 'ok')
+  assert.deepEqual(JSON.parse(JSON.stringify(a.scene)), JSON.parse(JSON.stringify(b.scene)))
+  const { scene } = a
+  assert.equal(scene.cooks.length, 3)
+  for (const c of scene.cooks) {
+    assert.equal(c.segments[0].t0, scene.start)
+    assert.equal(c.segments[c.segments.length - 1].t1, scene.end)
+    for (let i = 1; i < c.segments.length; i++) assert.ok(Math.abs(c.segments[i].t0 - c.segments[i - 1].t1) < 1, `${c.name} segment ${i}`)
+    for (let t = scene.start; t < scene.end; t += 20_000) {
+      const p = cookAt(c, t)
+      assert.ok(p.x > 0 && p.x < scene.layout.width && p.y > 0 && p.y < scene.layout.depth, `${c.name} at ${p.x},${p.y}`)
+    }
+  }
+  // every item happens at a fixture of its station
+  for (const it of scene.items.filter((x) => x.kind !== 'blocked')) {
+    const c = scene.cooks.find((x) => x.id === it.participantId)
+    const at = cookAt(c, it.end - 1)
+    assert.ok(['work', 'clean', 'appointment'].includes(at.type), `${it.title}: ${at.type}`)
+  }
+  const done = progressAt(scene, scene.end)
+  assert.equal(done.remaining, 0)
+  assert.ok(done.dishes.every((d) => d.ready))
+})
