@@ -145,7 +145,8 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
   }
   const counter = inventory.stations?.find((s) => s.type === 'counter') ?? null
   // measuring steps: the instrument and container the kitchen offers, and the text that names them (graph/measuring.js)
-  const measuring = planMeasuring(recipe, tasks, inventory)
+  const prefs = { units: policy.units ?? 'grams' }
+  const measuring = planMeasuring(recipe, tasks, inventory, prefs)
 
   // --- pass 1: operation, quantities, durations, tools, appliance, own carrier ---
   const records = new Map()
@@ -178,6 +179,9 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         count: inInventory ? toolCount(inventory, type) : 1,
       })
     }
+    // a measuring tool the recipe names gives way to the one the planner chose (graph/measuring.js)
+    const dropped = new Set(measuring.get(task.id)?.drop ?? [])
+    if (dropped.size) for (let i = tools.length - 1; i >= 0; i--) if (dropped.has(tools[i].type)) tools.splice(i, 1)
     for (const t of measuring.get(task.id)?.add ?? []) {
       tools.push({ ...t, capacity: toolCapacity(inventory, t.type), count: toolCount(inventory, t.type) })
     }
@@ -286,7 +290,7 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     const batches = Number.isFinite(cap) && cap < units ? Math.ceil(units / cap) : 1
     const ranges = batchRanges(units, cap, batches)
     const qi = q.tasks[task.id]
-    const baseText = measuring.get(task.id)?.text ?? renderInstructions(task, recipe, catalogue, tasks)
+    const baseText = renderInstructions(task, recipe, catalogue, tasks, { prefs, measuring: measuring.get(task.id)?.context ?? null })
     const word = batchWord(record)
 
     for (let b = 0; b < batches; b++) {
@@ -345,6 +349,11 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     if (edgeKeys.has(key)) return
     edgeKeys.add(key)
     graph.edges.push(edge)
+  }
+  // measuring steps that share a container go in recipe order, each told what is in it already (graph/measuring.js)
+  for (const [id, m] of measuring) {
+    const a = records.get(m.after)?.instances, b = records.get(id)?.instances
+    if (m.after && a?.length && b?.length) addEdge({ from: a[a.length - 1].instance.id, to: b[0].instance.id, kind: 'fs', lag: 0, ffLag: 0, hold: null, unitStream: null })
   }
   for (const task of tasks) {
     const cons = records.get(task.id)

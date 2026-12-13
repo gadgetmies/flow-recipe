@@ -106,9 +106,10 @@ test('tool set-up: one trip per place the tools are kept by default, delivering 
   assert.ok(!byStation.tasks['mise:set-up:oven'])
   const byPlace = run(['buns', 'negroni'], 2, { miseEnPlace: true }).graph
   // the bar tools are kept apart from the kitchen utensils: one trip to the bar drawer delivers to the counter (the
-  // jigger, for measuring) and to the bar
+  // jigger, for measuring by volume) and to the bar
   assert.doesNotMatch(byPlace.tasks['mise:get-out:drawer'].instructions, /bar spoon|strainer|jigger/)
-  assert.match(byPlace.tasks['mise:get-out:bar-drawer'].instructions, /jigger to the counter; .*bar spoon.* to the bar/)
+  const metric = run(['buns', 'negroni'], 2, { miseEnPlace: true, units: 'metric' }).graph
+  assert.match(metric.tasks['mise:get-out:bar-drawer'].instructions, /jigger to the counter; .*bar spoon.* to the bar/)
   // every tool-using task still waits for the step that brings its tools
   for (const t of Object.values(byPlace.tasks).filter((x) => x.kind === 'work' && x.tools?.length && !x.setUp)) {
     assert.ok(byPlace.edges.some((e) => e.to === t.id && e.kind === 'fs' && byPlace.tasks[e.from]?.setUp), `${t.id} has no set-up`)
@@ -136,9 +137,9 @@ test('only one person at a storage place at a time: station set-ups that share t
       assert.ok(!(a.s < b.e - 1 && b.s < a.e - 1), `${setUpBy}: ${a.id} and ${b.id} both at ${a.place}`)
     }
   }
-  // by station, the counter (the jigger) and the bar (bar spoon, strainer) both need the bar drawer; by tool there is
-  // one bar-drawer trip
-  const station = run(['buns', 'negroni'], 2, { miseEnPlace: true, setUpBy: 'station' }).graph
+  // by station, the counter (the jigger, measuring by volume) and the bar (bar spoon, strainer) both need the bar
+  // drawer; by tool there is one bar-drawer trip
+  const station = run(['buns', 'negroni'], 2, { miseEnPlace: true, setUpBy: 'station', units: 'metric' }).graph
   const drawerUsers = Object.values(station.tasks).filter((t) => t.access?.some((x) => x.place === 'bar-drawer'))
   assert.ok(drawerUsers.length >= 2, drawerUsers.map((t) => t.id).join())
   const tool = run(['buns', 'negroni'], 2, { miseEnPlace: true }).graph

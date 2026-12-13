@@ -26,6 +26,10 @@ export const DEFAULT_POLICY = Object.freeze({
   gatherLeadSeconds: 900,
   gatherSplit: 'auto',
   setUpBy: 'auto',
+  // Cold ingredients go back to the fridge or freezer at most this long after their last use (mise en place).
+  putBackSeconds: 60,
+  // Amounts in instructions (spec §3.10): 'grams' (weigh everything that has a known density), 'metric', 'imperial'.
+  units: 'grams',
   minAppointmentPassiveSeconds: 180,
   leadSeconds: 30,
   preheatMarginSeconds: 120, // an oven (or other preheated appliance) is planned hot this long before its first use (spec §5.5)
