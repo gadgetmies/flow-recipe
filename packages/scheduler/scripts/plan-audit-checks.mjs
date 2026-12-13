@@ -56,7 +56,7 @@ function index({ plan, graph, session, phase }) {
 const CHECKS = []
 const check = (id, fn) => CHECKS.push({ id, fn })
 // checks of the text and the task list: the same for a draft and for every simulated run of it
-const STATIC = new Set(['TEXT_MULTI', 'TEXT_UNTIL', 'TEXT_ODD', 'TEXT_TITLE', 'NO_PUT_BACK', 'NO_SWITCH_OFF', 'NO_PUT_AWAY', 'TOOL_NOT_LISTED'])
+const STATIC = new Set(['PUT_BACK_USED', 'STATION_TEXT', 'DURATION', 'TEXT_MULTI', 'TEXT_UNTIL', 'TEXT_ODD', 'TEXT_TITLE', 'NO_PUT_BACK', 'NO_SWITCH_OFF', 'NO_PUT_AWAY', 'TOOL_NOT_LISTED'])
 
 // ---------------------------------------------------------------------------------------------------------------
 // Instruction text
@@ -68,7 +68,7 @@ check('TEXT_MULTI', (x, out) => {
   for (const it of x.items) {
     if (it.kind === 'blocked' || it.kind === 'check' || seen.has(it.taskId)) continue
     const text = it.instructions || ''
-    const m = text.match(/\bthen\b|; |\bput back\b|\bmeanwhile\b|\bafterwards\b|\band (then )?leave\b|\bonce (it|they)\b|\. [A-Z][a-z]+ (it|them|the)\b/)
+    const m = text.match(/\bthen\b|; |\bput back\b|\bmeanwhile\b|\bafterwards\b|\band (then )?leave\b|\bonce\b|\. [A-Z][a-z]+ (it|them|the)\b/)
     if (m) { seen.add(it.taskId); out(`${it.taskId}: “${text}” (${m[0].trim()})`, { task: it.taskId }) }
   }
 })
@@ -98,6 +98,10 @@ const ODD = [
   [/^Check on [a-z-]+$/, 'check names the operation, not the food'],
   [/\b(a) [aeiou]/, '"a" before a vowel'],
   [/ {2,}| ,| \./, 'spacing'],
+  [/\b(two|three|four|five|six|eight|twelve|\d+|each of the|all the) (of the )?((?!of\b)[a-z-]+ ){0,3}(sheet|thigh|bun|slice|piece|ramekin|spoon|scallop|gougère|potato|half)\b(?!s)/, 'singular after a number'],
+  [/\b(Take|Put) (baking )?(oven[- ]ready|baking) /, 'output name used as the object'],
+  [/^Plan on\b|^Count (two|three|\d+) /, 'a step that only plans or counts'],
+  [/\bwarm(ed)? (serving |dinner |dessert |side )?(plate|bowl)/, 'a warm plate or bowl that no step warms'],
 ]
 check('TEXT_ODD', (x, out) => {
   const seen = new Set()
@@ -201,7 +205,7 @@ check('FETCH_MISMATCH', (x, out) => {
 })
 
 // Consumables and aids the text names but no step fetches and the task does not list.
-const NAMED_AIDS = [[/parchment|baking paper/i, 'parchment-paper'], [/kitchen paper|paper towel/i, 'kitchen-paper'], [/cling film|plastic wrap/i, 'cling-film'], [/\bfoil\b/i, 'foil'], [/\btowel\b/i, 'towel'], [/\blid\b|\bcover(ed)?\b/i, 'cover'], [/\bice\b/i, null], [/\bwater\b/i, 'water'], [/\boven (glove|mitt)s?\b/i, 'oven-gloves'], [/\bsieve\b/i, 'sieve'], [/\bcolander\b/i, 'colander'], [/\bladle\b/i, 'ladle'], [/\btongs\b/i, 'tongs'], [/\bwhisk\b/i, 'whisk'], [/\bspatula\b/i, 'spatula'], [/\bgrater\b/i, 'grater'], [/\bpeeler\b/i, 'peeler'], [/piping bag/i, 'piping-bag'], [/\bfork\b/i, 'fork'], [/\btimer\b/i, null], [/\b(wooden )?spoon\b/i, 'spoon'], [/\bknife\b/i, 'knife'], [/\bblender\b/i, 'blender'], [/\bbrush\b/i, 'pastry-brush']]
+const NAMED_AIDS = [[/parchment|baking paper/i, 'parchment-paper'], [/kitchen paper|paper towel/i, 'kitchen-paper'], [/cling film|plastic wrap/i, 'cling-film'], [/\bfoil\b/i, 'foil'], [/\btowel\b/i, 'towel'], [/\blid\b/i, 'cover'], [/\b(pieces|portions|balls) of \d+ ?g\b/i, 'kitchen-scale'], [/\bice\b/i, null], [/\bwater\b/i, 'water'], [/\boven (glove|mitt)s?\b/i, 'oven-gloves'], [/\bsieve\b/i, 'sieve'], [/\bcolander\b/i, 'colander'], [/\bladle\b/i, 'ladle'], [/\btongs\b/i, 'tongs'], [/\bwhisk\b/i, 'whisk'], [/\bspatula\b/i, 'spatula'], [/\bgrater\b/i, 'grater'], [/\bpeeler\b/i, 'peeler'], [/piping bag/i, 'piping-bag'], [/\bfork\b/i, 'fork'], [/\btimer\b/i, null], [/\b(wooden )?spoon\b/i, 'spoon'], [/\bknife\b/i, 'knife'], [/\bblender\b/i, 'blender'], [/\bbrush\b/i, 'pastry-brush']]
 check('TOOL_NOT_LISTED', (x, out) => {
   const seen = new Set()
   for (const it of x.items) {
@@ -216,6 +220,60 @@ check('TOOL_NOT_LISTED', (x, out) => {
   }
 })
 
+const USES_UP = new Set(['slice', 'split', 'peel', 'trim', 'pat-dry', 'fill', 'strain', 'rinse'])
+
+// Put back something that is used up or cut up (a peeled orange, the one large ice cube that is now in the drink).
+// The data cannot tell a packet from a whole item, so this lists ingredients no step measures from: used directly.
+check('PUT_BACK_USED', (x, out) => {
+  const ingredients = new Map() // `${dish}|${ref}` → name
+  for (const d of x.session.dishes) for (const i of d.recipe?.ingredients || []) ingredients.set(`${d.id}|${i.id}`, i.name || i.id)
+  for (const pb of Object.values(x.graph.tasks).filter((t) => t.putBack)) {
+    const users = (x.pred.get(pb.id) || []).filter((e) => e.from !== pb.takenOutBy).map((e) => x.graph.tasks[e.from]).filter(Boolean)
+    const direct = new Map()
+    const listed = ((pb.instructions || '').match(/^Put the (.*) back /)?.[1] || '').split(/, (?=[a-zA-Z])| and /).map((s) => s.trim())
+    for (const u of users) for (const inp of u.inputs || []) {
+      const name = ingredients.get(`${u.dishId}|${inp.ref}`)
+      if (!name || !listed.includes(name)) continue
+      if (!direct.has(name)) direct.set(name, [])
+      direct.get(name).push(u)
+    }
+    for (const [name, list] of direct) {
+      // steps that use a whole item up or cut it up; a pinch from a jar or a knob from a packet leaves something to return
+      if (list.some((u) => !USES_UP.has(u.operation))) continue
+      out(`${pb.id}: “${pb.instructions.length > 90 ? pb.instructions.slice(0, 90) + '…' : pb.instructions}” but ${name} is used whole by ${list.map((u) => `${u.id} (${u.operation})`).join(', ')}`, { task: pb.id, ingredient: name, operation: list[0].operation })
+    }
+  }
+})
+
+// The text names one place, the step is planned at another (a microwave step at the hob).
+check('STATION_TEXT', (x, out) => {
+  const seen = new Set()
+  const places = [[/\bmicrowave\b/i, 'microwave'], [/\b(in|into|out of) the (oven)\b/i, 'oven'], [/\b(in|into|out of) the (fridge|freezer)\b/i, 'fridge'], [/\bunder (cold |running |the )+(water|tap)\b|\bin the sink\b/i, 'sink'], [/\bon the hob\b|\bover (a )?(low|medium|high) heat\b/i, 'hob']]
+  for (const it of x.items) {
+    const t = x.graph.tasks[it.taskId]
+    if (!WORK.has(it.kind) || !t?.dishId || seen.has(baseOf(it.taskId))) continue
+    for (const [re, place] of places) {
+      const st = it.context?.station
+      if (re.test(it.instructions || '') && st && st !== place && !(place === 'fridge' && st === 'freezer')) { seen.add(baseOf(it.taskId)); out(`${baseOf(it.taskId)} is planned at the ${st}; the text says ${place}: “${it.instructions}”`, { task: baseOf(it.taskId), station: st, place }) }
+    }
+  }
+})
+
+// A planned length that does not fit the text.
+check('DURATION', (x, out) => {
+  const seen = new Set()
+  for (const it of x.items) {
+    const t = x.graph.tasks[it.taskId]
+    if (it.kind !== 'work' || !t?.dishId || seen.has(baseOf(it.taskId)) || x.actual) continue
+    const dur = (it.end - it.start) / 1000
+    const text = it.instructions || ''
+    const n = it.units ? it.units.to - it.units.from + 1 : t.units || 1
+    if (dur < 45 && !t.passive && /\buntil\b|at a time|\bknead|in steps|\bwhisk|\bbeat\b|\bfold\b/i.test(text) && t.operation !== 'measure') { seen.add(baseOf(it.taskId)); out(`short: ${it.taskId} is planned for ${dur} s: “${text}”`, { task: baseOf(it.taskId), kind: 'short', seconds: dur }) }
+    else if (dur / n < 5 && n >= 4 && !t.passive) { seen.add(baseOf(it.taskId)); out(`short: ${it.taskId}: ${n} units in ${dur} s (${Math.round(dur / n * 10) / 10} s each): “${text}”`, { task: baseOf(it.taskId), kind: 'short', seconds: dur }) }
+    else if (dur > 420 && n <= 2 && t.attention === 'attended' && !t.passive && !/knead|whisk|stir|reduce|simmer/i.test(text)) { seen.add(baseOf(it.taskId)); out(`long: ${it.taskId} is planned for ${mins(dur * 1000)} of hands-on time: “${text}”`, { task: baseOf(it.taskId), kind: 'long', seconds: dur }) }
+  }
+})
+
 // ---------------------------------------------------------------------------------------------------------------
 // Containers
 // ---------------------------------------------------------------------------------------------------------------
@@ -227,7 +285,7 @@ const isContainer = (x, type) => { const t = x.inv.get(type); return !!t && !t.m
  * carries the container on or names no container of its own, until a step empties it (returns it, or moves the food
  * into another container) or, at the end of a dish, until the serve.
  */
-function holdOf(x, taskId, type, dishServe) {
+function holdOf(x, taskId, type, dishServe, instanceId) {
   const chain = new Set([taskId])
   let until = x.span(taskId)?.passiveEnd ?? 0
   let reason = 'emptied'
@@ -241,9 +299,12 @@ function holdOf(x, taskId, type, dishServe) {
       if (!sp || chain.has(s.id)) continue
       chain.add(s.id)
       const lists = (s.tools || []).some((k) => k.type === type)
+      // a later step that names the type but holds another instance works on another batch: not our container
+      if (lists && instanceId && !(x.byTask.get(s.id) || []).some((i) => (i.tools || []).some((k) => k.instanceId === instanceId))) { chain.delete(s.id); continue }
       const returns = (s.returnsTools || []).includes(type)
-      const ownContainer = (s.tools || []).some((k) => k.type !== type && k.mode === 'reserved' && isContainer(x, k.type))
-      if (returns || (!lists && ownContainer)) { until = Math.max(until, sp.end); continue } // emptied by this step
+      const ownContainer = (s.tools || []).some((k) => k.type !== type && isContainer(x, k.type))
+      const poursFrom = lists && ownContainer && (s.tools || []).find((k) => k.type === type)?.mode !== 'reserved'
+      if (returns || poursFrom || (!lists && ownContainer)) { until = Math.max(until, sp.end); continue } // emptied by this step
       until = Math.max(until, sp.passiveEnd)
       walk(s.id, depth + 1) // carried on, or the step names no container: the food is still in it
     }
@@ -268,13 +329,23 @@ check('CONTAINER', (x, out) => {
       if (!spec || spec.mode !== 'reserved' || !isContainer(x, tool.type) || (task.returnsTools || []).includes(tool.type)) continue
       const dish = x.dishOf.get(task.dishId)
       const serve = dish ? Math.max(dish.serveTarget, dish.plannedServe || 0) : x.plan.endTime
-      const hold = holdOf(x, it.taskId, tool.type, serve)
+      const hold = holdOf(x, it.taskId, tool.type, serve, tool.instanceId)
       const from = x.E(it)
+      for (const e of x.succ.get(it.taskId) || []) {
+        const s = x.graph.tasks[e.to]
+        if (e.kind === 'maxlag' || !s || !(s.tools || []).some((k) => k.type === tool.type) || (s.batch?.index ?? 0) !== (task.batch?.index ?? 0)) continue
+        const theirs = new Set((x.byTask.get(s.id) || []).flatMap((i) => (i.tools || []).filter((k) => k.type === tool.type).map((k) => k.instanceId)))
+        const mine = new Set((x.byTask.get(it.taskId) || []).flatMap((i) => (i.tools || []).filter((k) => k.type === tool.type).map((k) => k.instanceId)))
+        if (theirs.size && ![...theirs].some((i) => mine.has(i)) && !seen.has(`wrong|${it.taskId}|${s.id}`)) { seen.add(`wrong|${it.taskId}|${s.id}`); out(`wrong one: ${it.taskId} puts its result in ${[...mine].join(', ')}; the next step ${s.id} takes ${[...theirs].join(', ')}`, { kind: 'wrong-instance', task: it.taskId, other: s.id }) }
+      }
       for (const other of uses.get(tool.instanceId) || []) {
         if (other.uuid === it.uuid || hold.chain.has(other.taskId)) continue
         const os = x.S(other)
         if (os < from - 1000 || os >= hold.until - 1000) continue
-        const key = `${tool.instanceId}|${other.uuid}`
+        const ot0 = x.graph.tasks[other.taskId]
+        const sib = ot0 && baseOf(other.taskId) === baseOf(it.taskId)
+        if (sib && (task.tools || []).filter((k) => k.mode === 'reserved' && isContainer(x, k.type)).length > 1) continue // the food may be in the step's other container
+        const key = `${tool.instanceId}|${hold.until}|${other.kind === 'cleaning' ? 'w' : 'u'}`
         if (seen.has(key)) continue
         seen.add(key)
         const what = `${tool.instanceId} holds the result of ${it.taskId} from ${clock(from)} until ${hold.reason === 'served' ? 'the serve at' : 'it is emptied at'} ${clock(hold.until)}`
@@ -373,14 +444,19 @@ check('AGE_AT_SERVE', (x, out) => {
       memo.set(id, r)
       return r
     }
-    let worst = null
+    // the dish's last heat step is the one that ends last; of its batches (sheets, pan-loads) the oldest counts
+    const groups = new Map()
     for (const t of tasks) {
       if (heatAfter(t.id)) continue
       const sp = x.span(t.id)
       if (!sp) continue
-      const age = d.serveTarget - sp.passiveEnd
-      if (!worst || age > worst.age) worst = { age, task: t.id, at: sp.passiveEnd }
+      const g = groups.get(baseOf(t.id)) || { last: 0, first: Infinity, task: t.id }
+      if (sp.passiveEnd < g.first) { g.first = sp.passiveEnd; g.task = t.id }
+      g.last = Math.max(g.last, sp.passiveEnd)
+      groups.set(baseOf(t.id), g)
     }
+    const main = [...groups.values()].sort((a, b) => b.last - a.last)[0]
+    const worst = main ? { age: d.serveTarget - main.first, task: main.task, at: main.first } : null
     const hold = gd.hold ?? 600
     if (worst && worst.age > (hold + LIMITS.holdToleranceSeconds) * 1000) out(`${d.dishId}: off the heat at ${clock(worst.at)} (${worst.task}), served ${clock(d.serveTarget)}: ${mins(worst.age)} old, hold ${hold / 60} min`, { dish: d.dishId, ageSeconds: worst.age / 1000, hold })
   }
@@ -425,14 +501,15 @@ check('LONG_WAIT', (x, out) => {
   const held = new Set(x.graph.edges.filter((e) => e.kind === 'maxlag').map((e) => `${e.from}>${e.to}`))
   const seen = new Set()
   for (const e of x.graph.edges) {
-    if (e.kind !== 'fs' || held.has(`${e.from}>${e.to}`)) continue
+    if ((e.kind !== 'fs' && e.kind !== 'stream') || held.has(`${e.from}>${e.to}`)) continue
     const from = x.graph.tasks[e.from], to = x.graph.tasks[e.to]
-    if (!from?.dishId || !to || to.kind === 'sink' || to.putBack || from.operation === 'preheat-oven') continue
-    if (from.operation === 'measure' && !Number.isFinite(from.hold ?? Infinity)) continue // shelf-stable measuring ahead is the point of mise en place
+    if (!from?.dishId || !to || to.kind === 'sink' || to.putBack || ['preheat-oven', 'line', 'grease', 'dust'].includes(from.operation)) continue
     const a = x.span(e.from), b = x.span(e.to)
     if (!a || !b) continue
     const gap = b.start - a.passiveEnd
-    if (gap > LIMITS.longWaitSeconds * 1000 && !seen.has(baseOf(e.from))) { seen.add(baseOf(e.from)); out(`${e.from} (${from.operation}) ends ${clock(a.passiveEnd)}, used by ${e.to} at ${clock(b.start)}: waits ${mins(gap)}, no hold declared`, { from: e.from, to: e.to, gapSeconds: gap / 1000, operation: from.operation }) }
+    // shelf-stable measuring ahead is the point of mise en place: listed only beyond an hour and a half, as 'measured'
+    if (from.operation === 'measure' && gap <= 90 * 60000) continue
+    if (gap > LIMITS.longWaitSeconds * 1000 && !seen.has(baseOf(e.from))) { seen.add(baseOf(e.from)); out(`${e.from} (${from.operation}) ends ${clock(a.passiveEnd)}, used by ${e.to} at ${clock(b.start)}: waits ${mins(gap)}, no hold declared`, { from: e.from, to: e.to, gapSeconds: gap / 1000, operation: from.operation, kind: from.operation === 'measure' ? 'measured' : 'prepared' }) }
   }
 })
 
@@ -461,6 +538,19 @@ check('OVEN', (x, out) => {
       if (r.sp.start - ready > LIMITS.foodWaitsSeconds * 1000) out(`food waits: ${r.t.id} ready ${clock(ready)}, goes in ${clock(r.sp.start)} (${mins(r.sp.start - ready)}); oven hot ${clock(sp.passiveEnd)}`, { kind: 'food-waits', task: r.t.id, waitSeconds: (r.sp.start - ready) / 1000 })
     }
   }
+  // one oven door: two cooks at it at the same moment
+  const atOven = x.items.filter((it) => WORK.has(it.kind) && it.context?.station === 'oven' && x.graph.tasks[it.taskId]?.operation !== 'preheat-oven').sort((a, b) => x.S(a) - x.S(b))
+  for (let i = 0; i < atOven.length; i++) for (let j = i + 1; j < atOven.length; j++) {
+    const a = atOven[i], b = atOven[j]
+    if (x.S(b) >= x.E(a) - 1000) break
+    if (a.participantId !== b.participantId) out(`door: ${a.who} ${a.taskId} ${clock(x.S(a))}–${clock(x.E(a))} and ${b.who} ${b.taskId} ${clock(x.S(b))}–${clock(x.E(b))} are at the oven at once`, { kind: 'door' })
+  }
+  // the door is opened during a bake whose text says not to open it
+  for (const a of atOven) {
+    if (!/without opening/i.test(a.instructions || '') || !a.passiveUntil) continue
+    const b = atOven.find((o) => o.uuid !== a.uuid && x.S(o) > x.E(a) && x.S(o) < x.P(a) - 60000)
+    if (b) out(`door opened: ${a.taskId} bakes ${clock(x.E(a))}–${clock(x.P(a))} “without opening the door”; ${b.who} opens it at ${clock(x.S(b))} for ${b.taskId}`, { kind: 'door-opened' })
+  }
   // two temperatures or more sheets than shelves at once
   const occ = []
   for (const r of ins) {
@@ -485,7 +575,7 @@ check('OVEN', (x, out) => {
 
 check('HOB', (x, out) => {
   const slots = (x.session.inventory?.appliances || []).find((a) => a.type === 'hob')?.slots ?? 4
-  const on = x.items.filter((it) => WORK.has(it.kind) && it.context?.station === 'hob' && x.graph.tasks[it.taskId]?.dishId).map((it) => ({ it, from: x.S(it), to: x.P(it), vessel: (it.tools || []).find((t) => ['pot', 'pan', 'casserole', 'saucepan'].includes(t.type))?.instanceId }))
+  const on = x.items.filter((it) => WORK.has(it.kind) && it.context?.station === 'hob' && x.graph.tasks[it.taskId]?.dishId && !String(it.uuid).endsWith('@done')).map((it) => ({ it, from: x.S(it), to: x.P(it), vessel: (it.tools || []).find((t) => ['pot', 'pan', 'casserole', 'saucepan'].includes(t.type))?.instanceId }))
   const events = [...new Set(on.map((o) => o.from))].sort()
   let worst = 0, when = 0
   for (const t of events) {
@@ -528,6 +618,33 @@ check('TRIPS', (x, out) => {
   }
 })
 
+// The same ingredient is taken out again while an earlier trip's is still out; how many trips a place gets in all.
+check('TRIPS_REPEAT', (x, out) => {
+  const names = (t) => ((t.instructions || '').match(/^Take (.*) out of the/)?.[1] || '').split(/, | and /).map((s) => s.trim()).filter(Boolean)
+  const trips = Object.values(x.graph.tasks).filter((t) => t.gather && (t.storage === 'fridge' || t.storage === 'freezer')).map((g) => ({ g, sp: x.span(g.id), back: x.span(`mise:put-back:${g.id.replace('mise:gather-', '')}`) })).filter((r) => r.sp).sort((a, b) => a.sp.start - b.sp.start)
+  for (let i = 0; i < trips.length; i++) for (let j = i + 1; j < trips.length; j++) {
+    const a = trips[i], b = trips[j]
+    if (!a.back || b.sp.start >= a.back.start) continue
+    const both = names(a.g).filter((n) => names(b.g).some((m) => m === n || m.endsWith(` ${n}`) || n.endsWith(` ${m}`)))
+    if (both.length) out(`${both.join(', ')}: taken out by ${a.g.id} at ${clock(a.sp.start)} (back ${clock(a.back.start)}) and again by ${b.g.id} at ${clock(b.sp.start)}`, { items: both })
+  }
+  const byPlace = new Map()
+  for (const r of trips) byPlace.set(r.g.storage, (byPlace.get(r.g.storage) || 0) + 1)
+  for (const [place, n] of byPlace) if (n >= 4) out(`${n} trips to the ${place} to take things out, and ${n} to put them back`, { place, trips: n, kind: 'count' })
+})
+
+// A step divided between cooks: the pieces run in order and each piece names the tools.
+check('CHUNKS', (x, out) => {
+  for (const [taskId, list] of x.byTask) {
+    const parts = list.filter((it) => it.units).sort((a, b) => a.units.from - b.units.from)
+    if (parts.length < 2 || new Set(parts.map((p) => p.participantId)).size < 2) continue
+    const t = x.graph.tasks[taskId]
+    for (let i = 1; i < parts.length; i++) if (x.S(parts[i]) < x.S(parts[i - 1]) - 1000) out(`order: ${taskId} units ${parts[i].units.from}–${parts[i].units.to} (${parts[i].who} ${clock(x.S(parts[i]))}) start before units ${parts[i - 1].units.from}–${parts[i - 1].units.to} (${parts[i - 1].who} ${clock(x.S(parts[i - 1]))})`, { task: taskId, kind: 'order' })
+    const bare = parts.filter((p) => !(p.tools || []).length)
+    if ((t?.tools || []).length && bare.length && bare.length < parts.length) out(`tools: ${taskId} is split between ${[...new Set(parts.map((p) => p.who))].join(' and ')}; ${bare.map((p) => p.who).join(', ')}'s part lists no tools, the other lists {${parts.find((p) => (p.tools || []).length).tools.map((k) => k.instanceId).join(', ')}}`, { task: taskId, kind: 'tools' })
+  }
+})
+
 // Walking: A → B → A between stations within a few minutes, on short steps.
 check('PING_PONG', (x, out) => {
   let n = 0, example = null
@@ -549,13 +666,13 @@ check('IDLE_WAIT', (x, out) => {
     for (let i = 1; i < list.length; i++) {
       const it = list[i], prev = list[i - 1], task = x.graph.tasks[it.taskId]
       if (it.kind !== 'work' || !task?.dishId) continue
-      const deps = (x.pred.get(it.taskId) || []).filter((e) => e.kind !== 'maxlag').map((e) => ({ e, sp: x.span(e.from), t: x.graph.tasks[e.from] })).filter((d) => d.sp)
+      const deps = (x.pred.get(it.taskId) || []).filter((e) => e.kind !== 'maxlag').map((e) => ({ e, sp: x.span(e.from), t: x.graph.tasks[e.from] })).filter((d) => d.sp && d.t?.dishId)
       if (!deps.length) continue
       const ready = Math.max(x.E(prev), ...deps.map((d) => d.sp.passiveEnd))
       const idle = x.S(it) - ready
       // only when hot food is what waits: the producer is a heat step
       const hot = deps.find((d) => isHeat(d.t) && x.S(it) - d.sp.passiveEnd > LIMITS.idleSeconds * 1000)
-      if (idle > LIMITS.idleSeconds * 1000 && hot) out(`${it.who} is free from ${clock(ready)}; ${it.taskId} starts ${clock(x.S(it))} (${mins(idle)}), while the result of ${hot.t.id} waits since ${clock(hot.sp.passiveEnd)}`, { task: it.taskId, idleSeconds: idle / 1000 })
+      if (idle > 120000 && hot) out(`${it.who} is free from ${clock(ready)}; ${it.taskId} starts ${clock(x.S(it))} (${mins(idle)}), while the result of ${hot.t.id} waits since ${clock(hot.sp.passiveEnd)}`, { task: it.taskId, idleSeconds: idle / 1000 })
     }
   }
 })
