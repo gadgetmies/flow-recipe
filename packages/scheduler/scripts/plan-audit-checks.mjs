@@ -375,7 +375,15 @@ check('NO_CONTAINER', (x, out) => {
     if (!holds) out(`${it.taskId}: “${it.instructions}” {${(it.tools || []).map((t) => t.instanceId).join(', ')}}: nothing to hold the amount`, { task: it.taskId })
     else if (odd.length) out(`${it.taskId}: measured with/into ${odd.join(', ')}: “${it.instructions}”`, { task: it.taskId, odd })
   }
-  // any other step whose output is used later by a step that is not next, and that names no tool at all
+  // a step that empties a container and names none of its own: its result has nothing to be in
+  for (const [taskId] of x.byTask) {
+    const t = x.graph.tasks[taskId]
+    if (!t?.dishId || !(t.returnsTools || []).some((ty) => isContainer(x, ty)) || (t.tools || []).some((k) => isContainer(x, k.type))) continue
+    const later = (x.succ.get(taskId) || []).filter((e) => e.kind === 'fs').map((e) => x.graph.tasks[e.to]).filter((n) => n && n.kind !== 'sink' && !n.putBack)
+    if (!later.length || seen.has(baseOf(taskId))) continue
+    seen.add(baseOf(taskId))
+    out(`${taskId} empties the ${t.returnsTools.join(', ')} and names no container; its result is used by ${later[0].id}: “${t.instructions}”`, { task: taskId, kind: 'result' })
+  }
 })
 
 // A step lists as many instances as it handles units of the thing it is counted in (4 sheets lined → 4 sheets).
@@ -560,9 +568,9 @@ check('OVEN', (x, out) => {
   }
   const slots = (x.session.inventory?.appliances || []).find((a) => a.type === 'oven')?.slots ?? 2
   for (const a of occ) {
-    const together = occ.filter((b) => b.from < a.to - 1000 && a.from < b.to - 1000)
-    if (together.length > slots && together[0].id === a.id) out(`full: ${together.length} things in an oven with ${slots} shelves at ${clock(a.from)} (${together.map((b) => b.id).join(', ')})`, { kind: 'full' })
-    for (const b of together) if (a.id < b.id && a.mode != null && b.mode != null && String(a.mode) !== String(b.mode)) out(`two temperatures: ${a.id} (${JSON.stringify(a.mode)}) and ${b.id} (${JSON.stringify(b.mode)}) at ${clock(Math.max(a.from, b.from))}`, { kind: 'modes' })
+    const together = occ.filter((b) => b.from <= a.from && a.from < b.to - 1000) // in the oven at the moment `a` goes in
+    if (together.length > slots) out(`full: ${together.length} things in an oven with ${slots} shelves at ${clock(a.from)} (${together.map((b) => b.id).join(', ')})`, { kind: 'full' })
+    for (const b of together) if (a.id !== b.id && a.mode != null && b.mode != null && String(a.mode) !== String(b.mode)) out(`two temperatures: ${a.id} (${JSON.stringify(a.mode)}) and ${b.id} (${JSON.stringify(b.mode)}) at ${clock(Math.max(a.from, b.from))}`, { kind: 'modes' })
   }
   // hot and empty between two uses (another dish, or a later round), with nobody told to switch it off
   const sorted = occ.slice().sort((a, b) => a.from - b.from)
@@ -704,6 +712,7 @@ check('DIAG_BROKEN', (x, out) => {
   for (const d of [...(x.graph.diagnostics || []), ...(x.plan.diagnostics || [])]) if (['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(d.code)) out(`${d.code}: ${d.message}`, { code: d.code })
 })
 check('DIAG_FALSE_ALARM', (x, out) => {
+  if (x.actual) return // SIM_DIAG reports these for a run, with the time they first appear
   const onTime = x.plan.dishes.every((d) => !d.late)
   if (!onTime) return
   for (const d of x.plan.diagnostics || []) if (/^(CRITICAL_PATH|REPAIR_|SPREAD|START_EARLIER|LATE|NEEDS_HELPER)/.test(d.code)) out(`${d.code} on a plan with every dish on time: ${d.message}`, { code: d.code })
@@ -712,6 +721,28 @@ check('DIAG_OTHER', (x, out) => {
   for (const d of [...(x.graph.diagnostics || []), ...(x.plan.diagnostics || [])]) if (!['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(d.code) && !/^(CRITICAL_PATH|REPAIR_|SPREAD|START_EARLIER)/.test(d.code)) out(`${d.code}: ${d.message}`, { code: d.code })
   for (const it of x.items) if (it.kind === 'blocked' && x.E(it) - x.S(it) > 60000) out(`BLOCKED: ${it.who} ${clock(x.S(it))}–${clock(x.E(it))} ${it.instructions}`, { code: 'BLOCKED' })
 })
+// A cook waits for a tool while an instance of it is in no step and holds nothing.
+check('BLOCKED_FREE', (x, out) => {
+  for (const b of x.items) {
+    if (b.kind !== 'blocked' || b.waitedFor?.resource !== 'tool' || x.E(b) - x.S(b) < 30000) continue
+    const type = b.waitedFor.type
+    const count = x.inv.get(type)?.count ?? 1
+    const busy = new Set()
+    for (const it of x.items) for (const k of it.tools || []) {
+      if (k.type !== type) continue
+      const task = x.graph.tasks[it.taskId]
+      let until = x.P(it)
+      if (task?.dishId && (task.tools || []).some((q) => q.type === type && q.mode === 'reserved') && !(task.returnsTools || []).includes(type)) {
+        const dish = x.dishOf.get(task.dishId)
+        until = Math.max(until, holdOf(x, it.taskId, type, dish ? dish.serveTarget : x.plan.endTime, k.instanceId).until)
+      }
+      if (x.S(it) < x.E(b) - 1000 && until > x.S(b) + 1000) busy.add(k.instanceId)
+    }
+    for (const it of x.items) { const m = /^clean:(.+?)#\d+:\d+$/.exec(it.taskId); if (m && m[1] === type && x.S(it) < x.E(b) && x.E(it) > x.S(b)) busy.add(it.taskId.split(':')[1]) }
+    if (busy.size < count) out(`${b.who} waits ${clock(x.S(b))}–${clock(x.E(b))} for a ${type}; ${count - busy.size} of ${count} is in no step and holds nothing then (${b.instructions})`, { type, task: b.taskId })
+  }
+})
+
 check('LATE', (x, out) => {
   if (x.actual) return
   for (const d of x.plan.dishes) if (d.late) out(`${d.dishId} planned ${clock(d.plannedServe)} for ${clock(d.serveTarget)} (late ${d.late})`, { dish: d.dishId })
@@ -745,7 +776,7 @@ check('SIM_DIAG', (x, out, ctx) => {
   for (const d of ctx.run.simDiagnostics || []) if (!first.has(d.code)) first.set(d.code, d)
   for (const [code, d] of first) {
     if (['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(code)) out(`${code} first at ${clock(d.at)}: ${d.message}`, { code })
-    else if (/^(CRITICAL_PATH|REPAIR_|SPREAD|START_EARLIER|NEEDS_HELPER)/.test(code)) {
+    else if (/^(CRITICAL_PATH|REPAIR_|SPREAD|START_EARLIER|NEEDS_HELPER|LATE)/.test(code)) {
       const worst = Math.max(0, ...Object.values(ctx.run.simMetrics?.lateness || {}).map((v) => v || 0))
       if (worst <= LIMITS.lateSeconds) out(`false alarm: ${code} first at ${clock(d.at)} (${mins(d.at - ctx.run.simStart)} in); the run ends with every dish within ${LIMITS.lateSeconds} s: ${d.message}`, { code, falseAlarm: true })
     }
