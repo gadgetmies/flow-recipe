@@ -348,7 +348,7 @@ export function createKitchen(container, scene) {
         for (const tl of here.filter((x) => x.state === 'washing')) {
           const p = topAt(f, 0.47, 0.5)
           s += glyph(tl.type, p[0], p[1], 0.9)
-          s += `<g class="bubbles"><circle cx="${p[0] - 8}" cy="${p[1] - 14}" r="3.5"/><circle cx="${p[0] + 6}" cy="${p[1] - 20}" r="2.5"/><circle cx="${p[0] + 1}" cy="${p[1] - 26}" r="2"/></g>`
+          s += `<g class="suds"><circle cx="${p[0] - 8}" cy="${p[1] - 14}" r="3.5"/><circle cx="${p[0] + 6}" cy="${p[1] - 20}" r="2.5"/><circle cx="${p[0] + 1}" cy="${p[1] - 26}" r="2"/></g>`
         }
       }
       trayContent.set(f.id, here.filter((x) => x.state !== 'washing'))

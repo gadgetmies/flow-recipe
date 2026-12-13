@@ -316,8 +316,12 @@ function updateUi(force = false) {
         if (!x) return ''
         const sz = small ? 14 : 16
         const tools = x.kind === 'cleaning' ? [] : x.tools
+        const fetches = (x.fetches || []).filter((id) => !tools.includes(id))
         const parts = [
           ...tools.map((id) => `<span class="chip" title="${esc(id)} (tool)">${glyphSvg(id.split('#')[0], sz)}${esc(id)}</span>`),
+          ...(fetches.length ? [`<span class="chip-arrow">gets out:</span>`] : []),
+          ...fetches.map((id) => `<span class="chip" title="${esc(id)} (tool to get out for the station)">${glyphSvg(id.split('#')[0], sz)}${esc(id)}</span>`),
+          ...(x.uses.length && /^(Gather|Take out of)/.test(x.title) ? [`<span class="chip-arrow">gathers:</span>`] : []),
           ...x.uses.map((m) => `<span class="chip">${materialIcon(m, sz)}${esc(m.name)}</span>`),
           ...(x.makes.length ? [`<span class="chip-arrow">→</span>`, ...x.makes.map((m) => `<span class="chip made">${materialIcon(m, sz)}${esc(m.name)}</span>`)] : []),
         ]

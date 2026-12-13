@@ -278,7 +278,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     const arrive = Math.min(t, it.end)
     const workTools = it.kind === 'cleaning' ? itemTools : (it.tools || []).map((x) => x.instanceId)
     const uses = [...mats.ins.map((m) => ({ kind: m.kind, name: m.name })), ...(task.storage ? mats.gathered.map((g) => ({ kind: g.kind, name: g.name })) : [])]
-    segs.push({ t0: arrive, t1: it.end, type: segKind(it), from: dest.spot, to: dest.spot, fixtureId: dest.fixtureId, label: it.title, itemUuid: it.uuid, holding: workTools, uses, makes: mats.outs.map((m) => ({ kind: m.kind, name: m.name })) })
+    segs.push({ t0: arrive, t1: it.end, type: segKind(it), from: dest.spot, to: dest.spot, fixtureId: dest.fixtureId, label: it.title, itemUuid: it.uuid, holding: workTools.length ? workTools : delivered, uses, makes: mats.outs.map((m) => ({ kind: m.kind, name: m.name })) })
     itemFixture.set(it.uuid, dest.fixtureId)
     occupy(dest.key, arrive, it.end, it.participantId)
 
@@ -415,6 +415,8 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       return [...m.ins, ...((graphTasks[baseTaskId(it.taskId)] || {}).storage ? m.gathered : [])].map((x) => ({ kind: x.kind, name: x.name }))
     })(),
     makes: (((graphTasks[baseTaskId(it.taskId)] || {}).materials || {}).outs || []).map((x) => ({ kind: x.kind, name: x.name })),
+    // set-up steps: the tool instances they get out for the station
+    fetches: (((graphTasks[baseTaskId(it.taskId)] || {}).delivers) || []).flatMap((d) => Array.from({ length: d.count }, (_, i) => `${d.type}#${i + 1}`)),
     // the plan's estimate of the active part when the task was started (falls back to the scheduled span)
     estimate: it.plannedStart && it.plannedEnd ? it.plannedEnd - it.plannedStart : it.end - it.start,
     units: it.units || null,
