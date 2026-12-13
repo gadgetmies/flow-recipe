@@ -148,6 +148,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     if (it.waitedFor) {
       const w = it.waitedFor
       const who = w.resource === 'tool' ? whoHas(w.type, from) : null
+      if (w.resource === 'storage') return { type: 'wait', label: `waiting for a turn at the ${String(w.type).replace(/-/g, ' ')}` }
       return { type: 'wait', label: `waiting for ${w.resource === 'appliance' ? 'the ' : ''}${w.type}${who ? ` (${who} has it)` : ''}` }
     }
     let blocker = null
@@ -181,7 +182,8 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       const from = Math.max(cs.free, it.start)
       if (cs.free < from) segs.push({ t0: cs.free, t1: from, type: 'idle', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: '', holding: [] })
       const w = it.waitedFor
-      segs.push({ t0: from, t1: Math.max(from, it.end), type: 'wait', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: w ? `waiting for ${w.type}` : it.title, itemUuid: it.uuid, holding: [] })
+      const label = !w ? it.title : w.resource === 'storage' ? `waiting for a turn at the ${String(w.type).replace(/-/g, ' ')}` : `waiting for ${w.resource === 'appliance' ? 'the ' : ''}${w.type}`
+      segs.push({ t0: from, t1: Math.max(from, it.end), type: 'wait', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label, itemUuid: it.uuid, holding: [] })
       cs.free = Math.max(from, it.end)
       continue
     }
@@ -193,7 +195,8 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     // tools this item moves: its own tools, plus what a set-up step gets out
     const itemTools = it.kind === 'cleaning' ? [cleanedInstance(it)].filter(Boolean) : (it.tools || []).map((t) => t.instanceId)
     const delivered = []
-    if (task.delivers) for (const d of task.delivers) for (let i = 1; i <= d.count; i++) delivered.push(`${d.type}#${i}`)
+    const deliverTo = {} // instance → station it is brought to (get-out trips can serve several stations)
+    if (task.delivers) for (const d of task.delivers) for (let i = 1; i <= d.count; i++) { delivered.push(`${d.type}#${i}`); deliverTo[`${d.type}#${i}`] = d.station }
     const moving = [...new Set([...itemTools, ...delivered])]
 
     // waypoints: storage place for gathering, then wherever the tools are (not where we are going)
@@ -245,6 +248,21 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       legs.push({ type: 'fetch', from: s.spot, to: s.spot, ms: s.dwell * 1000, fixtureId: s.fixtureId, label: s.label, pick: s.pick, gathers: task.storage && s.label === it.title })
       cur = s.spot
     }
+    // drop-offs at other stations on the way (bar spoon to the bar while the rest goes to the counter)
+    const itemStation = (it.context && it.context.station) || 'counter'
+    const drops = {}
+    for (const id of delivered) {
+      const st = deliverTo[id]
+      if (!st || st === itemStation) continue
+      const f = fixturesFor(layout, STATION_TO_FIXTURE[st] || st).filter((x) => !x.on)[0]
+      if (f && f.id !== dest.fixtureId) (drops[f.id] = drops[f.id] || []).push(id)
+    }
+    for (const [fid, ids] of Object.entries(drops)) {
+      const f = fixtureById[fid]
+      legs.push({ type: 'walk', from: cur, to: f.spots[0], ms: legSeconds(cur, f.spots[0]) * 1000, fixtureId: fid })
+      legs.push({ type: 'fetch', from: f.spots[0], to: f.spots[0], ms: (FETCH_SECONDS + ids.length) * 1000, fixtureId: fid, label: `putting ${ids.map(typeOf).join(', ')} at the ${f.label.toLowerCase()}`, pick: [], drop: ids })
+      cur = f.spots[0]
+    }
     legs.push({ type: 'walk', from: cur, to: dest.spot, ms: legSeconds(cur, dest.spot) * 1000, fixtureId: dest.fixtureId })
     const walkMs = legs.filter((l) => l.type === 'walk').reduce((a, l) => a + l.ms, 0)
     const totalMs = legs.reduce((a, l) => a + l.ms, 0)
@@ -261,6 +279,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       segs.push({ t0: cs.free, t1: ts, type: g.type, from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: g.label, itemUuid: it.uuid, holding: [] })
     }
     let t = ts
+    const droppedEarly = new Set()
     const holding = [...carriedFromHere]
     for (const id of carriedFromHere) move(id, t, null, 'carried', it.participantId)
     for (const leg of legs) {
@@ -272,6 +291,12 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
         segs.push({ t0: t, t1: t + ms, type: 'fetch', from: leg.from, to: leg.to, fixtureId: leg.fixtureId, label: leg.label, itemUuid: it.uuid, holding: [...holding], carry: leg.gathers ? mats.gathered.map((g) => ({ kind: g.kind, name: g.name })) : [...carry] })
         if (leg.gathers) for (const g of mats.gathered) carry.push({ kind: g.kind, name: g.name })
         for (const id of leg.pick) { holding.push(id); move(id, t + ms, null, 'carried', it.participantId) }
+        for (const id of leg.drop || []) {
+          const k = holding.indexOf(id)
+          if (k >= 0) holding.splice(k, 1)
+          move(id, t + ms, leg.fixtureId, 'out')
+          droppedEarly.add(id)
+        }
       }
       t += ms
     }
@@ -283,7 +308,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     occupy(dest.key, arrive, it.end, it.participantId)
 
     // tool states at arrival and after the item
-    for (const id of delivered) if (!workTools.includes(id)) move(id, arrive, dest.fixtureId, 'out')
+    for (const id of delivered) if (!workTools.includes(id) && !droppedEarly.has(id)) move(id, arrive, dest.fixtureId, 'out')
     for (const id of holding) if (!workTools.includes(id) && !delivered.includes(id)) move(id, arrive, dest.fixtureId, 'out')
     for (const id of workTools) move(id, arrive, dest.fixtureId, it.kind === 'cleaning' ? 'washing' : 'in-use', it.participantId)
 
@@ -416,7 +441,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     })(),
     makes: (((graphTasks[baseTaskId(it.taskId)] || {}).materials || {}).outs || []).map((x) => ({ kind: x.kind, name: x.name })),
     // set-up steps: the tool instances they get out for the station
-    fetches: (((graphTasks[baseTaskId(it.taskId)] || {}).delivers) || []).flatMap((d) => Array.from({ length: d.count }, (_, i) => `${d.type}#${i + 1}`)),
+    fetches: (((graphTasks[baseTaskId(it.taskId)] || {}).delivers) || []).flatMap((d) => Array.from({ length: d.count }, (_, i) => ({ id: `${d.type}#${i + 1}`, station: d.station }))),
     // the plan's estimate of the active part when the task was started (falls back to the scheduled span)
     estimate: it.plannedStart && it.plannedEnd ? it.plannedEnd - it.plannedStart : it.end - it.start,
     units: it.units || null,

@@ -3,6 +3,7 @@
 // other sessions are simulated in the browser with the bundled scheduler (deterministic for a given seed).
 
 import { runSession, progressAt, cookAt } from '../../scheduler/src/viz/index.js'
+import { TOOL_TYPES } from '../../scheduler/src/inventory.js'
 import { createKitchen, DISH_COLOURS, shortTitle, fmtTimer as dur } from './iso.js'
 import { glyphSvg, materialIcon } from './glyphs.js'
 
@@ -15,7 +16,20 @@ const clock = (t, secs = true) => {
   return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}${secs ? `:${pad(d.getUTCSeconds())}` : ''}`
 }
 const SPEEDS = [1, 10, 60, 300]
-const keyOf = (c) => `${c.recipes.join(',')}|${c.cooks}|${c.mise ? 1 : 0}|${c.seed}`
+// tools the session can change (consumables like cling film are left as they are)
+const TOOLS = TOOL_TYPES.filter((t) => !t.consumable)
+const DEFAULT_COUNT = Object.fromEntries(TOOLS.map((t) => [t.type, t.count]))
+/** Only the counts that differ from the default kitchen, as 'knife:1,bowl:2'. */
+const toolsKey = (tools = {}) => Object.entries(tools).filter(([type, n]) => DEFAULT_COUNT[type] !== undefined && n !== DEFAULT_COUNT[type]).sort(([a], [b]) => a.localeCompare(b)).map(([type, n]) => `${type}:${n}`).join(',')
+const parseTools = (str) => {
+  const out = {}
+  for (const part of String(str || '').split(',')) {
+    const [type, n] = part.split(':')
+    if (DEFAULT_COUNT[type] !== undefined && Number.isFinite(Number(n))) out[type] = Math.max(0, Math.min(20, Math.floor(Number(n))))
+  }
+  return out
+}
+const keyOf = (c) => `${c.recipes.join(',')}|${c.cooks}|${c.mise ? 1 : 0}|${c.seed}|${toolsKey(c.tools)}`
 
 const app = {
   result: null,
@@ -40,7 +54,7 @@ function parseHash() {
   if (!recipes.length) return null
   const cooks = Math.min(4, Math.max(1, Number(h.get('cooks')) || 2))
   const seed = Math.max(1, Math.floor(Number(h.get('seed')) || 1))
-  return { config: { recipes, cooks, mise: h.get('mise') === '1', seed }, t: Number(h.get('t')) || 0, speed: Number(h.get('speed')) || null }
+  return { config: { recipes, cooks, mise: h.get('mise') === '1', seed, tools: parseTools(h.get('tools')) }, t: Number(h.get('t')) || 0, speed: Number(h.get('speed')) || null }
 }
 
 function writeHash(force = false) {
@@ -48,7 +62,7 @@ function writeHash(force = false) {
   if (!force && now - app.lastHash < 1000) return
   app.lastHash = now
   const c = app.result.config
-  const params = new URLSearchParams({ recipes: c.recipes.join(','), cooks: c.cooks, mise: c.mise ? 1 : 0, seed: c.seed, t: Math.round((app.t - app.scene.start) / 1000), speed: app.speed })
+  const params = new URLSearchParams({ recipes: c.recipes.join(','), cooks: c.cooks, mise: c.mise ? 1 : 0, seed: c.seed, ...(toolsKey(c.tools) ? { tools: toolsKey(c.tools) } : {}), t: Math.round((app.t - app.scene.start) / 1000), speed: app.speed })
   history.replaceState(null, '', `#${params.toString()}`)
 }
 
@@ -88,7 +102,8 @@ function show(res, tOffsetSeconds) {
   slider.max = Math.round((app.scene.end - app.scene.start) / 1000)
   const c = res.config
   const titles = c.recipes.map((id) => (data.recipeList.find((r) => r.id === id) || { title: id }).title)
-  $('summary').textContent = `${titles.join(' + ')} · ${c.cooks} cook${c.cooks > 1 ? 's' : ''} · mise en place ${c.mise ? 'on' : 'off'} · seed ${c.seed}`
+  const tk = toolsKey(c.tools)
+  $('summary').textContent = `${titles.join(' + ')} · ${c.cooks} cook${c.cooks > 1 ? 's' : ''} · mise en place ${c.mise ? 'on' : 'off'} · seed ${c.seed}${tk ? ` · tools: ${tk.replace(/,/g, ', ').replace(/:/g, ' ×')}` : ''}`
   const banner = $('banner')
   banner.hidden = !app.scene.truncatedAt
   banner.textContent = app.scene.truncatedAt ? `${app.scene.reason} The view ends at ${clock(app.scene.truncatedAt, false)}; try another seed for a full session.` : ''
@@ -109,14 +124,36 @@ function fillForm(c) {
   for (const el of document.querySelectorAll('input[name=cooks]')) el.checked = Number(el.value) === c.cooks
   $('mise').checked = !!c.mise
   $('seed').value = c.seed
+  const kept = (t) => t.kept.replace(/-/g, ' ')
+  $('tools').innerHTML = TOOLS.map((t) => {
+    const n = c.tools && c.tools[t.type] !== undefined ? c.tools[t.type] : t.count
+    return `<label class="tool-row${n !== t.count ? ' changed' : ''}" title="${esc(t.type)}: kept in the ${esc(kept(t))}; default ${t.count}">${glyphSvg(t.type, 18)}<span>${esc(t.type.replace(/-/g, ' '))}</span><input type="number" min="0" max="20" step="1" inputmode="numeric" name="tool" data-type="${esc(t.type)}" value="${n}" /></label>`
+  }).join('')
+  updateToolSummary()
   $('form-error').textContent = ''
 }
 
 function readForm() {
   const recipes = [...document.querySelectorAll('input[name=recipe]:checked')].map((el) => el.value)
   const cooks = Number((document.querySelector('input[name=cooks]:checked') || { value: 2 }).value)
-  return { recipes, cooks, mise: $('mise').checked, seed: Math.max(1, Math.floor(Number($('seed').value) || 1)) }
+  const tools = {}
+  for (const el of document.querySelectorAll('input[name=tool]')) {
+    const n = Math.max(0, Math.min(20, Math.floor(Number(el.value) || 0)))
+    if (n !== DEFAULT_COUNT[el.dataset.type]) tools[el.dataset.type] = n
+  }
+  return { recipes, cooks, mise: $('mise').checked, seed: Math.max(1, Math.floor(Number($('seed').value) || 1)), tools }
 }
+
+function updateToolSummary() {
+  const changed = [...document.querySelectorAll('input[name=tool]')].filter((el) => Number(el.value) !== DEFAULT_COUNT[el.dataset.type])
+  for (const el of document.querySelectorAll('input[name=tool]')) el.closest('.tool-row').classList.toggle('changed', Number(el.value) !== DEFAULT_COUNT[el.dataset.type])
+  $('tools-summary').textContent = changed.length ? `${changed.length} changed from the default kitchen` : 'the default kitchen'
+}
+$('tools').addEventListener('input', updateToolSummary)
+$('tools-reset').addEventListener('click', () => {
+  for (const el of document.querySelectorAll('input[name=tool]')) el.value = DEFAULT_COUNT[el.dataset.type]
+  updateToolSummary()
+})
 
 $('presets').innerHTML = data.presets.map((p, i) => `<button type="button" class="preset" data-i="${i}">${esc(p.label)}</button>`).join('')
 $('presets').addEventListener('click', (e) => {
@@ -316,11 +353,15 @@ function updateUi(force = false) {
         if (!x) return ''
         const sz = small ? 14 : 16
         const tools = x.kind === 'cleaning' ? [] : x.tools
-        const fetches = (x.fetches || []).filter((id) => !tools.includes(id))
+        const fetches = (x.fetches || []).filter((f) => !tools.includes(f.id))
+        const byStation = {}
+        for (const f of fetches) (byStation[f.station] = byStation[f.station] || []).push(f.id)
         const parts = [
           ...tools.map((id) => `<span class="chip" title="${esc(id)} (tool)">${glyphSvg(id.split('#')[0], sz)}${esc(id)}</span>`),
-          ...(fetches.length ? [`<span class="chip-arrow">gets out:</span>`] : []),
-          ...fetches.map((id) => `<span class="chip" title="${esc(id)} (tool to get out for the station)">${glyphSvg(id.split('#')[0], sz)}${esc(id)}</span>`),
+          ...Object.entries(byStation).flatMap(([station, ids]) => [
+            `<span class="chip-arrow">to the ${esc(station)}:</span>`,
+            ...ids.map((id) => `<span class="chip" title="${esc(id)} (tool to bring to the ${esc(station)})">${glyphSvg(id.split('#')[0], sz)}${esc(id)}</span>`),
+          ]),
           ...(x.uses.length && /^(Gather|Take out of)/.test(x.title) ? [`<span class="chip-arrow">gathers:</span>`] : []),
           ...x.uses.map((m) => `<span class="chip">${materialIcon(m, sz)}${esc(m.name)}</span>`),
           ...(x.makes.length ? [`<span class="chip-arrow">→</span>`, ...x.makes.map((m) => `<span class="chip made">${materialIcon(m, sz)}${esc(m.name)}</span>`)] : []),
@@ -350,9 +391,9 @@ function updateUi(force = false) {
       return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
         <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
         ${timeRow}
-        ${it ? `${!active ? `<div class="cc-next muted">for: ${esc(it.title)}</div>` : ''}${taskChips(it)}` : ''}
+        ${it ? `${!active ? `<div class="cc-next muted">for: ${esc(it.title)}</div>` : ''}${it.instructions ? `<div class="cc-instr">${esc(it.instructions)}</div>` : ''}${taskChips(it)}` : ''}
         ${carrying}
-        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · est. ${dur(next.estimate || next.end - next.start)}</div>${taskChips(next, true)}` : ''}
+        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · est. ${dur(next.estimate || next.end - next.start)}</div>${next.instructions ? `<div class="cc-instr small">${esc(next.instructions)}</div>` : ''}${taskChips(next, true)}` : ''}
         ${lastRow}</div>`
     })
     .join('')

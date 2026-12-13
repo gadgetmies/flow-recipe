@@ -5,7 +5,7 @@ import { loadCatalogue } from '../catalogue/index.js'
 import { parseRecipe } from '../recipe/index.js'
 import { buildGraph } from '../graph/index.js'
 import { plan as planGraph } from '../planner/index.js'
-import { defaultInventory } from '../inventory.js'
+import { defaultInventory, mergeInventory } from '../inventory.js'
 import { createSimulation } from '../sim/index.js'
 import { buildScene } from './scene.js'
 import { taskMaterials } from './materials.js'
@@ -19,7 +19,7 @@ const STALL_MS = 30 * 60 * 1000
  *   recipes       { [recipeId]: xmlString }
  *   operationsXml catalogue XML
  *   DOMParser     DOMParser constructor
- *   config        { recipes: [id], cooks: n, mise: bool, seed: n, cleaning?: 'shared', noise?: 0.25, late?: 0.1,
+ *   config        { recipes: [id], cooks: n, mise: bool, seed: n, tools?: { [type]: count }, cleaning?: 'shared', noise?: 0.25, late?: 0.1,
  *                   serve?: ['18:00', …] (UTC; default 18:00 then +10 min per dish) }
  * @returns {{ config, scene, metrics, status: 'ok'|'stalled'|'error', error: string|null }}
  */
@@ -39,7 +39,9 @@ export function runSession({ recipes, operationsXml, DOMParser, config }) {
     return { id, recipeId: id, recipe: parseRecipe(recipes[id], { DOMParser, id }), scale: 1, serveTime: serveAt(i), earlyTolerance: 0, lateTolerance: 300000 }
   })
   const participants = Array.from({ length: cfg.cooks }, (_, i) => ({ id: `p${i + 1}`, name: COOK_NAMES[i] || `Cook ${i + 1}`, speed: 1, role: 'cook' }))
-  const inventory = defaultInventory()
+  // tool counts chosen for the session ({ type: count }; 0 = the kitchen has none) on top of the default kitchen
+  const toolOverrides = Object.entries(cfg.tools || {}).map(([type, count]) => ({ type, count: Math.max(0, Math.floor(Number(count) || 0)) }))
+  const inventory = toolOverrides.length ? mergeInventory(defaultInventory(), { tools: toolOverrides }) : defaultInventory()
   // generous wall-clock budgets: the iteration caps end the searches, so the result depends only on the seed
   const policy = { seed: cfg.seed, cleaning: cfg.cleaning, miseEnPlace: !!cfg.mise, searchBudgetMs: 60_000, replanBudgetMs: 60_000 }
   const session = { id: 'kitchen', startTime: null, now: null, dishes, participants, inventory, policy }
@@ -81,7 +83,7 @@ export function runSession({ recipes, operationsXml, DOMParser, config }) {
   const materials = taskMaterials(graph, dishes)
   const graphTasks = {}
   for (const [id, t] of Object.entries(graph.tasks)) {
-    graphTasks[id] = { operation: t.operation, storage: t.storage || null, delivers: t.delivers || null, appliance: t.appliance || null, materials: materials[id] }
+    graphTasks[id] = { operation: t.operation, storage: t.storage || null, delivers: t.delivers || null, appliance: t.appliance || null, access: t.access || null, materials: materials[id] }
   }
   const scene = buildScene({
     plan: finalPlan,
