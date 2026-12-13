@@ -651,6 +651,12 @@ Phase D's result is a preference. Its hints (people, chunk plans, stage groups) 
 kept only when the objective improves. Per-sheet tasks give it, and the dispatcher, something it could not express
 before: one person rolling sheet 1, passing it on and rolling sheet 2 while someone else places sheet 1.
 
+A chunk plan of a task that stays one task (the dough split, which hands its bowl back) gives each replica the units
+of the sheets it owns, so a cook may own ranges that are not next to each other (sheets 1 and 3: pieces 1–16 and
+33–48). The dispatcher keeps such a plan: the cook does their ranges one after the other, in unit order, while the
+other cooks do theirs. (It used to drop any plan that gave one cook two ranges, and then the whole split went to
+whoever was cheapest, even the cook the plan kept for brushing.)
+
 Worked numbers are in §8.
 
 ### 5.5 Phase E: forward dispatch

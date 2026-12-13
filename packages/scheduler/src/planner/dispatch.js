@@ -1040,7 +1040,9 @@ export function dispatch(graph, session, windows, opts = {}) {
       let chunks = null // [{ from, to, cand }]
       if (planned) {
         // Phase D / F hook: honour the planned unit ranges; a chunk goes to its owner when free at t, else to the
-        // cheapest free candidate; consecutive chunks that end up with the same participant are merged.
+        // cheapest free candidate; consecutive chunks that end up with the same participant are merged. A participant
+        // may own several ranges that are not next to each other (the cooks who roll sheets 1 and 3 split the dough for
+        // them): they do them one after the other, in unit order.
         const free = new Map(chunkCands.map((c) => [c.p.id, c]))
         chunks = []
         for (const ch of planned) {
@@ -1052,7 +1054,11 @@ export function dispatch(graph, session, windows, opts = {}) {
           else chunks.push({ from, to, cand })
         }
         if (chunks.length) { chunks[0].from = 1; chunks[chunks.length - 1].to = task.units }
-        if (chunks.length < 2 || new Set(chunks.map((c) => c.cand)).size !== chunks.length) chunks = null
+        if (chunks.length === 1) {
+          // everything ended up with one person: they do the whole task (not whoever is cheapest)
+          cands = [chunks[0].cand, ...cands.filter((c) => c !== chunks[0].cand)]
+          chunks = null
+        } else if (!chunks.length) chunks = null
       }
       if (canChunk && !planned) {
         const best = chunkCands[0]
@@ -1075,11 +1081,13 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
       if (chunks) {
         r.chunks = []
+        const nextAt = new Map() // a participant's next chunk starts when their previous one ends
         for (let i = 0; i < chunks.length; i++) {
           const { from, to, cand } = chunks[i]
           // place each chunk as part of the same runtime; emulate by placing and then merging times
           const saveStart = r.start, saveEnd = r.end, saveActiveEnd = r.activeEnd
-          const item = place(r, cand.p, t, { units: to - from + 1, chunkIndex: i + 1, chunkOf: { from, to } })
+          const item = place(r, cand.p, nextAt.get(cand.p.id) ?? t, { units: to - from + 1, chunkIndex: i + 1, chunkOf: { from, to } })
+          nextAt.set(cand.p.id, r.activeEnd)
           r.chunks.push({ participant: cand.p.id, from, to, own: r.ownActive, start: r.start, activeEnd: r.activeEnd, end: r.end, item })
           if (i > 0) {
             r.start = Math.min(saveStart, r.start)

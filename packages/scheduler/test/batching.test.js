@@ -59,8 +59,10 @@ for (const cooks of [2, 3]) {
     assert.ok(!draft.diagnostics.some((d) => ['INVARIANT', 'DEADLOCK', 'INCOMPLETE', 'LATE', 'NO_APPOINTMENT_HOLDER'].includes(d.code)), draft.diagnostics.map((d) => d.code).join(','))
     const ins = sheetsIn(draft)
     for (let i = 1; i < ins.length; i++) assert.ok(ins[i - 1] <= ins[i], `sheet ${i} goes in before sheet ${i + 1}`)
-    // sheet-first, not stage by stage: sheet 1 is sprinkled before sheet 3 is placed
-    assert.ok(startOf(draft, 'buns:sprinkle-pearl-sugar#b1') < startOf(draft, 'buns:place-on-sheet#b3'))
+    // sheet-first, not stage by stage: sheets 1–2 are sprinkled before sheets 3–4 are (with three cooks a free cook may
+    // place sheet 3 while another sprinkles sheet 1: that is the line working, not stage by stage)
+    const endOf = (p, id) => Math.max(...p.lanes.flatMap((l) => l.items).filter((it) => it.taskId === id && it.kind === 'work').map((it) => it.end))
+    for (const a of [1, 2]) for (const b of [3, 4]) assert.ok(endOf(draft, `buns:sprinkle-pearl-sugar#b${a}`) <= startOf(draft, `buns:sprinkle-pearl-sugar#b${b}`), `sheet ${a} sprinkled before sheet ${b}`)
     const w = ovenWait(draft, graph).list[0]
     assert.ok(w.wait >= 0 && w.wait <= OVEN_LATE_TOLERANCE, `oven waits ${w.wait} s`)
     for (const d of draft.dishes) assert.equal(d.late, 0, d.dishId)
@@ -73,7 +75,12 @@ for (const cooks of [2, 3]) {
     while (!sim.done) sim.step(60_000)
     const p = sim.state.plan
     const ins = sheetsIn(p)
-    assert.equal(Math.min(...ins), ins[0], 'sheet 1 goes in first')
+    // sheet 1 goes in with the first round: when the draft has two cooks put sheets 1 and 2 in at the same moment, the
+    // simulated noise decides which door-opening comes first
+    const planned = sheetsIn(draft)
+    if (planned[0] < planned[1]) assert.equal(Math.min(...ins), ins[0], 'sheet 1 goes in first')
+    else assert.ok(ins[0] - Math.min(...ins) <= 60_000, 'sheet 1 goes in with the first round')
+    assert.ok(Math.max(ins[0], ins[1]) < Math.min(ins[2], ins[3]), 'sheets 1–2 go in before sheets 3–4')
     const w = ovenWait(p, graph).list[0]
     assert.ok(w.wait <= OVEN_LATE_TOLERANCE, `oven waits ${w.wait} s`)
     for (const [dish, late] of Object.entries(sim.metrics.lateness)) assert.ok(late <= 300, `${dish} is ${late} s late`)

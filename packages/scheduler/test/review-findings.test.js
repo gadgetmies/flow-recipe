@@ -112,6 +112,28 @@ test('a chunked split names the pieces each cook splits and returns the bowl aft
   for (const it of reuse) assert.ok(it.start >= end - 1e-9, `${it.uuid} takes the bowl at ${it.start}, before the last chunk ends at ${end}`)
 })
 
+test('a chunk plan that gives one cook two parts is kept: each cook does their parts one after the other', () => {
+  // Phase D's hybrid for three cooks: the two who roll split the dough for their own sheets (1 and 3, 2 and 4)
+  const { graph, session } = run(['buns'], { cooks: 2 })
+  const s = normaliseSession(session)
+  s.t0 = session.startTime ?? SERVE - 4 * 3600_000
+  for (const p of s.participants) p.availabilityRel = null
+  const win = computeWindows(graph, s.t0, { slackBuffer: 120 })
+  const plan = [[1, 16, 'Ada'], [17, 32, 'Bea'], [33, 48, 'Ada'], [49, 64, 'Bea']]
+  const d = dispatch(graph, s, win.windows, { now: 0, chunkPlan: { 'buns:split-dough': plan.map(([from, to, participantId]) => ({ from, to, participantId })) } })
+  const chunks = d.items.filter((it) => it.taskId === 'buns:split-dough').sort((a, b) => a.units.from - b.units.from)
+  assert.deepEqual(chunks.map((it) => [it.units.from, it.units.to, it.participantId]), plan, 'the plan is honoured, not dropped')
+  for (const who of ['Ada', 'Bea']) {
+    const [a, b] = chunks.filter((it) => it.participantId === who)
+    assert.ok(b.start >= a.end - 1e-9, `${who} splits their second part after the first`)
+  }
+  // together they finish in about half the time one cook would need (64 × 3 s)
+  const span = Math.max(...chunks.map((it) => it.end)) - Math.min(...chunks.map((it) => it.start))
+  assert.ok(span < 64 * 3 * 0.75, `two cooks split in ${span} s`)
+  const r = d.runtime.get('buns:split-dough')
+  assert.deepEqual(r.chunks.map((c) => c.participant), ['Ada', 'Bea', 'Ada', 'Bea'])
+})
+
 test('online: each chunk of a task keeps its cook and its units; a done chunk unlocks its batch', () => {
   const { graph, windows } = lineGraph()
   const session = { participants: [{ id: 'Ada', name: 'Ada', speed: 1 }, { id: 'Bea', name: 'Bea', speed: 1 }] }
