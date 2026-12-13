@@ -96,11 +96,36 @@ test('mise en place: a gathering step per storage place, just-in-time fridge and
   }
 })
 
-test('one cook gathers the shelf-stable ingredients in one round', () => {
-  const { graph } = run(['buns', 'negroni'], 1, { miseEnPlace: true })
-  const shelf = gathers(graph).filter((t) => t.hold === Infinity)
-  assert.deepEqual(shelf.map((t) => t.id), ['mise:gather-shelf'])
-  assert.match(shelf[0].instructions, /cupboards.*spice rack.*drinks cabinet/)
+test('tool set-up: by station by default, or one trip per place the tools are kept, delivering to each station', () => {
+  const byStation = run(['buns', 'negroni'], 2, { miseEnPlace: true }).graph
+  const counter = byStation.tasks['mise:set-up:counter']
+  // four sheets of buns need four sheets, though they are lined in one step; the oven gets none (they travel)
+  assert.match(counter.instructions, /4 baking sheets/)
+  assert.ok(!byStation.tasks['mise:set-up:oven'])
+  const byPlace = run(['buns', 'negroni'], 2, { miseEnPlace: true, setUpBy: 'tool' }).graph
+  const drawer = byPlace.tasks['mise:get-out:drawer']
+  assert.match(drawer.instructions, /to the counter; .*to the bar/)
+  // every tool-using task still waits for the step that brings its tools
+  for (const t of Object.values(byPlace.tasks).filter((x) => x.kind === 'work' && x.tools?.length && !x.setUp)) {
+    assert.ok(byPlace.edges.some((e) => e.to === t.id && e.kind === 'fs' && byPlace.tasks[e.from]?.setUp), `${t.id} has no set-up`)
+  }
+})
+
+test('one cook gathers in one walk: each place once, cold items last and only when used soon', () => {
+  const { graph, plan } = run(['buns', 'negroni'], 1, { miseEnPlace: true })
+  const walk = graph.tasks['mise:gather-shelf']
+  assert.ok(walk)
+  assert.deepEqual(gathers(graph).filter((t) => t.hold === Infinity && !t.stops?.includes('fridge') && t.id !== walk.id), [])
+  assert.deepEqual(walk.stops, ['cupboard', 'spice-rack', 'counter', 'bar', 'fridge'])
+  assert.match(walk.instructions, /cupboards.*spice rack.*drinks cabinet.*fridge, milk/)
+  // the vermouth is used much later: it is not in the walk but taken out just in time
+  assert.doesNotMatch(walk.instructions, /Vermouth/)
+  assert.ok(gathers(graph, 'fridge').some((t) => /Vermouth/.test(t.instructions)))
+  // milk in the walk keeps its freshness limit to its real use
+  const heat = Object.values(graph.tasks).find((t) => t.id === 'buns:heat-milk')
+  assert.ok(graph.edges.some((e) => e.from === walk.id && e.to === heat.id && e.kind === 'maxlag' && e.hold === 3600))
+  const at = new Map(plan.lanes.flatMap((l) => l.items).filter((it) => it.kind !== 'blocked').map((it) => [it.taskId, it]))
+  assert.ok(at.get(heat.id).start - at.get(walk.id).end <= 3600_000)
 })
 
 test('one cook measures a dish: no hand-over of the scale and no waiting for it', () => {

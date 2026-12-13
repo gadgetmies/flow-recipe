@@ -18,11 +18,18 @@ extended (see §9), so the UI can migrate incrementally.
 
 ### 1.1 Goals
 
-The aim is to get the dishes ready efficiently and easily: the meal is on the table on time, the work is shared, and
-each person only has to follow the step in front of them. Work is divided by **kind of work** (the activity, the tools
+The aim is to get the dishes ready **on time**, efficiently and easily. On time comes first: every dish is ready
+at its serve time, and when that cannot be met the planner says so and proposes an earlier start or another
+helper rather than quietly serving late. Within that, the work is shared and each person only has to follow the
+step in front of them. Work is divided by **kind of work** (the activity, the tools
 and the station it needs), never by dish. Keeping one dish's tasks with one person is not a goal: it would make the
 preparation slower (two people each walking to the scale, the cutting board and the fridge for their own dish) and add
 one more thing to track. If the schedule is good, it does not matter to a participant which dish a step belongs to.
+
+Nothing has to be configured before cooking. The kitchen inventory, storage places and tool homes all have sensible
+defaults (a basic set of tools, ingredients kept where most kitchens keep them), so a session can start right after
+choosing the dishes. Settings only refine the plan; they are never a prerequisite. When reality differs (a tool is
+missing, or there is a second one), the participant fixes it in the moment (§6.3.1) instead of up front.
 
 1. Every dish finishes inside its serving window, and all portions of the same dish finish close enough together that
    hot food is still hot and cold food is still cold when served.
@@ -337,19 +344,36 @@ None of the steps belongs to a dish; each one is a single trip or a single stati
 
 - **Gathering by storage place.** Shelf-stable ingredients are gathered at the start, one step per storage place
   (cupboards, spice rack, drinks cabinet, ...), so that with several people the trips run in parallel instead of one
-  person walking the whole kitchen. With one person (`policy.gatherSplit: 'auto'`, the default) they are one round;
-  `'place'` or `'single'` force either. Every measurement of those ingredients depends on its trip, and all of that
+  person walking the whole kitchen. With one person (`policy.gatherSplit: 'auto'`, the default) it is one walk that
+  visits each place once, in order: the shelf-stable places first, then the fridge and the freezer last, so cold
+  items are out for the shortest time. A cold item joins the walk only when its use comes well within its
+  out-of-storage time (half of it, by the estimated latest starts); later ones are taken out just in time.
+  `'place'` or `'single'` force either form. Every measurement of those ingredients depends on its trip, and all of that
   measuring is prioritised before cooking.
 - **Fridge and freezer, just in time.** Perishables are taken out per storage place and by *when they are needed*,
   whatever the dish: one trip takes out everything needed within `policy.gatherLeadSeconds` (15 min) of each other,
-  no earlier than that lead before their latest start, with a freshness edge from taking them out to every task that
+  no earlier than that lead (or half the out-of-storage time, if longer) before their latest start. Latest starts
+  ignore who is busy, so a trip may also go earlier when the food is the only thing its users still wait for,
+  rather than leave people idle; with a freshness edge from taking them out to every task that
   uses them, through the measuring step. Each ingredient keeps its own limit (butter may stay out longer than milk).
   Items that keep for less than the lead, such as ice, get trips of their own, right before their use.
-- **Setting up the stations.** Every station whose tasks use tools gets a set-up step: get the tools out and set
-  them up there (counter: scale, bowls, sheets; bar: mixing glass, bar spoon, strainer; hob: pots and pans), with
-  each tool type listed at the station where it is first used and counted up to the inventory. Every task that uses
-  one of those tools depends on the set-up. Tools then stay at their station where they can (knives and boards
-  especially) and people move to them; containers travel with the food.
+- **Getting the tools out.** Each tool type is brought to the stations where a task first takes it up, as many as
+  the tasks need and the kitchen has; a container that then travels with the food (the dough bowl to the hob, the
+  sheets to the oven) is brought once, and carriers count one per batch. Every task that uses a tool depends on the
+  step that brings it. Tools then stay at their station where they can (knives and boards especially) and people
+  move to them. `policy.setUpBy` groups the steps:
+  - `station` (default): one step per station, "Get out and set up at the bar: mixing glass, bar spoon, ...".
+  - `tool`: one trip per place the tools are kept (the utensil drawer, the bakeware cupboard, the glass cabinet;
+    inventory `kept`), delivering to every station on the way: "From the utensil drawer, bring 3 spoons and a fork
+    to the counter; bar spoon and strainer to the bar".
+  - `type`: one step per tool type.
+
+  Simulated on six sessions (plans, plus five noisy simulations each): `type` doubles the set-up time and delays the
+  first cooking step by 2 to 7 min, so it is not useful. `tool` is close to `station`: 0.2 to 0.6 min more set-up in
+  total and cooking starting up to 1.6 min later, with no consistent difference in simulated lateness. The model
+  charges every extra place visited or station delivered to as a short walk, but does not know the kitchen's layout;
+  in a kitchen where the drawers are far from the stations, `tool` may win. `station` stays the default until real
+  sessions say otherwise.
 - Because measuring everything first lengthens the start, a derived start time moves earlier when a dish would
   otherwise be late (`START_EARLIER` diagnostic); a start fixed by the host is never moved.
 - Gathering and setting up are activities of their own, separate from measuring. They have no owner, so one person
@@ -909,6 +933,7 @@ them so a recipe author never has to repeat them.
 | `hotHold`, `coldHold` | 10 min, 20 min | serving windows when the recipe gives none |
 | `cleaning` | `shared` | `dedicated`, `shared`, `deferred`, plus `endOfSessionCleaning: true/false` |
 | `miseEnPlace` | `false` | gathering and station set-up steps; all shelf-stable measuring first; perishables just in time (§3.10) |
+| `setUpBy` | `station` | tool set-up steps per station, per place the tools are kept (`tool`), or per tool type (`type`) (§3.10) |
 | `gatherSplit` | `auto` | shelf-stable gathering: one step per storage place (`place`), one round (`single`), or by place when there is more than one participant (`auto`) |
 | `storageHoldSeconds` | fridge 3600, freezer 600 | how long a perishable may stay out unless the recipe says otherwise |
 | `gatherLeadSeconds` | 900 | with mise en place, perishables come out at most this long before their latest start |
@@ -1016,6 +1041,10 @@ Decisions taken while implementing that refine the spec text:
   instance before the producer finishes, so finishing never overwrites a binding.
 - **Shared containers.** Two tasks whose outputs feed the same consumer may share one reserved container when no
   other instance exists (flour and sugar measured into the same bowl).
+- **Spare units before cleaning.** When a task needs a tool, it takes, in order: a unit last used on the same food (no
+  cleaning needed), a clean unit already at this station, a clean unit not used yet, a clean unit from another
+  station. A dirty unit is cleaned only when no other unit is free, so a second knife or measuring cup saves a wash
+  and a walk across the kitchen.
 - **Compatible reuse.** A dirty tool last used on the same step (the same recipe step or unit stream of one dish) needs no
   cleaning between uses (one pastry brush across four sheets). Instruments (scales, towels, racks, films) never
   soil.

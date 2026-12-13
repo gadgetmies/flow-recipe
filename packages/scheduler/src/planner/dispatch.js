@@ -343,10 +343,14 @@ export function dispatch(graph, session, windows, opts = {}) {
             }
           }
         }
-        // 3. free clean instance, else a dirty one last used on the same food
+        // 3. a free instance that needs neither cleaning nor carrying across the kitchen (spec §3.5): one last used on
+        // the same food, then a clean one already at this station, then a clean one not used yet, then a clean one
+        // from another station. A dirty one is cleaned only when no other unit is free.
         if (!inst) {
           const free = tools.all(need.type).filter((i) => i.binding === null && i.busyUntil <= t + 1e-9 && !bindings.some((b) => b.instance === i))
-          inst = free.find((i) => i.state === 'clean') || free.find((i) => compatibleDirty(i, task)) || null
+          const here = task.context?.station || null
+          const rank = (i) => (compatibleDirty(i, task) ? 0 : i.state !== 'clean' ? 9 : !i.lastUse ? 2 : i.lastUse.station === here ? 1 : 3)
+          inst = free.filter((i) => rank(i) < 9).sort((a, b) => rank(a) - rank(b) || byId(a.id, b.id))[0] || null
           if (inst && inst.state !== 'clean') inst.cleaningScheduled = false
         }
         if (!inst) {
@@ -518,7 +522,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       tools.acquire(inst, { until, binding })
       // a tool this task returns (empties) is no longer bound to the input it held
       if (!binding) inst.binding = null
-      inst.lastUse = { dishId: task.dishId, recipeTaskId: task.recipeTaskId, unitStream: task.unitStream || null }
+      inst.lastUse = { dishId: task.dishId, recipeTaskId: task.recipeTaskId, unitStream: task.unitStream || null, station: task.context?.station || null }
       r.boundTools.push({ instance: inst, soil: b.soil, binding, reserved: !!binding, type: b.type, returned: returns.has(b.type) })
       toolRefs.push({ type: b.type, instanceId: inst.id })
     }

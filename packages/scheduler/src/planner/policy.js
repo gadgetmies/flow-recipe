@@ -25,6 +25,7 @@ export const DEFAULT_POLICY = Object.freeze({
   // With mise en place, fridge and freezer items are taken out at most this long before their latest start.
   gatherLeadSeconds: 900,
   gatherSplit: 'auto',
+  setUpBy: 'station',
   minAppointmentPassiveSeconds: 180,
   leadSeconds: 30,
   reactionSeconds: 30,

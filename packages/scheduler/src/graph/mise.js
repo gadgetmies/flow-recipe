@@ -153,26 +153,54 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     return graph.tasks[id]
   }
 
+  // out-of-storage time runs from taking an item out until it is used: through a measuring step to its users
+  const targetsOf = (u) => (u.task.operation === 'measure' ? usersOf(u.task.id) : [u.task.id])
+  const freshnessEdges = (g, u) => {
+    for (const to of targetsOf(u)) addEdge({ from: g.id, to, kind: 'maxlag', hold: u.info.hold })
+  }
+
   // 2a. shelf-stable ingredients, at the start. With more than one cook, one step per storage place (cupboards,
-  // spice rack, drinks cabinet...) so that the trips can run in parallel; with one cook, one round.
+  // spice rack, drinks cabinet...) so that the trips can run in parallel. With one cook, one walk through the kitchen
+  // that visits each place once: shelf-stable places first, then the fridge and the freezer last, so cold items are
+  // out for the shortest time. Cold items join the walk only when they will be used well within their
+  // out-of-storage time (half of it, by the estimated latest starts); the rest come out just in time (2b).
   const shelf = uses.filter((u) => !Number.isFinite(u.info.hold))
   const people = (session.participants ?? []).length
   const split = policy?.gatherSplit === 'place' || (policy?.gatherSplit !== 'single' && people > 1)
   const places = [...new Set(shelf.map((u) => u.info.storage))].sort((a, b) => placeOrder(a) - placeOrder(b))
-  const groups = split ? places.map((place) => ({ place, uses: shelf.filter((u) => u.info.storage === place) })) : shelf.length ? [{ place: null, uses: shelf }] : []
-  for (const { place, uses: group } of groups) {
-    const list = [...new Set(group.map((u) => u.ingredient.name || u.ingredient.id))]
-    const from = place ? placeName(place) : names(places.map(placeName))
-    const id = place ? `mise:gather-${place}` : 'mise:gather-shelf'
-    const g = make({ id, units: list.length, title: place ? `Gather from ${from}` : 'Gather shelf-stable ingredients', text: `Gather from ${from} and set out on the counter: ${names(list)}.`, hold: Infinity, extra: { gather: true, storage: place } })
-    for (const u of group) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
+  const inWalk = new Set()
+  if (split) {
+    for (const place of places) {
+      const group = shelf.filter((u) => u.info.storage === place)
+      const list = [...new Set(group.map((u) => u.ingredient.name || u.ingredient.id))]
+      const from = placeName(place)
+      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather from ${from} and set out on the counter: ${names(list)}.`, hold: Infinity, extra: { gather: true, storage: place } })
+      for (const u of group) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
+    }
+  } else if (shelf.length) {
+    const workStarts = Object.values(graph.tasks).filter((t) => t.kind === 'work' && !t.gather).map((t) => latest(t.id))
+    const start = workStarts.length ? Math.min(...workStarts) : 0
+    for (const u of uses) {
+      if (!Number.isFinite(u.info.hold) || u.info.hold < lead) continue
+      if (Math.max(...targetsOf(u).map(latest)) - start <= u.info.hold / 2) inWalk.add(u)
+    }
+    const stops = [...places, ...['fridge', 'freezer'].filter((c) => [...inWalk].some((u) => u.info.storage === c))]
+    const steps = stops.map((place) => {
+      const list = [...new Set([...shelf, ...inWalk].filter((u) => u.info.storage === place).map((u) => u.ingredient.name || u.ingredient.id))]
+      return { place, list }
+    })
+    const text = `Gather in one walk and set out on the counter: ${steps.map((x) => `from ${placeName(x.place)}, ${names(x.list)}`).join('; ')}.`
+    const units = steps.reduce((n, x) => n + x.list.length, 0)
+    const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, storage: null, stops } })
+    for (const u of [...shelf, ...inWalk]) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
+    for (const u of inWalk) freshnessEdges(g, u)
   }
 
   // 2b. fridge and freezer, taken out just in time. Uses are grouped by when they are needed, whatever the dish:
   // one trip takes out everything needed within the next quarter of an hour (or, for items that keep only briefly,
   // such as ice, within half their out-of-storage time, item by item).
   for (const storage of ['fridge', 'freezer']) {
-    const group = uses.filter((u) => u.info.storage === storage).sort((a, b) => latest(a.task.id) - latest(b.task.id) || a.task.id.localeCompare(b.task.id))
+    const group = uses.filter((u) => u.info.storage === storage && !inWalk.has(u)).sort((a, b) => latest(a.task.id) - latest(b.task.id) || a.task.id.localeCompare(b.task.id))
     if (!group.length) continue
     const shortLived = (u) => u.info.hold < lead
     const rounds = []
@@ -196,47 +224,105 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage } })
       for (const u of r.uses) {
         addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
-        // out-of-storage time runs from taking it out until it is used: through a measuring step to its users;
         // each ingredient keeps its own limit (butter may stay out longer than milk)
-        const targets = u.task.operation === 'measure' ? usersOf(u.task.id) : [u.task.id]
-        for (const to of targets) addEdge({ from: g.id, to, kind: 'maxlag', hold: u.info.hold })
+        freshnessEdges(g, u)
       }
     })
   }
 
-  // 3. setting up the stations: one step per station that gets out the tools first used there and sets them up,
-  // before the first task that uses them. Tools stay at their station where they can (knives and boards especially);
-  // containers travel with the food afterwards.
+  // 3. getting the tools out (spec §3.10). Each tool type is brought to the stations where a task first takes it up
+  // (a bowl that then travels with the dough to the hob is brought to the counter only), as many as the kitchen has
+  // and the tasks need, earliest use first. `policy.setUpBy` groups the steps: 'station' (default: set up each station
+  // in turn), 'tool' (one trip per place the tools are kept: the drawer, the bakeware cupboard..., delivering to every
+  // station) or 'type' (one step per tool type).
   const inventory = new Map((session.inventory?.tools ?? defaultInventory().tools).map((t) => [t.type, t]))
-  const toolUse = new Map() // type → { station, first, qty, tasks }
+  const predsOf = new Map()
+  for (const e of graph.edges) if (e.kind === 'fs' || e.kind === 'stream') {
+    if (!predsOf.has(e.to)) predsOf.set(e.to, [])
+    predsOf.get(e.to).push(e.from)
+  }
+  // tool types a task's food arrives in: reserved by an ancestor and not returned (emptied) on the way
+  const carriedMemo = new Map()
+  const carried = (id) => {
+    if (carriedMemo.has(id)) return carriedMemo.get(id)
+    carriedMemo.set(id, new Set())
+    const out = new Set()
+    for (const p of predsOf.get(id) ?? []) {
+      const pt = graph.tasks[p]
+      const kept = new Set([...carried(p), ...(pt?.tools ?? []).filter((x) => x.mode === 'reserved').map((x) => x.type)])
+      for (const ty of pt?.returnsTools ?? []) kept.delete(ty)
+      for (const ty of kept) out.add(ty)
+    }
+    carriedMemo.set(id, out)
+    return out
+  }
+  const demand = new Map() // type → Map(station → { qty, first, tasks })
+  const usersOfType = new Map()
   for (const t of Object.values(graph.tasks)) {
-    if (t.kind !== 'work' || t.gather || !t.tools?.length) continue
+    if (t.kind !== 'work' || t.gather || t.setUp || !t.tools?.length) continue
     for (const tool of t.tools) {
-      const at = latest(t.id)
-      const cur = toolUse.get(tool.type)
-      if (!cur) toolUse.set(tool.type, { station: t.context?.station ?? 'counter', first: at, qty: tool.qty ?? 1, tasks: [t.id] })
-      else {
-        if (at < cur.first || (at === cur.first && t.id < cur.tasks[0])) Object.assign(cur, { station: t.context?.station ?? 'counter', first: at })
-        cur.qty += tool.qty ?? 1
-        cur.tasks.push(t.id)
-      }
+      if (!usersOfType.has(tool.type)) usersOfType.set(tool.type, new Set())
+      usersOfType.get(tool.type).add(t.id)
+      // carried in from a predecessor that held it: not a new one
+      if (carried(t.id).has(tool.type)) continue
+      const station = t.context?.station ?? 'counter'
+      if (!demand.has(tool.type)) demand.set(tool.type, new Map())
+      const at = demand.get(tool.type)
+      const cur = at.get(station) ?? { qty: 0, first: Infinity }
+      at.set(station, { qty: cur.qty + (tool.qty ?? 1), first: Math.min(cur.first, latest(t.id)) })
     }
   }
-  const stations = new Map()
-  for (const [type, use] of toolUse) {
-    if (!stations.has(use.station)) stations.set(use.station, [])
-    stations.get(use.station).push({ type, ...use })
+  // carriers: one per batch (four sheets of buns need four sheets, even though they are lined in one step)
+  for (const [type, at] of demand) {
+    const batches = new Set([...(usersOfType.get(type) ?? [])].map((id) => graph.tasks[id]).filter((t) => t?.batch).map((t) => `${t.dishId}|${t.recipeTaskId.split('#')[0]}|${t.batch.index}`))
+    const perStep = new Map()
+    for (const k of batches) { const step = k.split('|').slice(0, 2).join('|'); perStep.set(step, (perStep.get(step) ?? 0) + 1) }
+    const need = Math.max(0, ...perStep.values())
+    const first = [...at].sort((x, y) => x[1].first - y[1].first)[0]
+    if (first && need > first[1].qty) first[1].qty = need
   }
-  for (const [station, list] of [...stations].sort((a, b) => Math.min(...a[1].map((x) => x.first)) - Math.min(...b[1].map((x) => x.first)) || a[0].localeCompare(b[0]))) {
+  const deliveries = [] // { type, station, n, first, kept }
+  for (const [type, at] of demand) {
+    const inv = inventory.get(type)
+    let left = inv?.consumable ? Infinity : Math.max(1, inv?.count ?? 1)
+    for (const [station, d] of [...at].sort((x, y) => x[1].first - y[1].first || x[0].localeCompare(y[0]))) {
+      if (left <= 0) break
+      const n = inv?.consumable ? 1 : Math.min(left, d.qty)
+      left -= n
+      deliveries.push({ type, station, n, first: d.first, kept: inv?.kept ?? 'cupboard', consumable: !!inv?.consumable })
+    }
+  }
+  const item = (x) => (x.consumable || x.n <= 1 ? toolName(x.type, 1) : `${x.n} ${toolName(x.type, x.n)}`)
+  const by = policy?.setUpBy ?? 'station'
+  const keyOf = (x) => (by === 'tool' ? x.kept : by === 'type' ? x.type : x.station)
+  const groups = new Map()
+  for (const x of deliveries) {
+    if (!groups.has(keyOf(x))) groups.set(keyOf(x), [])
+    groups.get(keyOf(x)).push(x)
+  }
+  const ordered = [...groups].sort((a, b) => Math.min(...a[1].map((x) => x.first)) - Math.min(...b[1].map((x) => x.first)) || a[0].localeCompare(b[0]))
+  for (const [key, list] of ordered) {
     list.sort((a, b) => a.first - b.first || a.type.localeCompare(b.type))
-    const items = list.map((x) => {
-      const inv = inventory.get(x.type)
-      if (inv?.consumable) return toolName(x.type, 1)
-      const n = Math.max(1, Math.min(inv?.count ?? 1, x.qty))
-      return n > 1 ? `${n} ${toolName(x.type, n)}` : toolName(x.type, 1)
-    })
-    const g = make({ id: `mise:set-up:${station}`, operation: 'set-up', units: list.length, title: `Set up the ${station}`, text: `Get out and set up at the ${station}: ${names(items)}.`, hold: Infinity, station, extra: { setUp: true } })
-    for (const to of new Set(list.flatMap((x) => x.tasks))) addEdge({ from: g.id, to, kind: 'fs' })
+    const stationsHere = [...new Set(list.map((x) => x.station))]
+    const placesHere = [...new Set(list.map((x) => x.kept))]
+    let id, title, text, station
+    if (by === 'station') {
+      id = `mise:set-up:${key}`
+      title = `Set up the ${key}`
+      text = `Get out and set up at the ${key}: ${names(list.map(item))}.`
+      station = key
+    } else {
+      // deliver to each station in turn
+      const parts = stationsHere.map((s) => `${names(list.filter((x) => x.station === s).map(item))} to the ${s}`)
+      id = `mise:get-out:${key}`
+      title = by === 'tool' ? `Get out from ${toolPlaceName(key)}` : `Get out the ${toolName(key, 2)}`
+      text = `${by === 'tool' ? `From ${toolPlaceName(key)}, bring` : 'Bring'} ${parts.join('; ')}.`
+      station = stationsHere[0]
+    }
+    // one unit per tool type, plus a walk for every extra place visited or station delivered to
+    const units = list.length + 2 * (stationsHere.length - 1) + 2 * (placesHere.length - 1)
+    const g = make({ id, operation: 'set-up', units, title, text, hold: Infinity, station, extra: { setUp: true, delivers: list.map((x) => ({ type: x.type, station: x.station, count: x.n })) } })
+    for (const to of new Set(list.flatMap((x) => [...(usersOfType.get(x.type) ?? [])]))) addEdge({ from: g.id, to, kind: 'fs' })
   }
 }
 
@@ -258,8 +344,14 @@ function placeOrder(p) {
   const i = PLACES.indexOf(p)
   return i < 0 ? PLACES.length : i
 }
+const COLD_NAMES = { fridge: 'the fridge', freezer: 'the freezer' }
 function placeName(p) {
-  return PLACE_NAMES[p] ?? `the ${p.replace(/-/g, ' ')}`
+  return COLD_NAMES[p] ?? PLACE_NAMES[p] ?? `the ${p.replace(/-/g, ' ')}`
+}
+
+const TOOL_PLACE_NAMES = { drawer: 'the utensil drawer', cupboard: 'the cupboards', bakeware: 'the bakeware cupboard', pots: 'the pot cupboard', glassware: 'the glass cabinet', 'knife-block': 'the knife block', appliances: 'the appliance shelf', linen: 'the towel drawer', 'wrap-drawer': 'the foil and film drawer' }
+function toolPlaceName(p) {
+  return TOOL_PLACE_NAMES[p] ?? `the ${p.replace(/-/g, ' ')}`
 }
 
 function toolName(type, n) {
