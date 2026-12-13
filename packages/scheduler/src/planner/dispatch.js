@@ -23,7 +23,7 @@ function byId(a, b) { return a < b ? -1 : a > b ? 1 : 0 }
  * @param {object} graph
  * @param {object} session normalised session (participants normalised, policy merged)
  * @param {object} windows from computeWindows (relative seconds)
- * @param {object} opts { frozen?: { done: [...], running: [...] }, now: relative seconds (default 0), horizon,
+ * @param {object} opts { frozen?: { done: [...], running: [...], appointments?: [...] }, now: relative seconds (default 0), horizon,
  *   preferAssignments?: { [uuid|taskId]: participantId }   soft preference (stability bonus), see below
  *   stageGroups?: { [participantId]: [taskId] }            Phase D hint: the participant owns these chain tasks;
  *                                                          folded into preferAssignments (same bonus)
@@ -126,6 +126,11 @@ export function dispatch(graph, session, windows, opts = {}) {
     r.frozenItem = d
     if (p) { p.freeAt = Math.max(p.freeAt, r.activeEnd); p.lastContext = contextOf(r.task); p.load += (r.task.active || 0) * (r.task.tedium || 1) }
     frozenStillEnding.push(r)
+  }
+  // due take-outs of done tasks the online layer keeps (online/replan.js): their holder is busy then
+  for (const a of frozen.appointments || []) {
+    const p = pById.get(a.participantId)
+    if (p && a.end > now0) p.blocked.push({ start: a.start, end: a.end, uuid: a.uuid })
   }
   for (const r of frozenStillEnding) {
     const an = applianceNeed(r.task)

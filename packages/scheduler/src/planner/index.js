@@ -33,8 +33,10 @@ function slackSeconds(graph, policy) {
  * @param {object} options { previousPlan, frozen, now, mode, status, budgetMs, maxIterations, preferAssignments }
  *   budgetMs: Phase F wall-clock budget (default policy.searchBudgetMs offline / replanBudgetMs online; 0 skips the search)
  *   maxIterations: Phase F move cap (default policy.searchIterations / replanIterations)
- *   frozen: { done: [{ taskId, participantId, start, end }], running: [{ taskId, participantId, start, remainingActive }] }
- *     (epoch ms; `end` of a done task = after its passive phase; remainingActive in seconds)
+ *   frozen: { done: [{ taskId, participantId, start, end }], running: [{ taskId, participantId, start, remainingActive }],
+ *     appointments?: [{ uuid, participantId, start, end }] }
+ *     (epoch ms; `end` of a done task = after its passive phase; remainingActive in seconds; `appointments` are due
+ *     take-outs of done tasks that stay in the plan outside the planner: their holder's time is blocked)
  *   preferAssignments: { [uuid|taskId]: participantId } the previous plan had within the stability horizon
  */
 export function plan(graph, session, options = {}) {
@@ -354,5 +356,6 @@ function relFrozen(frozen, t0) {
   return {
     done: (frozen.done || []).map((d) => ({ ...d, start: rel(d.start), end: rel(d.end) })),
     running: (frozen.running || []).map((d) => ({ ...d, start: rel(d.start), remainingActive: d.remainingActive })),
+    appointments: (frozen.appointments || []).map((a) => ({ ...a, start: rel(a.start), end: rel(a.end) })),
   }
 }

@@ -1,8 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DOMParser } from '@xmldom/xmldom'
 
 import { simulate, createSimulation } from '../src/sim/index.js'
 import { defaultInventory } from '../src/inventory.js'
+import { loadCatalogue } from '../src/catalogue/index.js'
+import { parseRecipe } from '../src/recipe/index.js'
+import { buildGraph } from '../src/graph/index.js'
+import { plan } from '../src/planner/index.js'
 import { cakeGraph } from './fixtures/cake.graph.js'
 
 const SERVE = Date.UTC(2026, 9, 11, 18, 0, 0)
@@ -55,4 +63,32 @@ test('createSimulation advanced in small steps agrees with simulate (seed 7, cak
   // the same seed yields the same run; run() equals the stepped run too
   assert.deepEqual(createSimulation(cakeConfig()).run().metrics, whole.metrics)
   assert.notDeepEqual(simulate(cakeConfig(8)).log, whole.log)
+})
+
+// Regression: when a take-out's timer had gone off and an interrupt paused somebody for it, the re-plan dropped the
+// synthetic `…@done` appointment; the simulator then acknowledged / started an item the plan no longer had and threw
+// "applyEvent(appointmentAcknowledged): unknown item 'bday-cake:heat-oat-milk@done'". Seeds 11, 13 and 14 failed
+// that way with zero search budgets (deterministic plans).
+test('the birthday cake simulates to the end for seeds that used to lose a due take-out appointment', () => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../server/src/recipes')
+  const read = (id) => fs.readFileSync(path.join(dir, `${id}.xml`), 'utf8')
+  const catalogue = loadCatalogue(read('operations'), { DOMParser })
+  const session = {
+    id: 'c', startTime: null, now: null,
+    dishes: [{ id: 'bday-cake', recipe: parseRecipe(read('bday-cake'), { DOMParser, id: 'bday-cake' }), serveTime: Date.UTC(2026, 9, 12, 18) }],
+    participants: [{ id: 'Ada', name: 'Ada' }, { id: 'Bea', name: 'Bea' }],
+    inventory: defaultInventory(),
+    policy: { miseEnPlace: true, searchBudgetMs: 0, replanBudgetMs: 0 },
+  }
+  const graph = buildGraph(session, catalogue)
+  const draft = plan(graph, session, { mode: 'offline', status: 'draft' })
+  const work = new Set(['work', 'cleaning', 'resume', 'appointment', 'check'])
+  for (const seed of [11, 13, 14]) {
+    const res = simulate({ session: { ...session, startTime: draft.startTime }, catalogue, graph, seed, speedNoise: 0.25, lateStartProbability: 0.1 })
+    const left = res.finalPlan.lanes.flatMap((l) => l.items).filter((it) => work.has(it.kind) && it.status !== 'done')
+    assert.deepEqual(left.map((it) => it.uuid), [], `seed ${seed}: every item done`)
+    assert.ok(res.finalPlan.lanes.some((l) => l.items.some((it) => /@done$/.test(it.uuid) && it.status === 'done')), `seed ${seed}: a take-out appointment was handled`)
+    assert.ok(!res.log.some((line) => / ignored: unknown item /.test(line)), `seed ${seed}: the simulator only reports on items the plan has`)
+    assert.ok(Number.isFinite(res.metrics.lateness['bday-cake']))
+  }
 })

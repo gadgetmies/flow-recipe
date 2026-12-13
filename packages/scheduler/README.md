@@ -255,7 +255,7 @@ exactly one appointment holder, serve windows met or a diagnostic present.
 Event = { type: 'sessionStarted'|'taskStarted'|'taskDone'|'taskPaused'|'taskProgress'|'timerFired'|'appointmentAcknowledged'|'participantJoined'|'participantLeft'|'participantPaused'|'resourceChanged'|'deadlineChanged', at: epochMs, participantId?, uuid?, units?, payload? }
 State = { session, graph, catalogue, plan, events: [Event], frozen: { [uuid]: Item } }
 createState(session, catalogue, { graph? }) → State   // builds graph (unless given) and the offline plan
-applyEvent(state, event) → { state, replanNeeded: bool, reason }
+applyEvent(state, event) → { state, replanNeeded: bool, reason, ignored? }   // ignored: the uuid is not in the plan (stale)
 replan(state, now) → { state, plan, diff }       // frozen prefix, stability, placeholder reconciliation
 diffPlans(prev, next, now, horizonSeconds) → diff
 chooseInterruptTarget(state, appointment | uuid, now) → { participantId, cost, preempts: uuid|null, broadcast? } | null
@@ -263,7 +263,11 @@ dueInterrupts(state, now) → [{ item, uuid, opensAt, holder, target }]   // app
 ```
 Items carry their actuals: `taskStarted` sets `actualStart` and shifts the planned times by the delta (originals kept
 in `plannedStart`/`plannedEnd`); `taskPaused` turns the item into `kind: 'resume'` with `progress { done, of,
-remainingActive }` under the same uuid, so later events keep addressing one item.
+remainingActive }` under the same uuid, so later events keep addressing one item. A re-plan also keeps appointments
+that are due (window opening within lead + reaction) or acknowledged under their uuid, including the synthetic
+`<taskId>@done` take-out of a done task whose passive phase has ended (the planner no longer emits it; its holder's
+time is blocked via `frozen.appointments`). An event naming a uuid the plan does not have (a phone racing a re-plan)
+is not an error: `applyEvent` returns the state unchanged with `ignored: true` and the reason.
 
 ## 8. Simulation (sim/index.js)
 
