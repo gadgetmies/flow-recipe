@@ -376,7 +376,7 @@ function relFrozen(frozen, t0) {
   const rel = (x) => (x - t0) / 1000
   return {
     done: (frozen.done || []).map((d) => ({ ...d, start: rel(d.start), end: rel(d.end) })),
-    running: (frozen.running || []).map((d) => ({ ...d, start: rel(d.start), remainingActive: d.remainingActive })),
+    running: (frozen.running || []).map((d) => ({ ...d, start: rel(d.start), remainingActive: d.remainingActive, ...(d.chunks ? { chunks: d.chunks.map((c) => ({ ...c, start: rel(c.start), activeEnd: rel(c.activeEnd) })) } : {}) })),
     appointments: (frozen.appointments || []).map((a) => ({ ...a, start: rel(a.start), end: rel(a.end) })),
   }
 }

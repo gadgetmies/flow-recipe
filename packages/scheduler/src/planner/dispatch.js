@@ -167,7 +167,21 @@ export function dispatch(graph, session, windows, opts = {}) {
     r.activeEnd = now0 + Math.max(0, d.remainingActive || 0)
     r.end = r.activeEnd + (r.task.passive || 0)
     r.frozenItem = d
+    const freeBefore = p ? p.freeAt : null
     if (p) { p.freeAt = Math.max(p.freeAt, r.activeEnd); p.lastContext = contextOf(r.task); p.load += (r.task.active || 0) * (r.task.tedium || 1) }
+    // a chunked task: every chunk keeps its cook and its units (spec §6.2), so a done chunk's units are made when it
+    // was done and a cook still at their chunk is busy until it ends
+    if (Array.isArray(d.chunks) && d.chunks.length) {
+      r.chunks = d.chunks.map((c) => ({ participant: c.participantId, from: c.from, to: c.to, start: c.start, activeEnd: c.activeEnd, end: c.activeEnd + (r.task.passive || 0), own: Math.max(0, c.activeEnd - c.start) }))
+      r.start = Math.min(r.start, ...r.chunks.map((c) => c.start))
+      r.activeEnd = Math.max(...r.chunks.map((c) => c.activeEnd))
+      r.end = r.activeEnd + (r.task.passive || 0)
+      for (const c of r.chunks) {
+        const q = pById.get(c.participant)
+        if (q && c.activeEnd > now0) { q.freeAt = Math.max(q.freeAt, c.activeEnd); q.lastContext = contextOf(r.task) }
+      }
+      if (p) p.freeAt = Math.max(freeBefore, ...r.chunks.filter((c) => c.participant === p.id).map((c) => c.activeEnd))
+    }
     frozenStillEnding.push(r)
     // somebody already at a storage place keeps it until they are done there
     for (const seg of accessPlan(r.task, r.start, r.activeEnd - r.start)) {

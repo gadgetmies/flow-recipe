@@ -10,6 +10,7 @@ import { DOMParser } from '@xmldom/xmldom'
 import { planSession } from '../src/index.js'
 import { normaliseSession, computeWindows, dispatch } from '../src/planner/index.js'
 import { defaultInventory } from '../src/inventory.js'
+import { frozenFromPlan } from '../src/online/replan.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = path.resolve(here, '../../server/src/recipes')
@@ -109,4 +110,34 @@ test('a chunked split names the pieces each cook splits and returns the bowl aft
   }
   const reuse = d.items.filter((it) => it.taskId !== 'buns:split-dough' && (it.tools || []).some((t) => t.instanceId === bowl.instanceId) && it.start >= chunks[0].start)
   for (const it of reuse) assert.ok(it.start >= end - 1e-9, `${it.uuid} takes the bowl at ${it.start}, before the last chunk ends at ${end}`)
+})
+
+test('online: each chunk of a task keeps its cook and its units; a done chunk unlocks its batch', () => {
+  const { graph, windows } = lineGraph()
+  const session = { participants: [{ id: 'Ada', name: 'Ada', speed: 1 }, { id: 'Bea', name: 'Bea', speed: 1 }] }
+  const T = (sec) => sec * 1000
+  const roll = { taskId: 'd:roll', kind: 'work', title: 'roll', dependencies: [] }
+  const chunk = (pid, k, from, to, extra) => ({ ...roll, uuid: `d:roll/c${k}`, participantId: pid, units: { from, to, of: 32 }, start: T(0), actualStart: T(0), ...extra })
+  const replanAt = (now, ada, bea) => {
+    const plan = { lanes: [{ participantId: 'Ada', items: [ada] }, { participantId: 'Bea', items: [bea] }] }
+    const { frozen } = frozenFromPlan({ plan, graph, session }, T(now))
+    const s = normaliseSession({ id: 's', dishes: [], participants: session.participants, inventory: defaultInventory(), policy: { miseEnPlace: true } })
+    s.t0 = 0
+    for (const p of s.participants) p.availabilityRel = null
+    const rel = { done: [], running: frozen.running.map((d) => ({ ...d, start: d.start / 1000, chunks: d.chunks && d.chunks.map((c) => ({ ...c, start: c.start / 1000, activeEnd: c.activeEnd / 1000 })) })) }
+    const d = dispatch(graph, s, windows, { now, frozen: rel })
+    return { frozen, at: (id) => d.items.find((it) => it.taskId === id), items: d.items }
+  }
+
+  // Ada was quick: buns 1–16 rolled by 200 s; Bea is still rolling 17–32 (until 480 s) when the plan is redone at 210 s
+  const a = replanAt(210, chunk('Ada', 1, 1, 16, { status: 'done', end: T(200), actualEnd: T(200) }), chunk('Bea', 2, 17, 32, { status: 'started', end: T(480) }))
+  assert.deepEqual(a.frozen.running[0].chunks.map((c) => [c.participantId, c.from, c.to, c.start, c.activeEnd]), [['Ada', 1, 16, T(0), T(200)], ['Bea', 17, 32, T(0), T(480)]])
+  // sheet 1's buns are all there: Ada places them now, not when the rolling as a whole would have made 16 buns
+  assert.equal(a.at('d:place#b1').participantId, 'Ada')
+  assert.ok(a.at('d:place#b1').start < 240, `placing sheet 1 starts at ${a.at('d:place#b1').start}`)
+
+  // both still rolling at 100 s; Ada is the one the task is frozen on, Bea rolls until 480 s
+  const b = replanAt(100, chunk('Ada', 1, 1, 16, { status: 'started', end: T(240) }), chunk('Bea', 2, 17, 32, { status: 'started', end: T(480) }))
+  for (const it of b.items.filter((x) => x.participantId === 'Bea')) assert.ok(it.start >= 480 - 1e-9, `${it.uuid} for Bea at ${it.start}, while she is still rolling`)
+  assert.ok(b.at('d:place#b1').start < 300, 'sheet 1 is placed once its buns are rolled')
 })

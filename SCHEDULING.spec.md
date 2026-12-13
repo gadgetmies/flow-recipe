@@ -781,6 +781,11 @@ Procedure (online mode): freeze the past and the present, re-run C–F from `now
 
 - Completed tasks are removed; in-progress tasks keep their participant and get `a_j` = remaining estimate (reported
   progress for divisible tasks, else elapsed-based).
+- Completion is per batch and per chunk. A batch is its own task (sheet 1's placing, sheet 2's brushing), so marking
+  it done unlocks the next step of that batch only. A task split into chunks between cooks stays one task, but each
+  chunk keeps its cook, its unit range and its times: a done chunk's units count as made when it was done, so the
+  batch they belong to can go on, and a cook still working on their chunk is busy until it ends. Chunks not started
+  yet go to the first cook still at the task, after their own part.
 - Appointments within `policy.stabilityHorizon` keep their holder unless the holder cannot make it; then §6.3 applies.
 - `W_stable` penalises moving near-future tasks between people, so small drifts produce small plan changes.
 - Participants see a diff: "your next task changed from X to Y because the oven is running late".

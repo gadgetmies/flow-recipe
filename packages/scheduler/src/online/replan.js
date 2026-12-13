@@ -36,7 +36,10 @@ export function frozenFromPlan(state, now) {
     if (started.length) {
       const holder = started[0]
       const remaining = started.reduce((s, it) => s + remainingSeconds(state, it, now), 0) + planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0)
-      frozen.running.push({ taskId, participantId: holder.participantId, start: Math.min(...list.map((it) => it.actualStart ?? it.start)), remainingActive: remaining })
+      const entry = { taskId, participantId: holder.participantId, start: Math.min(...list.map((it) => it.actualStart ?? it.start)), remainingActive: remaining }
+      const chunks = chunksOf(state, list, planned, now)
+      if (chunks) entry.chunks = chunks
+      frozen.running.push(entry)
     } else if (pausedItems.length && task) {
       const pi = pausedItems[0]
       const remainingActive = pi.progress && pi.progress.remainingActive !== undefined ? pi.progress.remainingActive : (pi.end - pi.start) / 1000
@@ -47,7 +50,10 @@ export function frozenFromPlan(state, now) {
     } else if (done.length) {
       if (planned.length) {
         // some chunks done, others not started: the rest stays with the first holder as running work
-        frozen.running.push({ taskId, participantId: done[0].participantId, start: Math.min(...done.map((it) => it.actualStart ?? it.start)), remainingActive: planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0) })
+        const entry = { taskId, participantId: done[0].participantId, start: Math.min(...done.map((it) => it.actualStart ?? it.start)), remainingActive: planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0) }
+        const chunks = chunksOf(state, list, planned, now, done[0].participantId)
+        if (chunks) entry.chunks = chunks
+        frozen.running.push(entry)
       } else {
         frozen.done.push({
           taskId, participantId: done[0].participantId,
@@ -58,6 +64,30 @@ export function frozenFromPlan(state, now) {
     }
   }
   return { frozen, graph: { ...state.graph, tasks }, paused }
+}
+
+/**
+ * The parts of a chunked task (spec §6.2): each chunk keeps its cook and its units, so a done chunk's units count as
+ * made when it was done (the next batch can go on) and a cook still working on their chunk stays busy until it ends.
+ * Chunks not started yet go to `holder` (the first cook still at it) after their own work. Times in epoch ms.
+ * @returns {Array<{ from, to, participantId, start, activeEnd }> | null} null when the items do not carry unit ranges
+ */
+function chunksOf(state, list, planned, now, holder = null) {
+  const parts = [...list, ...planned]
+  if (parts.length < 2 || !parts.every((it) => it.units && Number.isFinite(it.units.from))) return null
+  const out = []
+  for (const it of list) {
+    if (it.status === 'done') out.push({ from: it.units.from, to: it.units.to, participantId: it.participantId, start: it.actualStart ?? it.start, activeEnd: it.actualEnd ?? it.end })
+    else if (it.status === 'started') out.push({ from: it.units.from, to: it.units.to, participantId: it.participantId, start: it.actualStart ?? it.start, activeEnd: now + remainingSeconds(state, it, now) * 1000 })
+  }
+  const who = holder ?? (list.find((it) => it.status === 'started') || list[0]).participantId
+  let at = Math.max(now, ...out.filter((c) => c.participantId === who).map((c) => c.activeEnd))
+  for (const it of planned.slice().sort((a, b) => a.units.from - b.units.from)) {
+    const len = it.end - it.start
+    out.push({ from: it.units.from, to: it.units.to, participantId: who, start: at, activeEnd: at + len })
+    at += len
+  }
+  return out.sort((a, b) => a.from - b.from)
 }
 
 /**
