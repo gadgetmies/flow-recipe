@@ -622,21 +622,24 @@ Three organisations are considered:
 sink's own duration, and the release task. Any stage group producing faster than `r*` blocks; the surplus people
 are wasted on this chain and are better used elsewhere.
 
-Scoring per candidate, in order: (a) the chain's finish `≤ LF` of its last stage; (b) effective cycle time
-`max(max_g Σ_{s∈g} u_s / d_s, 1 / r*)`, simulated against the buffers so that blocked time is included;
-(c) **workforce**: among candidates that satisfy (a), the smallest `k' ≤ k` that still does, found by removing
-replicas one at a time while the chain's finish stays inside its window, so that `k − k'` people are returned to the
-dispatcher for other work; (d) balance `max_g − min_g` of per-person per-unit load among the `k'` kept, which directly
-feeds `F`; (e) hand-offs and switches, which feed `S`; (f) fill latency, which matters when the window is tight. The
+Scoring per candidate, in order: (a) the chain's finish `≤ LF` of its last stage; (b) **cost** in seconds: the time
+from the line's start until its last unit is out, plus the person-seconds its people stand idle inside the line (each
+person from their first unit to their last, minus their work), plus blocked time against the buffers; (c) effective
+cycle time `max(max_g Σ_{s∈g} u_s / d_s, 1 / r*)`; (d) workforce, fewer first; (e) balance `max_g − min_g` of
+per-person per-unit load, which feeds `F`; (f) hand-offs and switches, which feed `S`; (g) fill latency. The cost
+decides the size of the line: another person is worth adding when they shorten the line by more than they would
+wait in it. A short stage of its own (portioning before a slow rolling) costs nothing once its person has finished
+and left the line; a stage that would wait for a slow one counts its wait. Slack in the window does not size the line
+down (an earlier rule took the fewest people that still met the deadline, so with time to spare one person did the
+whole line while the others waited for it). The
 best candidate is materialised as chunked tasks (cell slices or stage groups) with streaming edges and their buffers,
 and handed to Phase E. Phase F may revisit the choice as one of its moves.
 
 Buffers make the chain bursty: it fills `B` units, blocks until carriers return, then fills again. Workforce is
-therefore sized **per burst**, not once. A burst that is off the critical path (the first sheets, filled during the
-rise with time to spare) gets the minimum staff; a burst that is on it (the sheets that come back 15 minutes before
-serving) gets everyone free, because every minute of filling there delays the last bake. Phase D emits one chunk per
-burst with its own window, and the dispatcher's blocking rule (§5.5 step 4f) does the interleaving with other work.
-Phase D's job is to stop over-staffing the bursts that have slack.
+therefore scored **per burst**, not once: each burst has its own window, so a burst that would miss it with few
+people gets more. Phase D emits one chunk per burst with its own window, and the dispatcher's blocking rule (§5.5
+step 4f) does the interleaving with other work. The hints are preferences: the dispatch with them is kept only when
+the objective improves.
 
 **Burst deadlines with per-carrier sinks.** A burst's deadline is the latest finish of the last unit it makes (the
 latest of its last-stage instances' `LF`), less the time the sink still needs for the loads after it. Those loads

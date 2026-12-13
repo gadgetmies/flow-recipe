@@ -28,7 +28,7 @@ const clock = (ms) => new Date(ms).toISOString().slice(11, 16)
 function oven(p, graph) {
   const items = p.lanes.flatMap((l) => l.items)
   const pre = items.find((it) => /preheat$/.test(it.taskId) && it.kind === 'work')
-  const ins = items.filter((it) => /\.in(#b\d+)?$/.test(it.taskId) && (it.kind === 'work' || it.kind === 'appointment')).sort((a, b) => (a.actualStart || a.start) - (b.actualStart || b.start))
+  const ins = items.filter((it) => /\.in(#b\d+)?$/.test(it.taskId) && (it.kind === 'work' || it.kind === 'appointment')).sort((a, b) => (a.actualStart || a.start) - (b.actualStart || b.start) || (a.taskId < b.taskId ? -1 : 1))
   if (!pre || !ins.length) return { wait: null, first: null }
   const first = ins[0]
   return { wait: Math.round(((first.actualStart || first.start) - pre.passiveUntil) / 1000), first: first.taskId.split('#')[1] || '-' }

@@ -542,17 +542,17 @@ flowchart TB
   cand["enumerateCandidates for k cooks<br/>cell: each person does every stage<br/>pipeline: one stage per person<br/>hybrid: groups of stages"] --> simc
   simc["simulateChain<br/>with the carrier buffer<br/>(placing waits for a free sheet)"] --> feas
   feas["feasibleFor: finishes before the<br/>deadline and the buffer never<br/>overflows"] --> rank
-  rank["rank: feasible first, then<br/>effective cycle, fewest people,<br/>balance, hand-offs, fill latency"] --> burst
-  burst["per-burst workforce<br/>deadline = latest finish of the<br/>burst's last unit, less the rounds<br/>after it unless the windows<br/>already stagger the sheets"] --> hints
+  rank["rank: feasible first, then cost<br/>(line time + idle person time),<br/>cycle, people, balance, hand-offs"] --> burst
+  burst["per-burst choice<br/>deadline = latest finish of the<br/>burst's last unit, less the rounds<br/>after it unless the windows<br/>already stagger the sheets"] --> hints
   hints[/"hints: preferred people,<br/>chunk plans, stage groups"/] --> dispatch2["second dispatch<br/>(kept only if the objective improves)"]
 ```
 
 With the sheets staggered by the appliance sequences (D10, D13), each sheet's latest finish already leaves room for
 the bakes after it, so a burst's deadline is not shortened a second time. In the default session (buns + negroni,
 two cooks) Phase D picks a pipeline of two groups (split and roll; place, brush and sprinkle) for one burst of 64
-units; in a buns-only plan for three cooks it picks a cell with one person. In both, the dispatch without the hints
-scores better and is kept (`report.search.hintsApplied` is false): the per-sheet tasks already let the dispatcher
-spread rolling over the cooks sheet by sheet.
+units; with three cooks a hybrid: two people each split, roll and place their own sheets, one brushes and sprinkles. The hints are preferences, kept only when
+the objective improves (`report.search.hintsApplied`); either way the dispatcher spreads the per-sheet rolling over
+the cooks, and one cook splits the dough while another starts rolling the first sheet.
 
 ### D19. Phase F: improvement search
 

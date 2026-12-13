@@ -173,6 +173,24 @@ export function computeWindows(graph, t0, opts = {}) {
     if (r > windows[id].r) { windows[id].r = r; windows[id].anchored = true }
   }
 
+  // batches of one stage go in batch order (sheet 1 occupies the oven first): an earlier batch is never released after a
+  // later one, whatever tuned the later one's release (the just-in-time tries move each take-out on its own)
+  const byStage = new Map()
+  for (const id of order) {
+    const t = tasks[id]
+    if (!t.batch || frozen[id]) continue
+    const key = `${t.dishId}:${t.recipeTaskId || id}`
+    if (!byStage.has(key)) byStage.set(key, [])
+    byStage.get(key).push(id)
+  }
+  for (const ids of byStage.values()) {
+    ids.sort((a, b) => tasks[a].batch.index - tasks[b].batch.index)
+    for (let i = ids.length - 2; i >= 0; i--) {
+      const w = windows[ids[i]], next = windows[ids[i + 1]]
+      if (Number.isFinite(next.r) && w.r > next.r) w.r = next.r
+    }
+  }
+
   return { windows, criticalPathInfeasible: infeasible, suggestedStart: minLS === INF ? 0 : minLS }
 }
 

@@ -253,6 +253,41 @@ export function simulateChain(chain, cand, { units = chain.units, buffer = null 
   return { finish, blocked, cycleEffective: finish / N, exits }
 }
 
+/**
+ * What a candidate costs in time (spec §5.4): the seconds from the line's start until its last unit is out plus the
+ * person-seconds its people stand idle inside the line (each person from their first unit to their last, minus their
+ * work). More people win when they shorten the line by more than they wait; a short stage of its own (portioning before
+ * a slow rolling) costs nothing once its person has finished and left the line. Units flow unit by unit; a group's
+ * replicas take units round-robin; buffers are not modelled here (simulateChain covers them).
+ * @returns {{ cost, span, idle }} seconds
+ */
+export function lineCost(chain, cand, units = chain.units) {
+  const N = Math.max(1, units)
+  const sums = cand.groups.map((g) => g.reduce((a, i) => a + chain.stages[i].perUnit, 0))
+  let prev = new Array(N).fill(0)
+  let idle = 0
+  let span = 0
+  for (let gi = 0; gi < cand.groups.length; gi++) {
+    const d = Math.max(1, cand.replicas[gi])
+    const free = new Array(d).fill(-INF)
+    const first = new Array(d).fill(null)
+    const work = new Array(d).fill(0)
+    const exits = new Array(N)
+    for (let i = 0; i < N; i++) {
+      const r = i % d
+      const start = Math.max(prev[i], free[r] === -INF ? prev[i] : free[r])
+      if (first[r] === null) first[r] = start
+      exits[i] = start + sums[gi]
+      free[r] = exits[i]
+      work[r] += sums[gi]
+    }
+    for (let r = 0; r < d; r++) if (first[r] !== null) idle += Math.max(0, free[r] - first[r] - work[r])
+    span = Math.max(span, exits[N - 1])
+    prev = exits
+  }
+  return { cost: span + idle, span, idle }
+}
+
 /** `deadline` is for the last unit; earlier sink loads inside the simulated range must leave in time for the later ones. */
 function feasibleFor(cand, sim, start, deadline, sink) {
   if (!Number.isFinite(deadline)) return true
@@ -270,14 +305,13 @@ function feasibleFor(cand, sim, start, deadline, sink) {
 }
 
 function rankCandidates(list) {
-  return list.slice().sort((a, b) => (b.feasible - a.feasible) || (a.cycleEffective - b.cycleEffective) || (a.workforce - b.workforce) || (a.balance - b.balance) || (a.handoffs - b.handoffs) || (a.fillLatency - b.fillLatency) || byId(a.organisation, b.organisation) || byId(JSON.stringify(a.groups), JSON.stringify(b.groups)))
+  return list.slice().sort((a, b) => (b.feasible - a.feasible) || (a.cost - b.cost) || (a.cycleEffective - b.cycleEffective) || (a.workforce - b.workforce) || (a.balance - b.balance) || (a.handoffs - b.handoffs) || (a.fillLatency - b.fillLatency) || byId(a.organisation, b.organisation) || byId(JSON.stringify(a.groups), JSON.stringify(b.groups)))
 }
 
 /**
- * Choose the organisation of a chain for `k` participants (spec §5.4). Candidates are scored in the spec's
- * order: finish inside the window (incl. the sequential sink loads), effective cycle (simulated against the
- * binding buffer), workforce (replicas are removed while the window still holds), balance, hand-offs, fill
- * latency. Buffers make the chain bursty: the workforce is sized per burst of `B` units.
+ * Choose the organisation of a chain for `k` participants (spec §5.4). Candidates are ranked: finish inside the
+ * window (incl. the sequential sink loads), then cost (`lineCost`: line time + idle person time, + blocked time),
+ * effective cycle, workforce, balance, hand-offs, fill latency. Buffers make the chain bursty: the workforce is sized per burst of `B` units.
  * @param {object} chain from detectChains
  * @param {number} k participants the dispatcher expects to have free
  * @param {object} graph
@@ -309,7 +343,8 @@ export function balanceChain(chain, k, graph, session, policy, opts = {}) {
   const buffer = sink.bindsChain ? sink.carrier : null
   const candidates = rankCandidates(raw.map((c) => {
     const sim = simulateChain(chain, c, { units: N, buffer })
-    return { ...c, finish: sim.finish, blocked: sim.blocked, cycleEffective: sim.cycleEffective, feasible: feasibleFor(c, sim, start, deadline, sink) }
+    const lc = lineCost(chain, c, N)
+    return { ...c, finish: sim.finish, blocked: sim.blocked, cycleEffective: sim.cycleEffective, cost: lc.cost + sim.blocked, idle: lc.idle, feasible: feasibleFor(c, sim, start, deadline, sink) }
   }))
 
   // bursts
@@ -329,16 +364,11 @@ export function balanceChain(chain, k, graph, session, policy, opts = {}) {
     const burstStart = cursorStart
     const scored = rankCandidates(raw.map((c) => {
       const sim = simulateChain(chain, c, { units: to - from + 1, buffer: null })
-      return { ...c, finish: sim.finish, blocked: 0, cycleEffective: sim.cycleEffective, feasible: feasibleFor(c, sim, burstStart, burstDeadline, sink) }
+      const lc = lineCost(chain, c, to - from + 1)
+      return { ...c, finish: sim.finish, blocked: 0, cycleEffective: sim.cycleEffective, cost: lc.cost, idle: lc.idle, feasible: feasibleFor(c, sim, burstStart, burstDeadline, sink) }
     }))
-    let chosen = scored[0]
-    if (Number.isFinite(burstDeadline) && chosen.feasible) {
-      for (let kp = chosen.workforce - 1; kp >= 1; kp--) {
-        const smaller = scored.find((c) => c.workforce === kp && c.feasible)
-        if (!smaller) break
-        chosen = smaller
-      }
-    }
+    // scored, not sized down: the cheapest feasible candidate (line time + idle person time) wins, whatever its size
+    const chosen = scored[0]
     const finishAbs = burstStart + chosen.finish
     perBurst.push({ index: j, units: { from, to }, start: burstStart, deadline: burstDeadline, finish: finishAbs, slack: burstDeadline - finishAbs, workforce: chosen.workforce, organisation: chosen.organisation, groups: chosen.groups, replicas: chosen.replicas, cycle: chosen.cycle, feasible: chosen.feasible, candidate: chosen, ranked: scored })
     cursorStart = finishAbs + (sink.carrier && Number.isFinite(sink.carrier.restSeconds) ? sink.carrier.restSeconds : 0)

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { buildGraph } from '../src/graph/index.js'
 import { defaultInventory, mergeInventory } from '../src/inventory.js'
 import { plan, normaliseSession, computeWindows, dispatch } from '../src/planner/index.js'
-import { detectChains, sinkRate, balanceChain, enumerateCandidates, simulateChain, applyChainHints, rechooseBursts } from '../src/planner/pipeline.js'
+import { detectChains, sinkRate, balanceChain, enumerateCandidates, simulateChain, applyChainHints, rechooseBursts, lineCost } from '../src/planner/pipeline.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const load = (name) => JSON.parse(readFileSync(join(here, 'fixtures', name), 'utf8'))
@@ -109,12 +109,29 @@ test('balanceChain, 4 sheets: the hybrid wins, brush unreplicated, 64 units in �
   assert.equal(relaxed.candidates[0].organisation, 'hybrid')
   assert.deepEqual(relaxed.candidates[0].replicas, [2, 1])
   assert.ok(relaxed.candidates[0].feasible)
-  // with 40 min of slack one person suffices for the (single) burst and two are returned to the dispatcher
-  assert.equal(relaxed.perBurst[0].workforce, 1)
-  assert.equal(relaxed.perBurst[0].organisation, 'cell')
+  // slack does not size the line down: the burst is scored (line time + idle person time), and the hybrid, where nobody
+  // waits, beats one person doing everything (the old rule took the fewest people that still met the deadline)
+  assert.equal(relaxed.perBurst[0].workforce, 3)
+  assert.equal(relaxed.perBurst[0].organisation, 'hybrid')
+  const cell = relaxed.perBurst[0].ranked.find((c) => c.organisation === 'cell')
+  assert.ok(cell.feasible && cell.cost > relaxed.perBurst[0].candidate.cost)
 })
 
-test('balanceChain, 2 sheets: the carrier rate bounds the chain, first burst gets one person, the critical burst all three', () => {
+test('lineCost: line time plus idle person time; a short head stage of its own costs nothing once done', () => {
+  const chain = { units: 64, stages: [{ perUnit: 3 }, { perUnit: 15 }] }
+  const cost = (groups, replicas) => lineCost(chain, { groups, replicas })
+  // one person portions and rolls everything: 64 × 18 s, nobody waits
+  assert.deepEqual(cost([[0, 1]], [1]), { cost: 1152, span: 1152, idle: 0 })
+  // two people each portion and roll their half: half the time
+  assert.deepEqual(cost([[0, 1]], [2]), { cost: 576, span: 576, idle: 0 })
+  // one portions (192 s, then leaves), one rolls behind: the roller never waits after the first unit
+  assert.deepEqual(cost([[0], [1]], [1, 1]), { cost: 963, span: 963, idle: 0 })
+  // a slow head: the second person waits 12 s per unit
+  const slow = { units: 10, stages: [{ perUnit: 15 }, { perUnit: 3 }] }
+  assert.deepEqual(lineCost(slow, { groups: [[0], [1]], replicas: [1, 1] }), { cost: 153 + 108, span: 153, idle: 108 })
+})
+
+test('balanceChain, 2 sheets: the carrier rate bounds the chain, two bursts, each scored on its own', () => {
   const { graph, s, win } = prepared(2)
   const chain = bunsChain(graph)
   const b = balanceChain(chain, 3, graph, s, s.policy, { windows: win.windows, start: HOUR3 })
@@ -123,10 +140,13 @@ test('balanceChain, 2 sheets: the carrier rate bounds the chain, first burst get
   assert.equal(b.perBurst.length, 2)
   assert.deepEqual(b.perBurst[0].units, { from: 1, to: 32 })
   assert.deepEqual(b.perBurst[1].units, { from: 33, to: 64 })
-  assert.equal(b.perBurst[0].workforce, 1, 'the first burst has slack: one person in cell mode')
-  assert.equal(b.perBurst[0].organisation, 'cell')
-  assert.ok(b.perBurst[0].slack > 0)
-  assert.equal(b.perBurst[1].workforce, 3, 'the second burst is on the critical path: everyone')
+  // slack in the first burst does not size it down: the hybrid is the cheapest line in both
+  for (const burst of b.perBurst) {
+    assert.equal(burst.organisation, 'hybrid')
+    assert.deepEqual(burst.replicas, [2, 1])
+    assert.equal(burst.candidate.idle, 0)
+  }
+  assert.ok(b.perBurst[0].slack > b.perBurst[1].slack, 'the second burst is the critical one')
   assert.ok(b.perBurst[1].start > b.perBurst[0].finish + 15 * 60, 'the second burst waits for the sheets to come back from the oven')
   assert.equal(b.workforce, 3)
   // blocked time is included in the whole-chain effective cycle
@@ -142,15 +162,16 @@ test('applyChainHints materialises bursts as chunk plans and stage ownership tha
   // rolling is split per sheet in the graph: each sheet's rolling is one owner's whole range
   const rolls = [1, 2, 3, 4].map((i) => `buns:roll#b${i}`)
   for (const id of rolls) assert.deepEqual(hints.chunkPlan[id].map((c) => [c.from, c.to]), [[1, 16]], id)
-  // burst 1 (sheets 1–2) is one person's cell: the same owner for place/brush/sprinkle b1 and b2 and roll 1–32
-  const owner = hints.preferAssignments['buns:place#b1']
-  for (const id of ['buns:place#b2', 'buns:brush#b1', 'buns:brush#b2', 'buns:sprinkle#b1', 'buns:sprinkle#b2']) assert.equal(hints.preferAssignments[id], owner)
-  assert.equal(hints.preferAssignments['buns:roll#b1'], owner)
-  assert.equal(hints.preferAssignments['buns:roll#b2'], owner)
-  assert.ok(hints.stageGroups[owner].includes('buns:brush#b1'))
-  // burst 2 is the hybrid: brush+sprinkle of b3/b4 share one owner, sheets 3 and 4 are rolled and placed by the other two
-  assert.equal(hints.preferAssignments['buns:brush#b3'], hints.preferAssignments['buns:sprinkle#b4'])
-  assert.notEqual(hints.preferAssignments['buns:place#b3'], hints.preferAssignments['buns:brush#b3'])
+  // both bursts are the hybrid: brush+sprinkle of every sheet share one owner, each sheet is rolled and placed by one of
+  // the other two, alternating
+  const brusher = hints.preferAssignments['buns:brush#b1']
+  for (const id of ['buns:brush#b2', 'buns:brush#b3', 'buns:sprinkle#b1', 'buns:sprinkle#b4']) assert.equal(hints.preferAssignments[id], brusher)
+  assert.ok(hints.stageGroups[brusher].includes('buns:brush#b1'))
+  for (const i of [1, 2, 3, 4]) {
+    assert.equal(hints.preferAssignments[`buns:place#b${i}`], hints.preferAssignments[`buns:roll#b${i}`])
+    assert.notEqual(hints.preferAssignments[`buns:roll#b${i}`], brusher)
+  }
+  assert.notEqual(hints.preferAssignments['buns:roll#b1'], hints.preferAssignments['buns:roll#b2'])
   assert.notEqual(hints.preferAssignments['buns:roll#b3'], hints.preferAssignments['buns:roll#b4'])
   // dispatch honours the chunk plan: each sheet's rolling is one item, no greedy split
   const d = dispatch(graph, s, win.windows, { now: 0, preferAssignments: hints.preferAssignments, chunkPlan: hints.chunkPlan })
@@ -160,7 +181,7 @@ test('applyChainHints materialises bursts as chunk plans and stage ownership tha
   const d1 = dispatch(graph, s, win.windows, { now: 0, chunkPlan: Object.fromEntries(rolls.map((id) => [id, [{ from: 1, to: 16 }]])) })
   for (const id of rolls) assert.equal(d1.items.filter((it) => it.taskId === id && it.kind === 'work').length, 1)
   // rechooseBursts re-derives a different choice for Phase F
-  const alt = rechooseBursts(b, { workforceDelta: 1 })
+  const alt = rechooseBursts(b, { workforceDelta: -1 })
   assert.equal(alt.bursts[0].workforce, 2)
 })
 
@@ -187,6 +208,6 @@ test('plan() reports the chain analysis and stays sound with and without hints (
     const chain = p.report.chains.find((c) => c.stream === 'bun')
     assert.ok(chain)
     assert.equal(chain.sink.bindsChain, sheets === 2)
-    if (sheets === 2) assert.equal(chain.perBurst[0].workforce, 1)
+    if (sheets === 2) assert.equal(chain.perBurst[0].workforce, 3)
   }
 })
