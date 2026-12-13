@@ -960,7 +960,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (r.fixedStart !== null) {
         if (r.fixedStart > t + 1e-9) { waitingTimes.push(r.fixedStart); continue }
       } else if (Number.isFinite(r.window.r) && r.window.r > t + 1e-9 && !tripNeededNow(r, t)) { waitingTimes.push(r.window.r); continue }
-      else if (!r.window.anchored && !r.isCleaning && !(policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task))) && Number.isFinite(r.window.LS)) {
+      else if (!r.window.anchored && !r.isCleaning && !(policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task) || r.task.putBack)) && Number.isFinite(r.window.LS)) {
         // floating work may not start more than a float window before its latest start (spec §5.3)
         const earliest = r.window.LS - (policy.floatWindowSeconds ?? 3600)
         if (earliest > t + 1e-9) { waitingTimes.push(earliest); continue }
