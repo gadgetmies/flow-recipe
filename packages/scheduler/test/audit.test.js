@@ -1,0 +1,61 @@
+// The plan audit (scripts/plan-audit.mjs, docs/sim-findings.md) as tests: every mechanical check on a few sessions.
+// A check that is clean today is a real test; a check that finds something today is a `todo` named after the finding
+// in docs/sim-findings.md, so the suite stays green and turns the todo into a pass when the finding is fixed.
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { buildSession, planAndSimulate, simulateFrom, FIVE_COURSE } from '../scripts/plan-audit.mjs'
+import { audit, CHECK_IDS, STATIC_CHECKS } from '../scripts/plan-audit-checks.mjs'
+
+// check id → finding id, per session, for the checks that fail today (draft; `sim` for the simulated run)
+const SESSIONS = [
+  {
+    name: 'tomato soup + sandwich, 2 cooks',
+    dishes: [['tomato-soup', '18:00'], ['sandwich', '18:10']], cooks: 2, mise: true,
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', TEXT_TITLE: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', FETCH_MISMATCH: 'N14', TOOL_NOT_LISTED: 'N14', PUT_BACK_USED: 'N6', DURATION: 'N15', CONTAINER: 'N2', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3' },
+  },
+  {
+    name: 'buns + negroni, 2 cooks',
+    dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 2, mise: true, simSeed: 1,
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', TEXT_TITLE: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', FETCH_MISMATCH: 'N14', TOOL_NOT_LISTED: 'N14', PUT_BACK_USED: 'N6', STATION_TEXT: 'N15', DURATION: 'N15', CONTAINER: 'N2', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', IDLE_WAIT: 'N18', TIMER: 'N5', DIAG_FALSE_ALARM: 'N12' },
+    sim: { COLD_OUT_LONG: 'N9', FETCH_MISMATCH: 'N1', CONTAINER: 'N1', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', PING_PONG: 'N18', TIMER: 'N5', SIM_DIAG: 'N4' },
+  },
+  {
+    name: 'five-course menu, 3 cooks, no mise en place',
+    dishes: FIVE_COURSE, cooks: 3, mise: false,
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', TEXT_TITLE: 'N13', NO_SWITCH_OFF: 'N11', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', CONTAINER: 'N2', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', HOLD_EXCEEDED: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', CHUNKS: 'N10', PING_PONG: 'N18', TIMER: 'N5', DIAG_OTHER: 'N16', BLOCKED_FREE: 'N8' },
+  },
+]
+
+for (const s of SESSIONS) {
+  let cache = null
+  const run = () => {
+    if (cache) return cache
+    const built = buildSession({ dishes: s.dishes, cooks: s.cooks, seed: 1, mise: s.mise })
+    const { draft } = planAndSimulate(built)
+    cache = { draft: audit({ ...built, plan: draft, phase: 'draft' }) }
+    if (s.simSeed) {
+      const sim = simulateFrom(built, draft, { simSeed: s.simSeed })
+      cache.sim = audit({ ...built, plan: sim.final, phase: 'sim', run: sim })
+    }
+    return cache
+  }
+  for (const phase of ['draft', 'sim']) {
+    if (!s[phase]) continue
+    for (const id of CHECK_IDS) {
+      if (phase === 'sim' && STATIC_CHECKS.has(id)) continue
+      const finding = s[phase][id]
+      const label = `${s.name}${phase === 'sim' ? `, simulated (seed ${s.simSeed})` : ''}: ${id}`
+      test(label, finding ? { todo: `${finding} in docs/sim-findings.md` } : {}, () => {
+        const found = run()[phase].filter((v) => v.check === id).map((v) => v.detail)
+        assert.deepEqual(found, [])
+      })
+    }
+  }
+}
+
+test('the audit ran every check without an internal error', () => {
+  const built = buildSession({ dishes: [['tomato-soup', '18:00'], ['sandwich', '18:10']], cooks: 2, seed: 1, mise: true })
+  const { draft } = planAndSimulate(built)
+  assert.deepEqual(audit({ ...built, plan: draft, phase: 'draft' }).filter((v) => v.check === 'AUDIT_ERROR'), [])
+})

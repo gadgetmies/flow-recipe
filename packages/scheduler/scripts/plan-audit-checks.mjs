@@ -815,3 +815,4 @@ export function audit({ plan, graph, session, phase = 'draft', run = null, only 
 }
 
 export const CHECK_IDS = CHECKS.map((c) => c.id)
+export const STATIC_CHECKS = STATIC
