@@ -840,7 +840,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       urgency: fixed && r.appointmentFor ? rt.get(r.appointmentFor).task.completion.urgency : null,
       // measured from the timer, not from a take-out that follows another one
       window: fixed && r.appointmentFor ? { earliest: rt.get(r.appointmentFor).end - (rt.get(r.appointmentFor).task.completion.early || 0), latest: rt.get(r.appointmentFor).end + (rt.get(r.appointmentFor).task.completion.late || 60) } : null,
-      timer: task.passive > 0 && task.completion && task.completion.urgency !== 'relaxed' ? null : null,
+      timer: null,
       setupSeconds: setup, waitedFor: r.waitedFor,
     })
     if (setup > 0) item.setupSeconds = setup
@@ -1273,8 +1273,6 @@ export function dispatch(graph, session, windows, opts = {}) {
   }
 
   // ---- hand-offs and dependencies -----------------------------------------------------------------------
-  const itemByTask = new Map()
-  for (const it of items) if (it.kind === 'work' || it.kind === 'appointment' || it.kind === 'resume') { if (!itemByTask.has(it.taskId)) itemByTask.set(it.taskId, it) }
   for (const r of rt.values()) {
     if (!r.item) continue
     for (const e of pred.get(r.id) || []) {

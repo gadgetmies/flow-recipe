@@ -34,11 +34,6 @@ export class ToolPool {
     return this.all(type).find((i) => i.binding === key) || null
   }
 
-  /** A clean, unbound instance free at t. */
-  freeClean(type, t) {
-    return this.all(type).find((i) => i.binding === null && i.busyUntil <= t && i.state === 'clean') || null
-  }
-
   /** A free dirty instance that nobody is cleaning yet, dirtiest-longest first. */
   dirtyCandidate(type, t) {
     const list = this.all(type).filter((i) => i.binding === null && i.busyUntil <= t && i.state !== 'clean' && !i.cleaningScheduled)
