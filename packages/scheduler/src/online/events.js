@@ -11,10 +11,19 @@ import {
 const sec = (ms) => Math.round(ms / 1000)
 const lateOrEarly = (deltaMs) => (deltaMs >= 0 ? `${sec(deltaMs)} s late` : `${sec(-deltaMs)} s early`)
 
-function requireItem(state, event) {
-  const found = findItem(state.plan, event.uuid)
-  if (!found) throw new Error(`applyEvent(${event.type}): unknown item '${event.uuid}'`)
-  return found
+/**
+ * The item an event names, or null when the plan does not have it. An unknown uuid is not an error: a phone may
+ * report on an item the host's re-plan has just replaced, renamed or dropped (it acknowledges an appointment while
+ * the plan is being recomputed). Such an event is ignored (see `ignored`); an event without a uuid is malformed.
+ */
+function eventItem(state, event) {
+  if (!event.uuid) throw new Error(`applyEvent(${event.type}): uuid required`)
+  return findItem(state.plan, event.uuid)
+}
+
+/** Result for an event about an item the plan no longer has: state unchanged, no re-plan, `ignored: true`. */
+function ignored(state, event) {
+  return { state, replanNeeded: false, reason: `${event.type} ignored: unknown item '${event.uuid}' (stale after a re-plan?)`, ignored: true }
 }
 
 /** Shift the appointment item that follows a work item's timer (its take-out) together with the timer. */
@@ -85,7 +94,9 @@ function joinProfile(event) {
 // ---- the event handlers ----------------------------------------------------------------------------------------
 
 function onTaskStarted(state, event, threshold) {
-  const { item: orig, lane } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig, lane } = found
   let plan = state.plan
   const pid = event.participantId || orig.participantId
   const moved = pid !== orig.participantId
@@ -109,7 +120,9 @@ function onTaskStarted(state, event, threshold) {
 }
 
 function onTaskDone(state, event, threshold) {
-  const { item: orig } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
   let plan = state.plan
   const pid = event.participantId || orig.participantId
   const moved = pid !== orig.participantId
@@ -134,7 +147,9 @@ function onTaskDone(state, event, threshold) {
 }
 
 function onTaskPaused(state, event) {
-  const { item: orig } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
   const task = state.graph.tasks[orig.taskId]
   const p = participantOf(state.session, orig.participantId)
   const speed = p && p.speed > 0 ? p.speed : 1
@@ -164,7 +179,9 @@ function onTaskPaused(state, event) {
 }
 
 function onTaskProgress(state, event, threshold) {
-  const { item: orig } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
   const task = state.graph.tasks[orig.taskId]
   const p = participantOf(state.session, orig.participantId)
   const speed = p && p.speed > 0 ? p.speed : 1
@@ -185,7 +202,9 @@ function onTaskProgress(state, event, threshold) {
 }
 
 function onAppointmentAcknowledged(state, event) {
-  const { item: orig } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
   const pid = event.participantId || orig.participantId
   let plan = state.plan
   const moved = pid !== orig.participantId
@@ -301,7 +320,8 @@ function onResourceChanged(state, event) {
  * Apply an event (README §7 Event) and decide whether a re-plan is needed (spec §6.0.2 table).
  * @param {object} state State from createState / replan
  * @param {object} event { type, at, participantId?, uuid?, units?, payload? }
- * @returns {{ state: object, replanNeeded: boolean, reason: string }}
+ * @returns {{ state: object, replanNeeded: boolean, reason: string, ignored?: true }} `ignored` when the event names
+ *   an item (uuid) the plan no longer has, e.g. a client racing a re-plan: the state is returned unchanged
  */
 export function applyEvent(state, event) {
   if (!event || typeof event.type !== 'string') throw new Error('applyEvent: event.type required')

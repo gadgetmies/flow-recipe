@@ -87,6 +87,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     eventsCount++
     const res = applyEvent(state, ev)
     state = res.state
+    if (res.ignored) { say(now, res.reason); return }
     if (res.replanNeeded) {
       const rp = replan(state, now)
       state = rp.state
@@ -94,6 +95,8 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
       say(now, `replan: ${res.reason || 'drift'}; ${rp.diff ? rp.diff.reduce((a, d) => a + d.changes.length, 0) : 0} change(s)`)
     }
   }
+
+  const hasItem = (uuid) => state.plan.lanes.some((l) => l.items.some((it) => it.uuid === uuid))
 
   const limitMs = (cfg.maxSimHours ?? 8) * 3600 * 1000
   const nameOf = (pid) => (session.participants.find((p) => p.id === pid) || {}).name || pid
@@ -106,11 +109,16 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         const uuid = s.current.uuid
         say(now, `${nameOf(pid)} done: ${s.current.title}`)
         s.current = null
-        if (state.plan.lanes.some((l) => l.items.some((it) => it.uuid === uuid))) apply({ type: 'taskDone', at: now, participantId: pid, uuid })
+        if (hasItem(uuid)) apply({ type: 'taskDone', at: now, participantId: pid, uuid })
       }
     }
-    // 2. interrupts
-    for (const due of dueInterrupts(state, now)) {
+    // 2. interrupts: ask again after every handled one, since its events may have re-planned (moved, replaced or
+    // dropped the other due items, or changed who is free to take them)
+    const handled = new Set()
+    for (;;) {
+      const due = dueInterrupts(state, now).find((d) => !handled.has(d.uuid))
+      if (!due) break
+      handled.add(due.uuid)
       const target = due.target
       if (!target || !target.participantId) continue
       const s = sims.get(target.participantId)
@@ -122,9 +130,11 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         s.current = null
       }
       if (!s.current) {
-        const holder = sims.get(due.item.participantId)
-        if (holder && holder !== s) { /* the holder keeps their item; the target takes the appointment */ }
+        // the holder keeps their item; the target takes the appointment. The pause above may have re-planned:
+        // only act on the appointment while the plan still has it.
+        if (!hasItem(due.item.uuid)) continue
         apply({ type: 'appointmentAcknowledged', at: now, participantId: target.participantId, uuid: due.item.uuid })
+        if (!hasItem(due.item.uuid)) continue
         apply({ type: 'taskStarted', at: now, participantId: target.participantId, uuid: due.item.uuid })
         const dur = Math.max(5000, (due.item.end - due.item.start))
         s.current = { uuid: due.item.uuid, title: due.item.title, finishAt: now + dur, unitsDone: () => null }

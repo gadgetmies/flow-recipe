@@ -1,7 +1,7 @@
 // Interrupts (spec §6.3): who should handle an appointment whose holder is busy, and which appointments are due.
 
 import { switchSeconds } from '../planner/cost.js'
-import { policyOf, participantOf, allItems, findItem, currentItem, projectedEnd } from './plan-utils.js'
+import { policyOf, participantOf, allItems, findItem, currentItem, projectedEnd, appointmentOpensAt } from './plan-utils.js'
 
 const INF = Number.POSITIVE_INFINITY
 const LAMBDA_TIMER = 10
@@ -25,12 +25,6 @@ function availableAt(p, now) {
 export function liveTimers(lane, now) {
   if (!lane) return 0
   return lane.items.filter((it) => it.timer && (it.kind === 'work' || it.kind === 'resume') && it.status === 'done' && it.passiveUntil > now).length
-}
-
-function windowOpen(appointment) {
-  if (appointment.window && appointment.window.earliest !== undefined) return appointment.window.earliest
-  if (appointment.timer && appointment.timer.firesAt) return appointment.timer.firesAt
-  return appointment.start
 }
 
 /** Cost of preempting `item` (spec §6.3): free 0, units → resumeCost + time to the next unit boundary, anywhere → resumeCost, never → ∞. */
@@ -64,7 +58,7 @@ export function chooseInterruptTarget(state, appointment, now) {
   const appt = typeof appointment === 'string' ? (findItem(state.plan, appointment) || {}).item : appointment
   if (!appt) return null
   const policy = policyOf(state.session)
-  const open = windowOpen(appt)
+  const open = appointmentOpensAt(appt)
   const holderId = appt.kind === 'appointment' ? appt.participantId : (appt.timer && appt.timer.holder) || appt.participantId
   if (holderId) {
     const cur = currentItem(laneOf(state.plan, holderId), now)
@@ -111,7 +105,7 @@ export function dueInterrupts(state, now) {
   for (const it of items) {
     if (it.kind === 'appointment') {
       if (it.status !== 'planned' || it.acknowledgedAt) continue
-      consider(it, it.participantId, windowOpen(it))
+      consider(it, it.participantId, appointmentOpensAt(it))
     } else if ((it.kind === 'work' || it.kind === 'resume') && it.timer && it.status === 'done') {
       if (it.timer.appointmentUuid && uuids.has(it.timer.appointmentUuid)) continue // the appointment item covers it
       if (it.timer.handledAt) continue
