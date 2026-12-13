@@ -315,7 +315,8 @@ export function dispatch(graph, session, windows, opts = {}) {
   function tripNeededNow(r, t) {
     if (!isGatheringTask(r.task) || !Number.isFinite(r.task.hold)) return false
     // its direct users (often a measuring step) and the tasks its freshness edges point at (the real use)
-    const users = new Set((succ.get(r.id) || []).filter((e) => e.kind === 'fs' || e.kind === 'maxlag').map((e) => e.to))
+    // (not the step that puts the rest back: it waits for the uses, it is not one)
+    const users = new Set((succ.get(r.id) || []).filter((e) => (e.kind === 'fs' || e.kind === 'maxlag') && !graph.tasks[e.to]?.putBack).map((e) => e.to))
     if (!users.size) return false
     // a user held back by its own release time cannot use the food early either, and every use must be due within the
     // out-of-storage time: ice put into a glass that waits an hour for the drink is not fresh, whatever the glass says
@@ -397,7 +398,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     const u = r.task.completion ? URGENCY_RANK[r.task.completion.urgency] ?? 2 : 2
     const anchoredBoost = r.window.anchored ? 0 : 1
     // mise en place: gathering and measuring of shelf-stable ingredients comes first
-    const mise = policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task)) && !r.window.anchored ? 0 : 1
+    // (and so is putting cold ingredients back once it is due: a few minutes after their last use)
+    const mise = policy.miseEnPlace && (((isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task)) && !r.window.anchored) || (r.task.putBack && r.window.LS <= t + 1e-9)) ? 0 : 1
     // batches of one stage share their resource-free latest start: the earlier batch goes first (sheet 1 occupies the
     // oven first), so the line works sheet by sheet rather than stage by stage
     return [r.fixedStart !== null ? 0 : r.isCleaning ? 1 : 2, mise, u, r.window.LS + (priorityOffsets[r.id] || 0), r.task.batch ? r.task.batch.index : 0, anchoredBoost, -(r.task.tedium || 1), r.id]
@@ -447,7 +449,10 @@ export function dispatch(graph, session, windows, opts = {}) {
     // a dirty tool last used on the same food (same dish and same recipe step or unit stream) needs no cleaning
     const u = inst.lastUse
     if (!u || u.dishId !== task.dishId) return false
-    return u.recipeTaskId === task.recipeTaskId || (!!task.unitStream && u.unitStream === task.unitStream)
+    if (u.recipeTaskId === task.recipeTaskId || (!!task.unitStream && u.unitStream === task.unitStream)) return true
+    // or on food that ends up in the same next step: the jigger used for the rum may measure the Campari for the same
+    // drink without a rinse in between
+    return !!u.feeds && (succ.get(task.id) || []).some((e) => e.kind !== 'maxlag' && u.feeds.includes(e.to))
   }
 
   function requiredToolBindings(r, t) {
@@ -651,7 +656,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (!p || p.status === 'pending') return false
       return e.kind === 'stream' ? streamStartAt(e, p) <= r.end + 1e-9 : p.end <= r.end + 1e-9
     })
-    const follow = fsSucc.filter((s) => s.task.kind !== 'sink' && (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && waitsOnlyForUs(s)).sort((a, b) => byId(a.id, b.id))[0] || null
+    const follow = fsSucc.filter((s) => s.task.kind !== 'sink' && !s.task.putBack && (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && waitsOnlyForUs(s)).sort((a, b) => byId(a.id, b.id))[0] || null
     const dur = follow ? (follow.task.active || c.duration || 30) : (c.duration || 30)
     const uuidFor = follow ? follow.id : `${r.id}@done`
     let holder = chooseHolder(r, r.end, dur, uuidFor)
@@ -751,7 +756,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       tools.acquire(inst, { until, binding })
       // a tool this task returns (empties) is no longer bound to the input it held
       if (!binding) inst.binding = null
-      inst.lastUse = { dishId: task.dishId, recipeTaskId: task.recipeTaskId, unitStream: task.unitStream || null, station: task.context?.station || null }
+      inst.lastUse = { dishId: task.dishId, recipeTaskId: task.recipeTaskId, unitStream: task.unitStream || null, station: task.context?.station || null, feeds: (succ.get(r.id) || []).filter((e) => e.kind !== 'maxlag').map((e) => e.to) }
       r.boundTools.push({ instance: inst, soil: b.soil, binding, reserved: !!binding, type: b.type, returned: returns.has(b.type) })
       toolRefs.push({ type: b.type, instanceId: inst.id })
     }
@@ -932,6 +937,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (pr === null) continue
       if (pr > t + 1e-9) { waitingTimes.push(pr); continue }
       if (r.readySince === null) r.readySince = Math.max(pr, t)
+      // cold ingredients go back soon after their last use (graph/mise.js): due from the moment that use is over
+      if (r.task.putBack && Number.isFinite(r.task.backWithin) && !Number.isFinite(r.window.LS)) r.window = { ...r.window, LS: pr + r.task.backWithin, LF: pr + r.task.backWithin + r.window.duration }
       if (r.fixedStart !== null) {
         if (r.fixedStart > t + 1e-9) { waitingTimes.push(r.fixedStart); continue }
       } else if (Number.isFinite(r.window.r) && r.window.r > t + 1e-9 && !tripNeededNow(r, t)) { waitingTimes.push(r.window.r); continue }

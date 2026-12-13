@@ -7,6 +7,7 @@ import { propagateQuantities, streamUnit } from './quantities.js'
 import { computeTaskDurations, optionCelsius } from './timing.js'
 import { renderInstructions } from './instructions.js'
 import { applyIngredientHandling } from './mise.js'
+import { planMeasuring } from './measuring.js'
 
 const APPLIANCE_STATIONS = new Set(['oven', 'microwave'])
 const HANDOFF_SECONDS = 10
@@ -143,6 +144,8 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     return operationWithDefaults(t.operation, op)
   }
   const counter = inventory.stations?.find((s) => s.type === 'counter') ?? null
+  // measuring steps: the instrument and container the kitchen offers, and the text that names them (graph/measuring.js)
+  const measuring = planMeasuring(recipe, tasks, inventory)
 
   // --- pass 1: operation, quantities, durations, tools, appliance, own carrier ---
   const records = new Map()
@@ -174,6 +177,9 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         capacity: toolCapacity(inventory, type) ?? def?.capacity ?? null,
         count: inInventory ? toolCount(inventory, type) : 1,
       })
+    }
+    for (const t of measuring.get(task.id)?.add ?? []) {
+      tools.push({ ...t, capacity: toolCapacity(inventory, t.type), count: toolCount(inventory, t.type) })
     }
     const applianceType = APPLIANCE_STATIONS.has(op.station) ? op.station : applianceRefs[0] ?? null
     let appliance = null
@@ -280,7 +286,7 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     const batches = Number.isFinite(cap) && cap < units ? Math.ceil(units / cap) : 1
     const ranges = batchRanges(units, cap, batches)
     const qi = q.tasks[task.id]
-    const baseText = renderInstructions(task, recipe, catalogue, tasks)
+    const baseText = measuring.get(task.id)?.text ?? renderInstructions(task, recipe, catalogue, tasks)
     const word = batchWord(record)
 
     for (let b = 0; b < batches; b++) {
@@ -317,7 +323,7 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         context: { dish: dishId, station: op.station ?? 'counter', tool: tools[0]?.type ?? null },
         tedium: op.tedium ?? 1,
         requires: uniq([...(op.requires ?? []), ...(task.requires ?? [])]),
-        tools: tools.map(({ type, qty, mode, soil }) => ({ type, qty, mode, soil })),
+        tools: tools.map(({ type, qty, mode, soil, shared }) => ({ type, qty, mode, soil, ...(shared ? { shared: `${dishId}:${shared}` } : {}) })),
         // `slots`: how many slots this instance needs (one per carrier); `of`: how many the appliance has
         appliance: appliance ? (record.applianceBatched ? { ...appliance, slots: 1, of: appliance.slots } : { ...appliance }) : null,
         returnsTools,

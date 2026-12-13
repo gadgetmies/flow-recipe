@@ -86,7 +86,9 @@ test('mise en place: a gathering step per storage place, just-in-time fridge and
   for (const t of ice) assert.equal(t.hold, 300, 'ice override: 5 min')
   // the out-of-storage time runs through the measuring step to its users
   const milkMeasure = Object.values(graph.tasks).find((t) => t.operation === 'measure' && t.inputs.some((i) => i.ref === 'milk'))
-  const milkUsers = graph.edges.filter((e) => e.from === milkMeasure.id && e.kind === 'fs').map((e) => e.to)
+  // (its users, not the step that puts the milk back afterwards)
+  const milkUsers = graph.edges.filter((e) => e.from === milkMeasure.id && e.kind === 'fs' && !graph.tasks[e.to].putBack).map((e) => e.to)
+  assert.ok(milkUsers.length > 0)
   for (const u of milkUsers) assert.ok(graph.edges.some((e) => e.from === milkTrip.id && e.to === u && e.kind === 'maxlag' && e.hold === 3600))
   // every tool-using task waits for the trip that gets its tools out (one per place the tools are kept)
   const setUps = Object.values(graph.tasks).filter((t) => t.operation === 'set-up')
@@ -103,8 +105,10 @@ test('tool set-up: one trip per place the tools are kept by default, delivering 
   assert.match(counter.instructions, /4 baking sheets/)
   assert.ok(!byStation.tasks['mise:set-up:oven'])
   const byPlace = run(['buns', 'negroni'], 2, { miseEnPlace: true }).graph
-  const drawer = byPlace.tasks['mise:get-out:drawer']
-  assert.match(drawer.instructions, /to the counter; .*to the bar/)
+  // the bar tools are kept apart from the kitchen utensils: one trip to the bar drawer delivers to the counter (the
+  // jigger, for measuring) and to the bar
+  assert.doesNotMatch(byPlace.tasks['mise:get-out:drawer'].instructions, /bar spoon|strainer|jigger/)
+  assert.match(byPlace.tasks['mise:get-out:bar-drawer'].instructions, /jigger to the counter; .*bar spoon.* to the bar/)
   // every tool-using task still waits for the step that brings its tools
   for (const t of Object.values(byPlace.tasks).filter((x) => x.kind === 'work' && x.tools?.length && !x.setUp)) {
     assert.ok(byPlace.edges.some((e) => e.to === t.id && e.kind === 'fs' && byPlace.tasks[e.from]?.setUp), `${t.id} has no set-up`)
@@ -132,16 +136,18 @@ test('only one person at a storage place at a time: station set-ups that share t
       assert.ok(!(a.s < b.e - 1 && b.s < a.e - 1), `${setUpBy}: ${a.id} and ${b.id} both at ${a.place}`)
     }
   }
-  // by station, the counter and the bar both need the drawer; by tool there is one drawer trip
+  // by station, the counter (the jigger) and the bar (bar spoon, strainer) both need the bar drawer; by tool there is
+  // one bar-drawer trip
   const station = run(['buns', 'negroni'], 2, { miseEnPlace: true, setUpBy: 'station' }).graph
-  const drawerUsers = Object.values(station.tasks).filter((t) => t.access?.some((x) => x.place === 'drawer'))
+  const drawerUsers = Object.values(station.tasks).filter((t) => t.access?.some((x) => x.place === 'bar-drawer'))
   assert.ok(drawerUsers.length >= 2, drawerUsers.map((t) => t.id).join())
   const tool = run(['buns', 'negroni'], 2, { miseEnPlace: true }).graph
-  assert.deepEqual(Object.values(tool.tasks).filter((t) => t.access?.some((x) => x.place === 'drawer')).map((t) => t.id), ['mise:get-out:drawer'])
+  assert.deepEqual(Object.values(tool.tasks).filter((t) => t.access?.some((x) => x.place === 'bar-drawer')).map((t) => t.id), ['mise:get-out:bar-drawer'])
 })
 
 test('a step that follows someone at a storage place says to go when they have finished there', () => {
-  const { plan, graph } = run(['cheese-cake', 'tiramisu'], 3, { miseEnPlace: true, setUpBy: 'type' })
+  // four cooks: with three, the trips by type happen to be spread out so nobody waits at a place
+  const { plan, graph } = run(['cheese-cake', 'tiramisu'], 4, { miseEnPlace: true, setUpBy: 'type' })
   const all = items(plan)
   const follows = all.filter((it) => it.after)
   assert.ok(follows.length > 0, 'tool trips by type make people queue at the drawer and the cupboards')
@@ -169,8 +175,8 @@ test('one cook gathers in one walk: each place once, cold items last and only wh
   const walk = graph.tasks['mise:gather-shelf']
   assert.ok(walk)
   assert.deepEqual(gathers(graph).filter((t) => t.hold === Infinity && !t.stops?.includes('fridge') && t.id !== walk.id), [])
-  assert.deepEqual(walk.stops, ['pantry', 'spice-rack', 'counter', 'bar', 'fridge'])
-  assert.match(walk.instructions, /pantry.*spice rack.*drinks cabinet.*fridge, milk/)
+  assert.deepEqual(walk.stops, ['pantry', 'spice-rack', 'fruit-bowl', 'bar', 'fridge'])
+  assert.match(walk.instructions, /pantry.*spice rack.*fruit bowl.*drinks cabinet; milk.* from the fridge/)
   // the vermouth is used much later: it is not in the walk but taken out just in time
   assert.doesNotMatch(walk.instructions, /Vermouth/)
   assert.ok(gathers(graph, 'fridge').some((t) => /Vermouth/.test(t.instructions)))
@@ -196,7 +202,7 @@ test('with mise en place: shelf-stable gathering and set-up first, shelf-stable 
   const byTask = new Map()
   for (const it of all) if (it.kind !== 'blocked') byTask.set(it.taskId, it)
   // shelf-stable gathering and station set-up open the session, shared out between the cooks
-  const opening = all.filter((it) => /^mise:(gather-(pantry|spice-rack|bar|counter)|get-out:)/.test(it.taskId))
+  const opening = all.filter((it) => /^mise:(gather-(pantry|spice-rack|bar|counter|fruit-bowl)|get-out:)/.test(it.taskId))
   for (const it of opening) assert.ok(it.start <= plan.startTime + 10 * 60_000, `${it.taskId} opens the session`)
   assert.ok(new Set(opening.map((it) => it.lane)).size >= 2, 'the opening trips run in parallel')
   // every measurement of a shelf-stable ingredient happens before any cooking step of its dish other than gathering/measuring

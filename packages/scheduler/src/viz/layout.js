@@ -18,6 +18,7 @@ export const KEPT_TO_FIXTURE = {
   'knife-block': 'drawers',
   'wrap-drawer': 'drawers',
   linen: 'drawers',
+  'bar-drawer': 'bar',
 }
 
 /** Gathering storage place (graph task `storage`) → fixture kind. */
@@ -26,7 +27,9 @@ export const STORAGE_TO_FIXTURE = {
   cupboard: 'pantry',
   pantry: 'pantry',
   'spice-rack': 'spice-rack',
-  counter: 'fruit-bowl', // "the fruit bowl and bread box"
+  counter: 'fruit-bowl', // loose produce on the counter
+  'fruit-bowl': 'fruit-bowl',
+  'bread-box': 'fruit-bowl', // the bread box stands next to the fruit bowl
   bar: 'bar',
   fridge: 'fridge',
   freezer: 'freezer',

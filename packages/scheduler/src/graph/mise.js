@@ -12,7 +12,11 @@
 //     (cupboards, spice rack, drinks cabinet, ...) so that different people can make the trips in parallel;
 //   - fridge and freezer ingredients are taken out just in time, one trip per storage place for everything needed
 //     at about the same time, with a freshness edge to every task that uses them;
-//   - every station that has tools gets a set-up step that gets them out before their first use.
+//   - every station that has tools gets a set-up step that gets them out before their first use;
+//   - every trip that took ingredients out has a put-back step after the last step that uses them. A cold one is due
+//     soon after that use (`backWithin`, policy.putBackSeconds, default 5 min; the dispatcher sets its latest start
+//     when it becomes ready). A shelf-stable one has no deadline: it waits for a cook with nothing more urgent, at the
+//     latest for the end of the session.
 
 import { toSeconds } from '../units.js'
 import { defaultInventory } from '../inventory.js'
@@ -46,9 +50,9 @@ function names(list) {
   return `${uniq.slice(0, -1).join(', ')} and ${uniq[uniq.length - 1]}`
 }
 
-function minutes(seconds) {
-  const m = Math.round(seconds / 60)
-  return m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} min`
+/** "it" or "them", for the things in a list. */
+function them(list) {
+  return new Set(list).size === 1 ? 'it' : 'them'
 }
 
 /**
@@ -171,13 +175,15 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
   const split = policy?.gatherSplit === 'place' || (policy?.gatherSplit !== 'single' && people > 1)
   const places = [...new Set(shelf.map((u) => u.info.storage))].sort((a, b) => placeOrder(a) - placeOrder(b))
   const inWalk = new Set()
+  const trips = [] // { g: gathering step, place, uses, suffix }: what each trip took out, for the put-back steps (4)
   if (split) {
     for (const place of places) {
       const group = shelf.filter((u) => u.info.storage === place)
       const list = [...new Set(group.map((u) => u.ingredient.name || u.ingredient.id))]
       const from = placeName(place)
-      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather from ${from} and set out on the counter: ${names(list)}.`, hold: Infinity, extra: { gather: true, storage: place, access: [{ place, name: from, items: list.length }] } })
+      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather ${names(list)} from ${from} and set ${them(list)} out on the counter.`, hold: Infinity, extra: { gather: true, storage: place, access: [{ place, name: from, items: list.length }] } })
       for (const u of group) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
+      trips.push({ g, place, uses: group, suffix: place })
     }
   } else if (shelf.length) {
     const workStarts = Object.values(graph.tasks).filter((t) => t.kind === 'work' && !t.gather).map((t) => latest(t.id))
@@ -191,11 +197,14 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const list = [...new Set([...shelf, ...inWalk].filter((u) => u.info.storage === place).map((u) => u.ingredient.name || u.ingredient.id))]
       return { place, list }
     })
-    const text = `Gather in one walk and set out on the counter: ${steps.map((x) => `from ${placeName(x.place)}, ${names(x.list)}`).join('; ')}.`
+    const text = steps.length === 1
+      ? `Gather ${names(steps[0].list)} from ${placeName(steps[0].place)} and set ${them(steps[0].list)} out on the counter.`
+      : `Gather in one walk and set out on the counter: ${steps.map((x) => `${names(x.list)} from ${placeName(x.place)}`).join('; ')}.`
     const units = steps.reduce((n, x) => n + x.list.length, 0)
     const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, storage: null, stops, access: steps.map((x) => ({ place: x.place, name: placeName(x.place), items: x.list.length })) } })
     for (const u of [...shelf, ...inWalk]) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
     for (const u of inWalk) freshnessEdges(g, u)
+    for (const place of stops) trips.push({ g, place, uses: [...shelf, ...inWalk].filter((u) => u.info.storage === place), suffix: `shelf:${place}` })
   }
 
   // 2b. fridge and freezer, taken out just in time. Uses are grouped by when they are needed, whatever the dish:
@@ -222,13 +231,14 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     rounds.forEach((r, i) => {
       const hold = Math.min(...r.uses.map((u) => u.info.hold))
       const list = [...new Set(r.uses.map((u) => u.ingredient.name || u.ingredient.id))]
-      const text = `Take ${names(list)} out of the ${storage}. Use within ${minutes(hold)}; put back what is left.`
+      const text = `Take ${names(list)} out of the ${storage}.`
       const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage, access: [{ place: storage, name: placeName(storage), items: list.length }] } })
       for (const u of r.uses) {
         addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
         // each ingredient keeps its own limit (butter may stay out longer than milk)
         freshnessEdges(g, u)
       }
+      trips.push({ g, place: storage, uses: r.uses, suffix: `${storage}:${i + 1}` })
     })
   }
 
@@ -273,8 +283,11 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const station = t.context?.station ?? 'counter'
       if (!demand.has(tool.type)) demand.set(tool.type, new Map())
       const at = demand.get(tool.type)
-      const cur = at.get(station) ?? { qty: 0, first: Infinity }
-      at.set(station, { qty: cur.qty + (tool.qty ?? 1), first: Math.min(cur.first, latest(t.id)) })
+      const cur = at.get(station) ?? { qty: 0, first: Infinity, shared: new Set() }
+      // measured amounts that share one container (graph/measuring.js) need it once
+      const more = tool.shared && cur.shared.has(tool.shared) ? 0 : (tool.qty ?? 1)
+      if (tool.shared) cur.shared.add(tool.shared)
+      at.set(station, { qty: cur.qty + more, first: Math.min(cur.first, latest(t.id)), shared: cur.shared })
     }
   }
   // carriers: one per batch (four sheets of buns need four sheets, even though they are lined in one step)
@@ -297,7 +310,8 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       deliveries.push({ type, station, n, first: d.first, kept: inv?.kept ?? 'cupboard', consumable: !!inv?.consumable })
     }
   }
-  const item = (x) => (x.consumable || x.n <= 1 ? toolName(x.type, 1) : `${x.n} ${toolName(x.type, x.n)}`)
+  const label = (type) => inventory.get(type)?.name ?? type
+  const item = (x) => (x.consumable || x.n <= 1 ? toolName(label(x.type), 1) : `${x.n} ${toolName(label(x.type), x.n)}`)
   const by = !policy?.setUpBy || policy.setUpBy === 'auto' ? (people > 1 ? 'tool' : 'station') : policy.setUpBy
   const keyOf = (x) => (by === 'tool' ? x.kept : by === 'type' ? x.type : x.station)
   const groups = new Map()
@@ -324,12 +338,37 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       text = `${by === 'tool' ? `From ${toolPlaceName(key)}, bring` : 'Bring'} ${parts.join('; ')}.`
       station = stationsHere[0]
     }
-    // one unit per tool type, plus a walk for every extra place visited or station delivered to
-    const units = list.length + 2 * (stationsHere.length - 1) + 2 * (placesHere.length - 1)
+    // one unit per piece carried (a roll of paper counts once), plus a walk for every extra place visited or station
+    // delivered to: four baking sheets take longer to get out than one
+    const units = list.reduce((n, x) => n + (x.consumable ? 1 : x.n), 0) + 2 * (stationsHere.length - 1) + 2 * (placesHere.length - 1)
     const access = placesHere.map((place) => ({ place, name: toolPlaceName(place), items: list.filter((x) => x.kept === place).length }))
     const g = make({ id, operation: 'set-up', units, title, text, hold: Infinity, station, extra: { setUp: true, access, delivers: list.map((x) => ({ type: x.type, station: x.station, count: x.n })) } })
     for (const to of new Set(list.flatMap((x) => [...(usersOfType.get(x.type) ?? [])]))) addEdge({ from: g.id, to, kind: 'fs' })
   }
+
+  // 4. putting the ingredients back (last: the put-back steps feed nothing, so they must not take part in the latest
+  // starts above). One step per trip and place, after every step that used what the trip took out. Cold ingredients
+  // go back soon after their last use; shelf-stable ones whenever a cook has nothing more urgent, at the latest at the
+  // end of the session. (Not a maxlag edge: the uses themselves are bounded by the out-of-storage time already, and a
+  // late use must not count twice as food waiting.)
+  const backWithin = policy?.putBackSeconds ?? 300
+  for (const trip of trips) {
+    const list = [...new Set(trip.uses.map((u) => u.ingredient.name || u.ingredient.id))]
+    if (!list.length) continue
+    const from = placeName(trip.place)
+    const hold = Math.min(...trip.uses.map((u) => u.info.hold))
+    const pb = make({
+      id: `mise:put-back:${trip.suffix}`, operation: 'put-back', units: list.length, title: `Put back ${placePrep(trip.place)} ${from}`,
+      text: `Put the ${names(list)} back ${placePrep(trip.place)} ${from}.`, hold: Infinity,
+      extra: { putBack: true, backWithin: Number.isFinite(hold) ? backWithin : null, storage: trip.place, takenOutBy: trip.g.id, access: [{ place: trip.place, name: from, items: list.length }] },
+    })
+    addEdge({ from: trip.g.id, to: pb.id, kind: 'fs' })
+    for (const id of new Set(trip.uses.map((u) => u.task.id))) addEdge({ from: id, to: pb.id, kind: 'fs' })
+  }
+}
+
+function placePrep(place) {
+  return place === 'spice-rack' ? 'on' : 'in'
 }
 
 /**
@@ -344,8 +383,8 @@ function releaseLeadFor(hold, lead) {
 
 // Shelf-stable storage places in a usual walking order; recipes may name others (`storage` property), which keep
 // their name ("the cellar").
-const PLACES = ['cupboard', 'pantry', 'spice-rack', 'counter', 'bar', 'cellar']
-const PLACE_NAMES = { cupboard: 'the cupboards', pantry: 'the pantry', 'spice-rack': 'the spice rack', counter: 'the fruit bowl and bread box', bar: 'the drinks cabinet', cellar: 'the cellar' }
+const PLACES = ['cupboard', 'pantry', 'spice-rack', 'counter', 'fruit-bowl', 'bread-box', 'bar', 'cellar']
+const PLACE_NAMES = { cupboard: 'the cupboards', pantry: 'the pantry', 'spice-rack': 'the spice rack', counter: 'the counter', 'fruit-bowl': 'the fruit bowl', 'bread-box': 'the bread box', bar: 'the drinks cabinet', cellar: 'the cellar' }
 function placeOrder(p) {
   const i = PLACES.indexOf(p)
   return i < 0 ? PLACES.length : i
@@ -355,7 +394,7 @@ function placeName(p) {
   return COLD_NAMES[p] ?? PLACE_NAMES[p] ?? `the ${p.replace(/-/g, ' ')}`
 }
 
-const TOOL_PLACE_NAMES = { drawer: 'the utensil drawer', cupboard: 'the cupboards', bakeware: 'the bakeware cupboard', pots: 'the pot cupboard', glassware: 'the glass cabinet', 'knife-block': 'the knife block', appliances: 'the appliance shelf', linen: 'the towel drawer', 'wrap-drawer': 'the foil and film drawer' }
+const TOOL_PLACE_NAMES = { drawer: 'the utensil drawer', cupboard: 'the cupboards', bakeware: 'the bakeware cupboard', pots: 'the pot cupboard', glassware: 'the glass cabinet', 'knife-block': 'the knife block', appliances: 'the appliance shelf', linen: 'the towel drawer', 'wrap-drawer': 'the foil and film drawer', 'bar-drawer': 'the bar drawer' }
 function toolPlaceName(p) {
   return TOOL_PLACE_NAMES[p] ?? `the ${p.replace(/-/g, ' ')}`
 }

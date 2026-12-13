@@ -20,7 +20,8 @@ export function completionFollowUps(graph) {
   for (const e of graph.edges) {
     if (e.kind !== 'fs') continue
     const t = tasks[e.from], f = tasks[e.to]
-    if (!t || !f || !(t.passive > 0) || !t.completion || f.kind === 'sink' || (f.active || 0) > APPOINTMENT_MAX_ACTIVE) continue
+    // (putting the ingredients back after a step is not taking care of its result)
+    if (!t || !f || !(t.passive > 0) || !t.completion || f.kind === 'sink' || f.putBack || (f.active || 0) > APPOINTMENT_MAX_ACTIVE) continue
     const cur = out.get(e.from)
     if (!cur || e.to < cur) out.set(e.from, e.to)
   }

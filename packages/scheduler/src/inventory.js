@@ -1,13 +1,17 @@
 // Default kitchen inventory and helpers. Counts are per tool TYPE; recipes reference types, not instances.
 // `kept` is where a tool usually lives when not in use (a sensible default; a household may differ): mise en place
 // can gather tools by that place instead of by station (policy.setUpBy, spec §3.10).
+// `name` is how instructions call a tool when it differs from its type. `measures` marks a measuring instrument: the
+// kind of amount it measures and its useful range (g or ml), whether the measured amount can stay in it (`holds`) and
+// the soil measuring leaves. `forMeasured` marks containers a measured amount may wait in. The planner adds an
+// instrument and a container to measuring steps that do not name one (graph/measuring.js).
 
 export const TOOL_TYPES = [
   // carriers and containers
-  { type: 'bowl', count: 4, capacity: { number: 4, unit: 'l' }, kept: 'cupboard' },
+  { type: 'bowl', count: 4, capacity: { number: 4, unit: 'l' }, kept: 'cupboard', forMeasured: true },
   { type: 'large-bowl', count: 1, capacity: { number: 8, unit: 'l' }, kept: 'cupboard' },
-  { type: 'cup', count: 6, capacity: { number: 0.3, unit: 'l' }, kept: 'cupboard' },
-  { type: 'jug', count: 1, capacity: { number: 1, unit: 'l' }, kept: 'cupboard' },
+  { type: 'cup', count: 6, capacity: { number: 0.3, unit: 'l' }, kept: 'cupboard', forMeasured: true },
+  { type: 'jug', name: 'measuring jug', count: 1, capacity: { number: 1, unit: 'l' }, kept: 'cupboard', measures: { kind: 'volume', min: 50, max: 1000, holds: true, soil: 'rinse' } },
   { type: 'plate', count: 6, capacity: null, kept: 'cupboard' },
   { type: 'serving-plate', count: 2, capacity: null, kept: 'cupboard' },
   { type: 'baking-sheet', count: 4, capacity: { number: 16, unit: 'bun' }, kept: 'bakeware' },
@@ -31,13 +35,16 @@ export const TOOL_TYPES = [
   { type: 'grater', count: 1, capacity: null, kept: 'drawer' },
   { type: 'peeler', count: 1, capacity: null, kept: 'drawer' },
   { type: 'sieve', count: 1, capacity: null, kept: 'drawer' },
-  { type: 'strainer', count: 1, capacity: null, kept: 'drawer' },
-  { type: 'bar-spoon', count: 1, capacity: null, kept: 'drawer' },
+  { type: 'measuring-spoon', name: 'measuring spoons', count: 1, capacity: null, kept: 'drawer', measures: { kind: 'volume', min: 1, max: 15, units: ['tsp', 'tbsp'], soil: 'rinse' } },
+  // bar tools live with the drinks, not with the kitchen utensils
+  { type: 'strainer', count: 1, capacity: null, kept: 'bar-drawer' },
+  { type: 'bar-spoon', count: 1, capacity: null, kept: 'bar-drawer' },
+  { type: 'jigger', count: 1, capacity: null, kept: 'bar-drawer', measures: { kind: 'volume', min: 10, max: 60, units: ['oz'], soil: 'rinse' } },
   { type: 'fruit-baller', count: 1, capacity: null, kept: 'drawer' },
   { type: 'blender', count: 1, capacity: null, kept: 'appliances' },
   { type: 'ladle', count: 1, capacity: null, kept: 'drawer' },
-  { type: 'kitchen-scale', count: 1, capacity: null, kept: 'appliances' },
-  { type: 'precision-scale', count: 1, capacity: null, kept: 'appliances' },
+  { type: 'kitchen-scale', count: 1, capacity: null, kept: 'appliances', measures: { kind: 'mass', min: 2, max: 5000, soil: 'none' } },
+  { type: 'precision-scale', count: 1, capacity: null, kept: 'appliances', measures: { kind: 'mass', min: 0.1, max: 20, soil: 'none' } },
   { type: 'towel', count: 3, capacity: null, kept: 'linen' },
   // consumables modelled as tools with large counts
   { type: 'parchment-paper', count: 20, capacity: null, consumable: true, kept: 'bakeware' },
@@ -47,7 +54,7 @@ export const TOOL_TYPES = [
 
 export function defaultInventory() {
   return {
-    tools: TOOL_TYPES.map((t) => ({ ...t, capacity: t.capacity ? { ...t.capacity } : null })),
+    tools: TOOL_TYPES.map((t) => ({ ...t, capacity: t.capacity ? { ...t.capacity } : null, ...(t.measures ? { measures: { ...t.measures, ...(t.measures.units ? { units: [...t.measures.units] } : {}) } } : {}) })),
     appliances: [
       { type: 'oven', slots: 2, modes: true, modeSwitchSeconds: 600 },
       { type: 'microwave', slots: 1, modes: false, modeSwitchSeconds: 0 },

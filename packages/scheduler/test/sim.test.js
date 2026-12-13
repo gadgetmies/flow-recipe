@@ -130,7 +130,8 @@ test('the simulator hands a storage place over when the first cook leaves it, no
   const session = {
     id: 'c', startTime: null, now: null,
     dishes: ids.map((id, i) => ({ id, recipe: parseRecipe(read(id), { DOMParser, id }), serveTime: Date.UTC(2026, 9, 12, 18) + i * 600_000 })),
-    participants: [{ id: 'Ada', name: 'Ada' }, { id: 'Bea', name: 'Bea' }, { id: 'Cal', name: 'Cal' }],
+    // four cooks: with three, the trips by type happen to be spread out so nobody waits at a place
+    participants: [{ id: 'Ada', name: 'Ada' }, { id: 'Bea', name: 'Bea' }, { id: 'Cal', name: 'Cal' }, { id: 'Dee', name: 'Dee' }],
     inventory: defaultInventory(),
     policy: { miseEnPlace: true, setUpBy: 'type', searchBudgetMs: 0, replanBudgetMs: 0 },
   }

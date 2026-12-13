@@ -1,7 +1,9 @@
 // Unit normalisation shared by the parser, the catalogue and the planner.
 
 const MASS = { g: 1, gram: 1, grams: 1, kg: 1000, kilogram: 1000, kilograms: 1000, mg: 0.001, milligram: 0.001, milligrams: 0.001 }
-const VOLUME = { ml: 1, milliliter: 1, milliliters: 1, millilitre: 1, millilitres: 1, cl: 10, dl: 100, deciliter: 100, deciliters: 100, l: 1000, liter: 1000, liters: 1000, litre: 1000, litres: 1000, tsp: 5, teaspoon: 5, teaspoons: 5, tbsp: 15, tablespoon: 15, tablespoons: 15, cup: 240, cups: 240 }
+const VOLUME = { ml: 1, milliliter: 1, milliliters: 1, millilitre: 1, millilitres: 1, cl: 10, dl: 100, deciliter: 100, deciliters: 100, l: 1000, liter: 1000, liters: 1000, litre: 1000, litres: 1000, tsp: 5, teaspoon: 5, teaspoons: 5, tbsp: 15, tablespoon: 15, tablespoons: 15, cup: 240, cups: 240,
+  // ounces in recipes are fluid ounces (drinks); a mass ounce would be written in grams
+  oz: 29.57, 'fl-oz': 29.57, floz: 29.57 }
 const COUNT = new Set(['pieces', 'piece', 'pcs', 'pc', 'units', 'unit', 'portion', 'portions', 'slices', 'slice', 'dash', 'dashes'])
 const TIME = { s: 1, sec: 1, secs: 1, second: 1, seconds: 1, min: 60, mins: 60, minute: 60, minutes: 60, h: 3600, hr: 3600, hour: 3600, hours: 3600 }
 
