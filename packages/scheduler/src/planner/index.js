@@ -294,7 +294,7 @@ function planOne(graph, session, options = {}) {
         if (wasLate && derivedStart) best.diagnostics = best.diagnostics.filter((x) => x.code !== 'REPAIR_START')
         best.status = result.status
       }
-      if (!wasLate) return timePreheats(...alignTails(best, bestArgs))
+      if (!wasLate) return timePreheats(best, bestArgs)
       const left = lateOf(best)
       const cooks = s.participants.filter((p) => p.role !== 'spectator').length
       const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16)
@@ -307,49 +307,11 @@ function planOne(graph, session, options = {}) {
         // (With a fixed start, repair's REPAIR_START already proposes an earlier start or another participant.)
         best.diagnostics.push({ code: 'NEEDS_HELPER', message: `${cooks === 1 ? 'One cook cannot' : `${cooks} cooks cannot`} get every dish ready on time, however early they start: the steps that must follow each other closely do not fit. Add a helper, or serve ${Math.ceil(left / 60)} min later.`, delta: left, participants: cooks })
       }
-      return timePreheats(...alignTails(best, bestArgs))
+      return timePreheats(best, bestArgs)
     }
-    return timePreheats(...alignTails(result, { sess: session, lead: options._targetLead, notBefore: options._notBefore }))
+    return timePreheats(result, { sess: session, lead: options._targetLead, notBefore: options._notBefore })
   }
   return result
-
-  function alignTails(chosen, args) {
-    // A dish whose appliance carriers (sheets) follow each other can be ready well before its serve time: each sheet
-    // goes in as soon as a slot frees, and nothing holds the last ones back, so the food then waits. Try the
-    // carriers that much later (all of them at once; the prep before them stays where it is) and keep it when the
-    // food is fresher without anything getting later.
-    if (options.frozen) return [chosen, args]
-    const lateOf = (p) => Math.max(0, ...p.dishes.map((x) => x.late || 0))
-    const behindOf = (p) => p.dishes.reduce((a, x) => a + (x.behind || 0), 0)
-    const score = (p) => [lateOf(p), behindOf(p), staleness(p, graph) + ovenWait(p, graph, policy.preheatMarginSeconds ?? 120).over]
-    const better = (a, b) => { const x = score(a), y = score(b); for (let i = 0; i < x.length; i++) if (Math.abs(x[i] - y[i]) > 1e-6) return x[i] < y[i]; return false }
-    const seq = new Set((graph.sequences || []).flatMap((q) => [q.from, q.to]))
-    if (!seq.size) return [chosen, args]
-    let best = chosen
-    let bestArgs = args
-    for (let round = 0; round < 2; round++) for (const d of best.dishes) {
-      const gd = graph.dishes.find((x) => x.id === d.dishId)
-      if (!gd) continue
-      const items = best.lanes.flatMap((l) => l.items).filter((it) => it.dishId === d.dishId && (it.kind === 'work' || it.kind === 'appointment' || it.kind === 'resume'))
-      if (!items.length) continue
-      const ready = Math.max(...items.map((it) => it.passiveUntil || it.end))
-      const early = Math.floor((d.serveTarget - ready) / 60000) * 60
-      if (early < 120) continue
-      const carriers = items.filter((it) => seq.has(it.taskId) && it.kind === 'work')
-      if (!carriers.length) continue
-      for (const part of [1, 0.5]) {
-        const nb = { ...(bestArgs.notBefore || {}) }
-        for (const it of carriers) nb[it.taskId] = Math.max(nb[it.taskId] || 0, it.start + Math.round(early * part) * 1000)
-        const tried = plan(graph, bestArgs.sess, { ...options, _startRetry: true, _targetLead: bestArgs.lead, _notBefore: nb })
-        if (better(tried, best)) { best = tried; bestArgs = { ...bestArgs, notBefore: nb }; break }
-      }
-    }
-    if (best !== chosen) {
-      best.status = chosen.status
-      best.diagnostics = [...best.diagnostics.filter((x) => x.code !== 'START_EARLIER' && x.code !== 'NEEDS_HELPER'), ...chosen.diagnostics.filter((x) => x.code === 'START_EARLIER' || x.code === 'NEEDS_HELPER')]
-    }
-    return [best, bestArgs]
-  }
 
   /**
    * Preheat timing (spec §5.5): the forward dispatch starts a preheat as soon as its release (LS − hold) allows and

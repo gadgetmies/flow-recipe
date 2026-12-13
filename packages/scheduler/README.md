@@ -238,10 +238,9 @@ Batches and the buns line (spec §3.1, §3.3, §5.2):
 `plan(graph, session, { previousPlan, frozen, now, mode, status, preferAssignments, budgetMs, maxIterations })` → `Plan`.
 Pipeline inside: Phase C windows → Phase E dispatch → Phase D chain hints (kept only when the objective improves) →
 Phase F seeded annealing (`policy.searchIterations` moves, `searchBudgetMs` as a safety cap; 0 skips it) → Phase G
-repair ladder when a dish is late → tail alignment (`alignTails`: a dish ready two minutes or more early tries its
-appliance-sequence tasks later; offline only) → preheat timing (`timePreheats`: each preheat moved so the appliance is
+repair ladder when a dish is late → preheat timing (`timePreheats`: each preheat moved so the appliance is
 hot `preheatMarginSeconds` before its first use, or started before the task that keeps every cook busy then; also on
-re-plans, until the preheat has started). Both re-dispatch with a not-before time and keep a try only when no dish
+re-plans, until the preheat has started). It re-dispatches with a not-before time and keeps a try only when no dish
 gets later and staleness plus oven wait drops. Deterministic for a given seed.
 
 Ready siblings of one stage (same dish and recipe step) are dispatched in batch order whatever their priorities, and

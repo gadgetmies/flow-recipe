@@ -7,7 +7,7 @@
 
 import { ToolPool, AppliancePool, StationPool } from './resources.js'
 import { switchSeconds, assignmentCost } from './cost.js'
-import { tightenForHold } from './windows.js'
+import { tightenForHold, APPOINTMENT_MAX_ACTIVE } from './windows.js'
 
 const INF = Number.POSITIVE_INFINITY
 // Gathering (taking ingredients out) and measuring are separate activities: one person can gather while another measures.
@@ -15,7 +15,6 @@ function isMeasuringTask(task) { return !!task && task.operation === 'measure' }
 function isGatheringTask(task) { return !!task && task.operation === 'gather' }
 function isSettingUpTask(task) { return !!task && task.operation === 'set-up' }
 const URGENCY_RANK = { critical: 0, timed: 1, relaxed: 2 }
-const APPOINTMENT_MAX_ACTIVE = 180
 
 function byId(a, b) { return a < b ? -1 : a > b ? 1 : 0 }
 

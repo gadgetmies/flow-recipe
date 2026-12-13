@@ -6,6 +6,27 @@
 
 const INF = Number.POSITIVE_INFINITY
 
+/** A follow-up this short is handled as the completion appointment of the passive task before it (spec §6.2). */
+export const APPOINTMENT_MAX_ACTIVE = 180
+
+/**
+ * Completion couplings: a passive task (bake) and the short follow-up the dispatcher pins to the moment its timer
+ * fires (take out). The follow-up cannot start on its own: it happens exactly `duration` after the passive task starts.
+ * @returns {Map<string, string>} passive task id → follow-up task id
+ */
+export function completionFollowUps(graph) {
+  const tasks = graph.tasks
+  const out = new Map()
+  for (const e of graph.edges) {
+    if (e.kind !== 'fs') continue
+    const t = tasks[e.from], f = tasks[e.to]
+    if (!t || !f || !(t.passive > 0) || !t.completion || f.kind === 'sink' || (f.active || 0) > APPOINTMENT_MAX_ACTIVE) continue
+    const cur = out.get(e.from)
+    if (!cur || e.to < cur) out.set(e.from, e.to)
+  }
+  return out
+}
+
 /** Topological order over the edges plus the appliance sequences (Kahn; ties keep the graph's order). */
 function orderWith(graph, sequences) {
   const ids = graph.order
@@ -100,6 +121,15 @@ export function computeWindows(graph, t0, opts = {}) {
     LS[id] = ls
   }
 
+  // A passive task and its completion follow-up are one rigid piece: the follow-up happens when the timer fires, so its
+  // latest start is the passive task's latest finish (appliance sequences make that earlier than its own successors do)
+  const followUps = completionFollowUps(graph)
+  for (const [id, f] of followUps) {
+    if (!Number.isFinite(LS[id]) || frozen[f]) continue
+    const ls = LS[id] + dur(id)
+    if (ls < LS[f]) { LS[f] = ls; LF[f] = Math.min(LF[f], ls + dur(f)) }
+  }
+
   // Forward pass (resource-free), origin = 0
   const ES = {}
   const fwdDur = (id) => (frozen[id] ? Math.max(0, frozen[id].end - frozen[id].start) : dur(id))
@@ -131,6 +161,16 @@ export function computeWindows(graph, t0, opts = {}) {
     windows[id] = w
     if (!frozen[id] && Number.isFinite(LS[id]) && ES[id] > LS[id] + 1e-9) infeasible = true
     if (t.kind !== 'sink' && Number.isFinite(LS[id])) minLS = Math.min(minLS, LS[id])
+  }
+
+  // ... and so is its release: a follow-up that may not start before r (its output has a hold) means the passive task
+  // may not start before r − duration, else the follow-up's release is never honoured (it is pinned to the timer)
+  for (let i = order.length - 1; i >= 0; i--) {
+    const id = order[i]
+    const f = followUps.get(id)
+    if (!f || frozen[id] || !Number.isFinite(windows[f].r)) continue
+    const r = windows[f].r - windows[id].duration
+    if (r > windows[id].r) { windows[id].r = r; windows[id].anchored = true }
   }
 
   return { windows, criticalPathInfeasible: infeasible, suggestedStart: minLS === INF ? 0 : minLS }

@@ -566,7 +566,17 @@ for j in reverse topological order (of the edges plus the appliance sequences):
   for appliance sequences j → k: LS[j] = min(LS[j], LS[k] − lag); LF[j] = min(LF[j], LS[j] + a_j + p_j)
   // freshness: the consumer must start within hold_j of f_j, so j may not start much earlier than LS_j
   r[j]  = (hold_j finite) ? LS[j] − hold_j : −inf
+// completion couplings: a passive task j whose short follow-up k (take out, ≤ 180 s active) is pinned to j's timer
+for each such pair: LS[k] = min(LS[k], LS[j] + a_j + p_j)                  (before the releases)
+                    r[j]  = max(r[j], r[k] − (a_j + p_j))                   (after them, in reverse order)
 ```
+
+The completion couplings make a hold after a passive step count. The take-out happens when the timer fires, not when
+the dispatcher would release it, so without them the release of the take-out (baked buns keep 10 min) was never
+honoured: the put-in had no release of its own, went in as soon as a slot freed, and the last round came out up to
+nine minutes before the serve. With them the put-in is released one bake before the take-out may happen, and the
+appliance sequences' earlier latest start of the first round reaches its take-out too, so round 1 is not held back
+to round 2's release.
 
 The appliance sequences are what make the line work sheet by sheet. Without them every sheet has the same latest
 start (the windows are resource-free and the oven seems to take all four at once), so the dispatcher, which orders by
@@ -750,11 +760,10 @@ when no dish gets later and staleness plus oven wait (the hot oven's wait past t
 past its hold) drops. During cooking this runs on every re-plan with the search off, so a preheat that has not
 started yet follows slipping prep; once started it is frozen and the oven just stays hot.
 
-**Tail alignment (before preheat timing).** Sheets that follow each other through the slots can make a dish ready
-well before its serve time: each sheet goes in as soon as a slot frees and nothing holds the last ones back. When a
-dish's last item ends two minutes or more before its serve target, its carrier tasks (the ones in appliance
-sequences) are tried that much later, then half that much, all at once while the prep before them stays where it is.
-A try is kept on the same terms as the preheat timing. Re-plans during cooking skip it.
+**Dishes ready early at the oven.** Sheets that follow each other through the slots used to make a dish ready well
+before its serve time, and a post-step (tail alignment) re-dispatched the carriers later. The cause was in the windows:
+the take-out's release was bypassed because it is pinned to the bake's timer. The completion couplings (§5.3) fix it
+there, and the post-step is gone.
 
 Measured on the kitchen view's default session (buns + negroni, mise en place, serve 18:00 UTC) over 2 and 3 cooks
 and seeds 1–4 (`scripts/batching-sweep.mjs`): sheet 1 always goes in first; the oven waits 40–108 s in the draft
@@ -1205,12 +1214,11 @@ participant, number of re-plans, number of interrupts, final lateness per dish, 
   own: probably a margin per dish (the serve), and release times from the margin-free latest starts with the
   dispatcher allowed to start a released step late when that is safe.
 - Ready too early at the oven. Partly resolved. Two causes made baked dishes wait: the oven was hot long before the
-  first sheet (now timed to the first sheet, §5.5), and sheets that follow each other through the slots finish as
-  soon as they can (now shifted later by tail alignment, §5.5). What is still open:
-  - Tail alignment is a heuristic. It moves all of a dish's carrier tasks by one amount (the whole early margin, then
-    half), tries each dish twice, and keeps a try only when the score improves. It does not plan the tail backward
-    from the serve time, and it is skipped on re-plans during cooking. With three cooks the default session's buns are
-    still ready 6–7.5 min before 18:00 in the draft (2 cooks: 2 min at most).
+  first sheet (now timed to the first sheet, §5.5), and the last round went in as soon as a slot freed because the
+  take-out's release was bypassed (now carried back to the put-in by the completion couplings, §5.3). What is still open:
+  - A fresh last step still starts at its release when someone is free, so a dish can be ready up to its hold before
+    the serve time and count as fresh. The windows give a range `[LS − hold, LS]`, and the forward dispatcher takes
+    the start of it. In the default session this is now 1.5–3.5 min in the draft (2 and 3 cooks, seeds 1–3).
   - The sheets themselves can be ready early. The raised dough's 15-min hold pins the chain soon after the rise, so
     in a buns-only plan for three cooks all four sheets are sprinkled by 17:11 while sheet 1 goes in at 17:20 and sheet 3 at 17:36. That
     is within the sprinkled buns' 30-min hold, but the prep could run later or slower with fewer people.
