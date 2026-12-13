@@ -9,6 +9,7 @@ import { objectiveOf, objective } from './objective.js'
 import { detectChains, balanceChain, applyChainHints, sinkRate } from './pipeline.js'
 import { improve, initialState } from './search.js'
 import { repair, lateness as latenessOf } from './repair.js'
+import { withFreshChoice, freshVariants, fixFreshChoices } from '../graph/fresh.js'
 
 export { mergePolicy, normaliseParticipant, computeWindows, dispatch, checkPlan, shoppingList, objective, objectiveOf, detectChains, balanceChain, applyChainHints, sinkRate, improve, repair }
 
@@ -40,6 +41,23 @@ function slackSeconds(graph, policy) {
  *   preferAssignments: { [uuid|taskId]: participantId } the previous plan had within the stability horizon
  */
 export function plan(graph, session, options = {}) {
+  // servings served fresh (spec §3.8): when a dish may finish its other batches after the serve, plan both ways of
+  // timing its fresh batches (the last ones before the serve, or the first ones with the rest after it) and keep the
+  // better plan by the objective (spec §4.2); a re-plan keeps the choice the plan was made with (`freshChoice`)
+  const given = options.freshChoice && Object.keys(options.freshChoice).length ? [options.freshChoice] : null
+  const variants = given ? given.filter(() => graph.dishes.some((d) => d.fresh && !d.fresh.fixed)) : freshVariants(graph)
+  if (!variants.length) return planOne(graph, session, options)
+  let best = null
+  for (const choices of variants) {
+    const g = fixFreshChoices(withFreshChoice(graph, choices))
+    const p = planOne(g, session, options)
+    p.report.freshChoice = { ...choices }
+    if (!best || p.report.objective.total < best.report.objective.total - 1e-9) best = p
+  }
+  return best
+}
+
+function planOne(graph, session, options = {}) {
   const t0wall = Date.now()
   const s = normaliseSession(session)
   const policy = s.policy
@@ -167,7 +185,13 @@ export function plan(graph, session, options = {}) {
     // `behind`: how long after the serve time itself the dish is ready (the planner aims at 0); `late` counts only what
     // is past the late tolerance and is what gets reported
     const behind = plannedServe !== null ? Math.max(0, Math.round((plannedServe - gd.serveTime) / 1000)) : null
-    return { dishId: gd.id, title: gd.title, serveTarget: gd.serveTime, plannedServe, spread: Math.round(dd.spread || 0), holdUsed: hold, late: late === null ? null : Math.round(late), behind }
+    const out = { dishId: gd.id, title: gd.title, serveTarget: gd.serveTime, plannedServe, spread: Math.round(dd.spread || 0), holdUsed: hold, late: late === null ? null : Math.round(late), behind }
+    // servings served fresh (spec §3.8): which batches are timed to the serve, and which steps must be ready by it
+    if (gd.fresh) {
+      out.fresh = { servings: gd.fresh.servings, choice: gd.fresh.choice, tasks: gd.fresh.freshTasks || [], afterServing: gd.fresh.afterServing }
+      out.readyBy = [...new Set(graph.edges.filter((e) => e.to === gd.sinkId && e.kind === 'fs').map((e) => e.from))]
+    }
+    return out
   })
   if (!d.done && !diagnostics.some((x) => x.code === 'NO_PARTICIPANTS')) diagnostics.push({ code: 'INCOMPLETE', message: 'Some tasks could not be scheduled.' })
 

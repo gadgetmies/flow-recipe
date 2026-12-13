@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DOMParser } from '@xmldom/xmldom'
 import { planSession } from '../src/index.js'
-import { normaliseSession, computeWindows, dispatch } from '../src/planner/index.js'
+import { plan, normaliseSession, computeWindows, dispatch } from '../src/planner/index.js'
 import { defaultInventory } from '../src/inventory.js'
 import { frozenFromPlan } from '../src/online/replan.js'
 
@@ -140,4 +140,44 @@ test('online: each chunk of a task keeps its cook and its units; a done chunk un
   const b = replanAt(100, chunk('Ada', 1, 1, 16, { status: 'started', end: T(240) }), chunk('Bea', 2, 17, 32, { status: 'started', end: T(480) }))
   for (const it of b.items.filter((x) => x.participantId === 'Bea')) assert.ok(it.start >= 480 - 1e-9, `${it.uuid} for Bea at ${it.start}, while she is still rolling`)
   assert.ok(b.at('d:place#b1').start < 300, 'sheet 1 is placed once its buns are rolled')
+})
+
+test('fresh servings: only the batches that carry them keep the hold into the serve; the default keeps every batch', () => {
+  const sinkEdges = (graph) => graph.edges.filter((e) => e.to === 'buns:sink')
+  const finals = (graph) => [...new Set(sinkEdges(graph).filter((e) => e.kind === 'fs').map((e) => e.from))].sort()
+  const held = (graph) => sinkEdges(graph).filter((e) => e.kind === 'maxlag').map((e) => e.from).sort()
+  const all = run(['buns'], { cooks: 1 }).graph
+  assert.ok(finals(all).length >= 2, 'the buns finish in batches')
+  assert.deepEqual(held(all), finals(all), 'default: every batch is served fresh, as before')
+  assert.equal(all.dishes[0].fresh, undefined)
+
+  // fewer than one batch served fresh: only the last batch is timed to the serve, the others may wait
+  const some = run(['buns'], { cooks: 1, dish: { freshServings: 10 } })
+  const g = some.graph
+  assert.deepEqual(finals(g), finals(all), 'every batch is still ready by the serve')
+  assert.deepEqual(held(g), [finals(all)[finals(all).length - 1]])
+  for (const id of finals(g).slice(0, -1)) assert.equal(g.tasks[id].hold, Infinity, `${id} may wait`)
+  const d = some.plan.dishes[0]
+  assert.equal(d.late, 0)
+  assert.deepEqual(d.fresh.tasks, held(g))
+  assert.ok(!some.plan.diagnostics.some((x) => x.code === 'SPREAD'), 'the spread of batches nobody eats fresh is not reported')
+})
+
+test('fresh servings with the rest finished after the serve: the objective chooses which batch is timed to it', () => {
+  // one cook, guests eat while the cook bakes on: the first batch can be timed to the serve and the rest follow
+  const { graph, plan: chosen, session } = run(['buns'], { cooks: 1, dish: { freshServings: 10, finishAfterServing: true } })
+  const both = ['last', 'first'].map((choice) => plan(graph, session, { freshChoice: { buns: choice } }))
+  const best = both.reduce((a, b) => (b.report.objective.total < a.report.objective.total ? b : a))
+  assert.deepEqual(chosen.report.freshChoice, best.report.freshChoice, 'the plan with the lower objective wins')
+  assert.equal(chosen.report.objective.total, best.report.objective.total)
+  for (const p of both) assert.equal(p.dishes[0].late, 0, `${p.report.freshChoice.buns}: on time`)
+  const first = both.find((p) => p.report.freshChoice.buns === 'first')
+  const fd = first.dishes[0]
+  assert.deepEqual(fd.readyBy, fd.fresh.tasks, "'first': the serve waits only for the fresh batch")
+  const ends = (p, ids) => p.lanes.flatMap((l) => l.items).filter((it) => ids.includes(it.taskId)).map((it) => it.end)
+  const others = graph.dishes[0].fresh.finals.map((f) => f.id).filter((id) => !fd.fresh.tasks.includes(id))
+  assert.ok(Math.max(...ends(first, others)) > fd.plannedServe, "'first': the other batches are finished after the serve")
+  // a re-plan keeps the choice the plan was made with
+  const again = plan(graph, session, { freshChoice: chosen.report.freshChoice })
+  assert.deepEqual(again.report.freshChoice, chosen.report.freshChoice)
 })

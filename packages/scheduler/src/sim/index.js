@@ -301,7 +301,9 @@ export function computeMetrics(plan, session, extra = {}) {
   const lateness = {}
   for (const d of plan.dishes || []) {
     // the dish is ready when its last cooking step is done; washing up after it does not make it late
-    const finals = plan.lanes.flatMap((l) => l.items).filter((it) => it.dishId === d.dishId && WORK_KINDS.has(it.kind) && it.kind !== 'cleaning')
+    // (a dish whose other batches may be finished after the serve is ready when the steps it is served from are)
+    const readyBy = Array.isArray(d.readyBy) && d.fresh && d.fresh.afterServing && d.fresh.choice === 'first' ? new Set(d.readyBy) : null
+    const finals = plan.lanes.flatMap((l) => l.items).filter((it) => it.dishId === d.dishId && WORK_KINDS.has(it.kind) && it.kind !== 'cleaning' && (!readyBy || readyBy.has(it.taskId)))
     const last = finals.length ? Math.max(...finals.map((it) => it.actualEnd || it.end)) : null
     lateness[d.dishId] = last === null ? null : Math.round((last - d.serveTarget) / 1000)
   }

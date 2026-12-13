@@ -90,6 +90,9 @@ Session {
     serveTime: Time,                  // target T_d
     earlyTolerance: Duration = 0,     // may finish this much before T_d (holding permitting)
     lateTolerance:  Duration = 5 min, // reported late only past this; the plan still aims at T_d
+    freshServings?: number = all,     // how many servings (final output units) are served fresh (§3.8)
+    finishAfterServing: bool = false, // the batches not served fresh may be finished after T_d (the cooks are not
+                                      // the ones eating); false = everything is ready by T_d
   }],
   participants: [{
     id, name,
@@ -279,6 +282,24 @@ of the model: the spread between the first and last portion is bounded by `hold`
 batches whose spread exceeds `hold`, the scheduler first tries a holding resource (warming drawer, oven on low after
 the last batch), then reports a soft violation with the actual spread so the host can decide (§5.7).
 
+**Servings served fresh.** A dish may say how many of its servings are served fresh (`freshServings`, in the units
+of its final output, default all). When its last steps run in batches (sheets, oven rounds) and fewer servings than
+the whole dish are served fresh, only the batches that carry them keep the hold into `serve_d`: as few as cover
+`freshServings`, so with less than one batch served fresh, one batch is timed to the serve. The other batches lose
+the hold (their food may wait, and their release times no longer pull them towards the serve). Which batches carry
+the fresh servings is not fixed by the recipe or by batch order:
+
+- With everything ready by `T_d` (`finishAfterServing: false`, also when the cooks are the ones being served), the
+  freshest batches are the last ones before the serve.
+- With `finishAfterServing: true`, the planner also plans the first batches timed to the serve and the others after
+  it (the serve then waits only for the fresh batches), and keeps whichever plan has the lower objective (§4.2): it
+  usually wins when there is not enough time, or hands, to finish everything before `T_d`. A re-plan keeps the
+  choice the plan was made with (`report.freshChoice`).
+
+The objective's `Q` term counts, for these dishes only, how long the fresh batches wait past their hold before the
+serve; the plan's dish entry names the fresh batches (`fresh`) and the steps the serve waits for (`readyBy`), and the
+spread reported against the hold is between the fresh batches only. Without `freshServings` nothing changes.
+
 ### 3.9 Buffers, carriers and blocking
 
 Units between two stages have to sit somewhere. That somewhere is a **carrier** (a baking sheet, a plate, a bowl, a
@@ -438,7 +459,7 @@ relaxes 1–5, 7 or 8.
 
 ### 4.2 Objective
 
-Minimise `W_fair·F + W_idle·I + W_switch·S + W_interrupt·N + W_robust·R + W_span·M + W_stable·C`, with default weights
+Minimise `W_fair·F + W_idle·I + W_switch·S + W_interrupt·N + W_robust·R + W_span·M + W_stable·C + W_fresh·Q`, with default weights
 chosen so the terms rank as: feasibility ≫ fairness and idle ≫ switching ≫ robustness ≫ makespan.
 
 | Term | Definition |
@@ -449,9 +470,10 @@ chosen so the terms rank as: feasibility ≫ fairness and idle ≫ switching ≫
 | `N` interrupts | number of appointments whose holder had to be given a split task, plus number of appointments with less than `lead` free time before them. A proxy for runtime interrupt risk. |
 | `R` robustness | negative slack: `Σ_j max(0, buffer − (LF_j − f_j))` for critical-chain tasks, so the plan keeps `policy.slackBuffer` (default 10 % of active time, min 2 min) before hard deadlines. |
 | `M` makespan | `max_p (last finish) − min_p (first start)`. Low weight by design. |
+| `Q` freshness | for dishes with `freshServings` (§3.8): Σ over the batches served fresh of `max(0, serve − finish − hold)`. Other dishes keep their release times as the freshness pull, so their plans are unchanged. |
 | `C` stability | only during re-planning: number of tasks whose participant or start (by more than 2 min) changed versus the previous plan within the next `policy.stabilityHorizon` (15 min). |
 
-Defaults: `W_fair = 10, W_idle = 8, W_switch = 3, W_interrupt = 5, W_robust = 2, W_span = 1, W_stable = 4`. All loads
+Defaults: `W_fair = 10, W_idle = 8, W_switch = 3, W_interrupt = 5, W_robust = 2, W_span = 1, W_stable = 4, W_fresh = 2`. All loads
 and durations are normalised to minutes before weighting.
 
 ---
@@ -999,7 +1021,7 @@ them so a recipe author never has to repeat them.
 
 | Parameter | Default | Effect |
 |---|---|---|
-| `weights` (`W_fair`, `W_idle`, `W_switch`, `W_interrupt`, `W_robust`, `W_span`, `W_stable`) | 10, 8, 3, 5, 2, 1, 4 | objective (§4.2) |
+| `weights` (`W_fair`, `W_idle`, `W_switch`, `W_interrupt`, `W_robust`, `W_span`, `W_stable`, `W_fresh`) | 10, 8, 3, 5, 2, 1, 4, 2 | objective (§4.2) |
 | `switchMatrix` | `sameContext` 0, `any` 10, `measuring` 10, `otherTool` 15, `otherStation` 30, `afterCleaning` 30 | setup times (§3.7); no dish term |
 | `minChunk` | 3 min | smallest piece of divisible work |
 | `maxIdleStretch` | 8 min | idle penalty threshold |

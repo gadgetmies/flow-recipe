@@ -1,7 +1,7 @@
 // Session policy defaults (spec §11) and merge helper.
 
 export const DEFAULT_POLICY = Object.freeze({
-  weights: { fair: 10, idle: 8, switch: 3, interrupt: 5, robust: 2, span: 1, stable: 4, late: 10, violation: 1000 }, // late: per second past the serve window; violation: per hard-constraint violation (spec §5.6)
+  weights: { fair: 10, idle: 8, switch: 3, interrupt: 5, robust: 2, span: 1, stable: 4, fresh: 2, late: 10, violation: 1000 }, // late: per second past the serve window; violation: per hard-constraint violation (spec §5.6)
   switchMatrix: { sameContext: 0, any: 10, otherTool: 15, otherStation: 30, afterCleaning: 30, measuring: 10 },
   minChunkSeconds: 180,
   maxIdleStretchSeconds: 480,

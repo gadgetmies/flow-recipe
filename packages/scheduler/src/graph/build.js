@@ -1,5 +1,6 @@
 // Phases A and B (spec §5.1, §5.2): Session + Catalogue → Graph (README §5).
 
+import { applyFreshChoice } from './fresh.js'
 import { defaultInventory, toolCapacity, toolCount } from '../inventory.js'
 import { expandTasks } from './expand.js'
 import { propagateQuantities, streamUnit } from './quantities.js'
@@ -431,6 +432,22 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
       if (Number.isFinite(outputHold)) addEdge({ from: instance.id, to: sinkId, kind: 'maxlag', lag: 0, ffLag: 0, hold: outputHold, unitStream: null })
     }
   }
+  // servings served fresh (spec §3.8): only the batches of the last steps that carry them keep the hold into the serve
+  const finals = []
+  for (const outputId of q.finalOutputs) {
+    const src = outputs.get(outputId)
+    const prod = records.get(src.task.id)
+    const outputHold = src.output.hold != null && Number.isFinite(src.output.hold) ? Math.min(src.output.hold, hold) : hold
+    for (const { instance } of prod.instances) {
+      if (!finals.some((f) => f.id === instance.id)) finals.push({ id: instance.id, step: src.task.id, index: instance.batch ? instance.batch.index : 0, units: instance.units || 1, outputHold, taskHold: instance.hold })
+    }
+  }
+  const freshServings = Number.isFinite(dish.freshServings) && dish.freshServings >= 0 ? dish.freshServings : null
+  const stepUnits = new Map()
+  for (const f of finals) stepUnits.set(f.step, (stepUnits.get(f.step) || 0) + f.units)
+  const fresh = freshServings !== null && Number.isFinite(hold) && finals.some((f) => f.index > 0) && freshServings < Math.max(...stepUnits.values())
+    ? { servings: freshServings, afterServing: !!dish.finishAfterServing, finals, choice: 'last' }
+    : null
   graph.dishes.push({
     id: dishId,
     recipeId: dish.recipeId ?? recipe.id,
@@ -441,7 +458,9 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     temperature: recipe.serving?.temperature ?? 'ambient',
     hold,
     sinkId,
+    ...(fresh ? { fresh } : {}),
   })
+  if (fresh) applyFreshChoice(graph, dishId, 'last')
 
   // --- buffers for stream edges (spec §3.9, §5.2 step 2) ---
   const successors = new Map()
