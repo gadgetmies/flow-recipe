@@ -398,8 +398,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     const u = r.task.completion ? URGENCY_RANK[r.task.completion.urgency] ?? 2 : 2
     const anchoredBoost = r.window.anchored ? 0 : 1
     // mise en place: gathering and measuring of shelf-stable ingredients comes first
-    // (and so is putting cold ingredients back once it is due: a few minutes after their last use)
-    const mise = policy.miseEnPlace && (((isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task)) && !r.window.anchored) || (r.task.putBack && r.window.LS <= t + 1e-9)) ? 0 : 1
+    // (and so is putting cold ingredients back: right after their last use, the measuring that took what was needed)
+    const mise = policy.miseEnPlace && (((isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task)) && !r.window.anchored) || (r.task.putBack && Number.isFinite(r.window.LS))) ? 0 : 1
     // batches of one stage share their resource-free latest start: the earlier batch goes first (sheet 1 occupies the
     // oven first), so the line works sheet by sheet rather than stage by stage
     return [r.fixedStart !== null ? 0 : r.isCleaning ? 1 : 2, mise, u, r.window.LS + (priorityOffsets[r.id] || 0), r.task.batch ? r.task.batch.index : 0, anchoredBoost, -(r.task.tedium || 1), r.id]

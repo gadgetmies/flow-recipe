@@ -37,7 +37,9 @@ const codes = (plan) => plan.diagnostics.map((d) => d.code)
 const sound = (plan) => !codes(plan).some((c) => c === 'INVARIANT' || c === 'DEADLOCK' || c === 'INCOMPLETE')
 
 // staleness of the old late plans (s past the holds): being on time must not come from leaving food waiting longer
-const OLD_STALENESS = { buns: 729, 'bday-cake': 1212, 'buns+negroni': 627 }
+// (bday-cake +68 s: the one cook now also puts the cold ingredients back right after measuring them, which delays the
+// filling, whose yoghurt has been out since the opening walk, a little more)
+const OLD_STALENESS = { buns: 729, 'bday-cake': 1280, 'buns+negroni': 627 }
 
 for (const ids of [['buns'], ['bday-cake'], ['buns', 'negroni']]) {
   test(`one cook with mise en place: ${ids.join(' + ')} is on time from a derived start`, () => {

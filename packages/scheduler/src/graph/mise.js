@@ -13,10 +13,10 @@
 //   - fridge and freezer ingredients are taken out just in time, one trip per storage place for everything needed
 //     at about the same time, with a freshness edge to every task that uses them;
 //   - every station that has tools gets a set-up step that gets them out before their first use;
-//   - every trip that took ingredients out has a put-back step after the last step that uses them. A cold one is due
-//     soon after that use (`backWithin`, policy.putBackSeconds, default 5 min; the dispatcher sets its latest start
-//     when it becomes ready). A shelf-stable one has no deadline: it waits for a cook with nothing more urgent, at the
-//     latest for the end of the session.
+//   - every trip that took ingredients out has a put-back step after the last step that uses them. A cold one goes
+//     right after that use, with the mise steps (`backWithin`, policy.putBackSeconds, default 1 min, orders it among
+//     them; the dispatcher sets its latest start when it becomes ready). A shelf-stable one has no deadline: it waits
+//     for a cook with nothing more urgent, at the latest for the end of the session.
 
 import { toSeconds } from '../units.js'
 import { defaultInventory } from '../inventory.js'
@@ -168,8 +168,10 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
   // 2a. shelf-stable ingredients, at the start. With more than one cook, one step per storage place (cupboards,
   // spice rack, drinks cabinet...) so that the trips can run in parallel. With one cook, one walk through the kitchen
   // that visits each place once: shelf-stable places first, then the fridge and the freezer last, so cold items are
-  // out for the shortest time. Cold items join the walk only when they will be used well within their
-  // out-of-storage time (half of it, by the estimated latest starts); the rest come out just in time (2b).
+  // out for the shortest time. Cold items join the walk only when they will be used well within their out-of-storage
+  // time (half of it, by the estimated latest starts: one cook gets to things later than they estimate), and later uses
+  // of an item the walk takes out anyway within that time less a quarter of an hour; the rest come out just in time
+  // (2b).
   const shelf = uses.filter((u) => !Number.isFinite(u.info.hold))
   const people = (session.participants ?? []).length
   const split = policy?.gatherSplit === 'place' || (policy?.gatherSplit !== 'single' && people > 1)
@@ -188,10 +190,13 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
   } else if (shelf.length) {
     const workStarts = Object.values(graph.tasks).filter((t) => t.kind === 'work' && !t.gather).map((t) => latest(t.id))
     const start = workStarts.length ? Math.min(...workStarts) : 0
-    for (const u of uses) {
-      if (!Number.isFinite(u.info.hold) || u.info.hold < lead) continue
-      if (Math.max(...targetsOf(u).map(latest)) - start <= u.info.hold / 2) inWalk.add(u)
-    }
+    const cold = uses.filter((u) => Number.isFinite(u.info.hold) && u.info.hold >= lead)
+    const useAt = (u) => Math.max(...targetsOf(u).map(latest))
+    for (const u of cold) if (useAt(u) - start <= u.info.hold / 2) inWalk.add(u)
+    // a later use of something the walk takes out anyway comes along when it is due within the out-of-storage time
+    // (less a quarter of an hour): the egg for brushing with the eggs for the dough, not a second trip for it
+    const walked = new Set([...inWalk].map((u) => u.ingredient.id))
+    for (const u of cold) if (!inWalk.has(u) && walked.has(u.ingredient.id) && useAt(u) - start <= Math.max(lead, u.info.hold - lead)) inWalk.add(u)
     const stops = [...places, ...['fridge', 'freezer'].filter((c) => [...inWalk].some((u) => u.info.storage === c))]
     const steps = stops.map((place) => {
       const list = [...new Set([...shelf, ...inWalk].filter((u) => u.info.storage === place).map((u) => u.ingredient.name || u.ingredient.id))]
@@ -207,22 +212,26 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     for (const place of stops) trips.push({ g, place, uses: [...shelf, ...inWalk].filter((u) => u.info.storage === place), suffix: `shelf:${place}` })
   }
 
-  // 2b. fridge and freezer, taken out just in time. Uses are grouped by when they are needed, whatever the dish:
-  // one trip takes out everything needed within the next quarter of an hour (or, for items that keep only briefly,
-  // such as ice, within half their out-of-storage time, item by item).
+  // 2b. fridge and freezer, taken out just in time. Uses are grouped by when they are needed, whatever the dish: one
+  // trip takes out everything whose real use (through a measuring step, its users) falls within the out-of-storage time
+  // of the first, less a quarter of an hour of margin (the eggs for the dough and the egg for brushing come out once
+  // when the brushing is within the hour; a use later than that gets a trip, and a put-back, of its own). Items that
+  // keep only briefly, such as ice, go item by item within half their out-of-storage time.
   for (const storage of ['fridge', 'freezer']) {
     const group = uses.filter((u) => u.info.storage === storage && !inWalk.has(u)).sort((a, b) => latest(a.task.id) - latest(b.task.id) || a.task.id.localeCompare(b.task.id))
     if (!group.length) continue
     const shortLived = (u) => u.info.hold < lead
     const rounds = []
+    const useAt = (u) => Math.max(latest(u.task.id), ...targetsOf(u).map(latest))
     const cluster = (list, span, key) => {
       for (const u of list) {
         const last = rounds.findLast((r) => r.key === key)
-        if (last && latest(u.task.id) - last.first <= span) last.uses.push(u)
+        const within = typeof span === 'function' ? span(last, u) : span
+        if (last && useAt(u) - last.first <= within) last.uses.push(u)
         else rounds.push({ key, first: latest(u.task.id), uses: [u] })
       }
     }
-    cluster(group.filter((u) => !shortLived(u)), lead, '')
+    cluster(group.filter((u) => !shortLived(u)), (round, u) => Math.max(lead, Math.min(u.info.hold, ...(round?.uses ?? []).map((x) => x.info.hold)) - lead), '')
     for (const ing of [...new Set(group.filter(shortLived).map((u) => u.ingredient.id))]) {
       const list = group.filter((u) => u.ingredient.id === ing)
       cluster(list, Math.min(...list.map((u) => u.info.hold)) / 2, ing)
@@ -351,7 +360,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
   // go back soon after their last use; shelf-stable ones whenever a cook has nothing more urgent, at the latest at the
   // end of the session. (Not a maxlag edge: the uses themselves are bounded by the out-of-storage time already, and a
   // late use must not count twice as food waiting.)
-  const backWithin = policy?.putBackSeconds ?? 300
+  const backWithin = policy?.putBackSeconds ?? 60
   for (const trip of trips) {
     const list = [...new Set(trip.uses.map((u) => u.ingredient.name || u.ingredient.id))]
     if (!list.length) continue
