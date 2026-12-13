@@ -612,14 +612,14 @@ export function dispatch(graph, session, windows, opts = {}) {
     return r
   }
 
-  function chooseHolder(r, endTime, dur, appointmentUuid = null) {
+  function chooseHolder(r, endTime, dur, appointmentUuid = null, lead = policy.leadSeconds) {
     let best = null, bestCost = INF
     for (const p of participants) {
       p.timers = p.timers.filter((x) => x.firesAt > r.activeEnd)
       if (p.timers.length >= p.maxTimers) continue
-      if (!availableThrough(p, endTime - policy.leadSeconds, endTime + dur)) continue
-      if (laneBlockOverlap(p, endTime - policy.leadSeconds, endTime + dur)) continue
-      if (p.freeAt > endTime - policy.leadSeconds + 1e-9 && p.id !== r.participant) continue
+      if (!availableThrough(p, endTime - lead, endTime + dur)) continue
+      if (laneBlockOverlap(p, endTime - lead, endTime + dur)) continue
+      if (p.freeAt > endTime - lead + 1e-9 && p.id !== r.participant) continue
       const exp = Math.max(1, expected[p.id])
       let cost = policy.weights.fair * 60 * ((loads[p.id] || 0) - exp) / exp
       cost += 10 * p.timers.length
@@ -654,15 +654,30 @@ export function dispatch(graph, session, windows, opts = {}) {
     })
     const follow = fsSucc.filter((s) => s.task.kind !== 'sink' && (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && waitsOnlyForUs(s)).sort((a, b) => byId(a.id, b.id))[0] || null
     const dur = follow ? (follow.task.active || c.duration || 30) : (c.duration || 30)
-    const holder = chooseHolder(r, r.end, dur, follow ? follow.id : `${r.id}@done`)
+    const uuidFor = follow ? follow.id : `${r.id}@done`
+    let holder = chooseHolder(r, r.end, dur, uuidFor)
+    let at = r.end
+    let lead = policy.leadSeconds
+    if (!holder) {
+      // another take-out at about the same moment (two sheets put in a minute apart by one cook): a shorter walk-up,
+      // or this one right after it within the completion's late tolerance, rather than leaving it to an interrupt
+      const late = c.late ?? 60
+      const ends = [...new Set(participants.flatMap((p) => p.blocked.filter((b) => b.end > r.end - policy.leadSeconds && b.end <= r.end + late + 1e-9).map((b) => b.end)))].sort((a, b) => a - b)
+      for (const e of ends) {
+        const tryAt = Math.max(r.end, e)
+        const tryLead = Math.max(0, tryAt - e)
+        holder = chooseHolder(r, tryAt, dur, uuidFor, tryLead)
+        if (holder) { at = tryAt; lead = tryLead; break }
+      }
+    }
     if (!holder) {
       diagnostics.push({ code: 'NO_APPOINTMENT_HOLDER', message: `Nobody is free to handle the end of '${r.task.title}'; it will be an interrupt.`, task: r.id })
       return
     }
     holder.timers.push({ firesAt: r.end, taskId: r.id })
-    holder.blocked.push({ start: r.end - policy.leadSeconds, end: r.end + dur / holder.speed, uuid: follow ? follow.id : `${r.id}@done` })
+    holder.blocked.push({ start: at - lead, end: at + dur / holder.speed, uuid: uuidFor })
     if (follow) {
-      follow.fixedStart = r.end
+      follow.fixedStart = at
       follow.fixedParticipant = holder.id
       follow.appointmentFor = r.id
       r.appointment = { holder: holder.id, uuid: follow.id, dur }
@@ -803,7 +818,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       units: chunkIndex !== null ? { from: chunkOf.from, to: chunkOf.to, of: task.units } : (task.units > 1 && task.unitStream ? { from: 1, to: task.units, of: task.units } : null),
       dependencies: (pred.get(r.id) || []).map((e) => e.from), tools: toolRefs, passiveUntil: task.passive > 0 ? end : null,
       urgency: fixed && r.appointmentFor ? rt.get(r.appointmentFor).task.completion.urgency : null,
-      window: fixed && r.appointmentFor ? { earliest: t - (rt.get(r.appointmentFor).task.completion.early || 0), latest: t + (rt.get(r.appointmentFor).task.completion.late || 60) } : null,
+      // measured from the timer, not from a take-out that follows another one
+      window: fixed && r.appointmentFor ? { earliest: rt.get(r.appointmentFor).end - (rt.get(r.appointmentFor).task.completion.early || 0), latest: rt.get(r.appointmentFor).end + (rt.get(r.appointmentFor).task.completion.late || 60) } : null,
       timer: task.passive > 0 && task.completion && task.completion.urgency !== 'relaxed' ? null : null,
       setupSeconds: setup, waitedFor: r.waitedFor,
     })

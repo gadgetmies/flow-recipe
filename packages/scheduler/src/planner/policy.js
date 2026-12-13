@@ -28,6 +28,7 @@ export const DEFAULT_POLICY = Object.freeze({
   setUpBy: 'auto',
   minAppointmentPassiveSeconds: 180,
   leadSeconds: 30,
+  preheatMarginSeconds: 120, // an oven (or other preheated appliance) is planned hot this long before its first use (spec §5.5)
   reactionSeconds: 30,
   ackTimeoutSeconds: 15,
   replanThresholdSeconds: 90,
