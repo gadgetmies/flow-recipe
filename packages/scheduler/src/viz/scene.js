@@ -613,3 +613,30 @@ export function progressAt(scene, t) {
   })
   return { done, total: scene.totalTasks, remaining: scene.totalTasks - done, dishes }
 }
+
+/**
+ * Each cook's share of the hands-on work: done by `t` and in the whole session (walks and passive time not counted).
+ * @returns {{ doneMs: number, totalMs: number, cooks: Array<{ id, name, color, doneMs, totalMs, share, plannedShare }> }}
+ *   share = the cook's part of everyone's work done by `t` (0..1, 0 before anything is done); plannedShare = their
+ *   part of the whole session's work
+ */
+export function sharesAt(scene, t) {
+  const cooks = scene.cooks.map((c) => {
+    let doneMs = 0
+    let totalMs = 0
+    for (const it of scene.items) {
+      if (it.participantId !== c.id || !WORK_KINDS.has(it.kind)) continue
+      const ms = Math.max(0, it.end - it.start)
+      totalMs += ms
+      doneMs += Math.max(0, Math.min(t, it.end) - it.start)
+    }
+    return { id: c.id, name: c.name, color: c.color, doneMs, totalMs }
+  })
+  const doneMs = cooks.reduce((a, c) => a + c.doneMs, 0)
+  const totalMs = cooks.reduce((a, c) => a + c.totalMs, 0)
+  for (const c of cooks) {
+    c.share = doneMs > 0 ? c.doneMs / doneMs : 0
+    c.plannedShare = totalMs > 0 ? c.totalMs / totalMs : 0
+  }
+  return { doneMs, totalMs, cooks }
+}

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DOMParser } from '@xmldom/xmldom'
 import { defaultInventory } from '../src/inventory.js'
-import { buildScene, cookAt, kitchenLayout, kitchenNeeds, progressAt, runSession, slotsAt, stationItemsAt, toolsAt, WALK_SECONDS_PER_TILE } from '../src/viz/index.js'
+import { buildScene, cookAt, kitchenLayout, kitchenNeeds, progressAt, runSession, sharesAt, slotsAt, stationItemsAt, toolsAt, WALK_SECONDS_PER_TILE } from '../src/viz/index.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = path.resolve(here, '../../server/src/recipes')
@@ -126,6 +126,23 @@ test('scene: tools, dirty pile, appliance slots and progress over time', () => {
   assert.deepEqual([p1.done, p1.remaining], [5, 0])
   assert.equal(p1.dishes[0].ready, true)
   assert.equal(p1.dishes[0].late, (min(22) - min(30)) / 1000)
+})
+
+test('scene: each cook\'s share of the hands-on work so far and in the whole session', () => {
+  const scene = buildScene({ plan: tinyPlan(), participants: [{ id: 'a', name: 'Ada' }, { id: 'b', name: 'Bea' }], inventory: defaultInventory() })
+  const at = (t) => Object.fromEntries(sharesAt(scene, t).cooks.map((c) => [c.name, c]))
+  const before = at(min(0))
+  assert.deepEqual([before.Ada.share, before.Bea.share, before.Ada.doneMs], [0, 0, 0])
+  // by 9 min Ada has chopped (4), started the boil (1) and washed the knife (1); Bea has stirred for 1 of her 2 minutes
+  const mid = at(min(9))
+  assert.deepEqual([mid.Ada.doneMs, mid.Bea.doneMs], [6 * 60_000, 60_000])
+  assert.ok(Math.abs(mid.Ada.share - 6 / 7) < 1e-9)
+  // the whole session: Ada 7 minutes of hands-on work (passive boiling not counted), Bea 2
+  const end = sharesAt(scene, scene.end)
+  assert.equal(end.totalMs, 9 * 60_000)
+  assert.equal(end.doneMs, end.totalMs)
+  assert.ok(Math.abs(at(scene.end).Bea.share - 2 / 9) < 1e-9)
+  assert.ok(Math.abs(mid.Bea.plannedShare - 2 / 9) < 1e-9)
 })
 
 test('scene: a truncated simulation drops what did not happen', () => {

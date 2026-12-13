@@ -2,7 +2,7 @@
 // controls. Self-contained: recipes, the operation catalogue and a few pre-computed sessions are embedded in the page;
 // other sessions are simulated in the browser with the bundled scheduler (deterministic for a given seed).
 
-import { runSession, progressAt, cookAt } from '../../scheduler/src/viz/index.js'
+import { runSession, progressAt, sharesAt, cookAt } from '../../scheduler/src/viz/index.js'
 import { TOOL_TYPES } from '../../scheduler/src/inventory.js'
 import { createKitchen, DISH_COLOURS, shortTitle, fmtTimer as dur } from './iso.js'
 import { glyphSvg, materialIcon } from './glyphs.js'
@@ -338,6 +338,19 @@ function updateUi(force = false) {
         <div class="dish-foot"><span>${d.done}/${d.total} tasks${d.ready ? ' ✓' : ''}</span><span>${when} <em class="${s.cls}">${s.text}</em></span></div></div>`
     })
     .join('')
+  // each cook's share of the hands-on work so far (the plan's share for the whole session before anything is done)
+  const sh = sharesAt(scene, t)
+  const pctOf = (x) => `${Math.round(x * 100)}%`
+  const started = sh.doneMs > 0
+  $('shares').innerHTML =
+    `<div class="share-bar${started ? '' : ' planned'}" role="img" aria-label="${esc(sh.cooks.map((c) => `${c.name} ${pctOf(started ? c.share : c.plannedShare)}`).join(', '))}">` +
+    sh.cooks.map((c) => `<i style="width:${((started ? c.share : c.plannedShare) * 100).toFixed(2)}%;background:${c.color}"></i>`).join('') +
+    `</div><div class="share-list">` +
+    sh.cooks
+      .map((c) => `<span><i style="background:${c.color}"></i><b>${esc(c.name)}</b> ${started ? pctOf(c.share) : '–'} <span class="muted">· ${dur(c.doneMs)} done · plan ${pctOf(c.plannedShare)}</span></span>`)
+      .join('') +
+    `</div>`
+  const shareOf = Object.fromEntries(sh.cooks.map((c) => [c.id, c]))
   $('mini').innerHTML =
     `<span><b>${pr.done}</b>/${pr.total}</span>` +
     pr.dishes
@@ -396,7 +409,7 @@ function updateUi(force = false) {
         const cls = diff > 5000 ? 'over' : diff < -5000 ? 'under' : ''
         return `<div class="cc-next muted">last: ${esc(shortTitle(last.title))} took ${dur(took)} (est. ${dur(last.estimate || took)}${cls ? `, <span class="${cls}">${diff > 0 ? '+' : '−'}${dur(Math.abs(diff))}</span>` : ''})</div>`
       })() : ''
-      return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
+      return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="share" title="Share of the hands-on work done so far (plan for the whole session: ${pctOf(shareOf[c.id].plannedShare)})">${started ? pctOf(shareOf[c.id].share) : '0%'}</span><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
         <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
         ${timeRow}
         ${it ? `${!active ? `<div class="cc-next muted">for: ${esc(it.title)}</div>` : ''}${handoverNote(it)}${it.instructions ? `<div class="cc-instr">${esc(it.instructions)}</div>` : ''}${taskChips(it)}` : ''}
