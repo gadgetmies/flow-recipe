@@ -494,7 +494,9 @@ export function dispatch(graph, session, windows, opts = {}) {
           for (const cand of tools.all(need.type)) {
             if (!cand.binding || bindings.some((b) => b.instance === cand)) continue
             const consumer = [...rt.values()].find((x) => x.status === 'pending' && predKeys(x).has(cand.binding))
-            if (consumer && (consumer.task.inputs || []).some((i) => myOuts.has(i.ref)) && consumer.task.dishId === task.dishId) {
+            // the consumer must take OUR output (this batch's), not the same output of a sibling batch: sheet 3 must
+            // not take the sheet that holds sheet 2's buns
+            if (consumer && [...myOuts].some((o) => predKeys(consumer).has(bindKey(task, o))) && consumer.task.dishId === task.dishId) {
               if (cand.busyUntil > t + 1e-9) return { ok: false, bindings: [], missingType: need.type, needsCleaning: null, waitUntil: cand.busyUntil }
               inst = cand; break
             }
@@ -912,6 +914,22 @@ export function dispatch(graph, session, windows, opts = {}) {
       ready.push(r)
     }
     ready.sort((a, b) => cmpKey(priorityKey(a), priorityKey(b)))
+    // batches of one stage are the same work on different carriers: whatever the priorities (search offsets, hints),
+    // the lower batch takes the earliest place among its ready siblings, so sheet 1 is always ahead of sheet 2
+    const slotsByStage = new Map()
+    ready.forEach((r, i) => {
+      if (!r.task.batch || r.fixedStart !== null) return
+      const key = `${r.task.dishId}:${r.task.recipeTaskId}`
+      if (!slotsByStage.has(key)) slotsByStage.set(key, [])
+      slotsByStage.get(key).push(i)
+    })
+    if (slotsByStage.size) {
+      const sorted = ready.slice()
+      for (const idx of slotsByStage.values()) {
+        const members = idx.map((i) => sorted[i]).sort((a, b) => a.task.batch.index - b.task.batch.index)
+        idx.forEach((i, j) => { ready[i] = members[j] })
+      }
+    }
 
     let placedAny = false
     for (const r of ready) {
