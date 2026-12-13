@@ -127,9 +127,21 @@ The scheduler works on an expanded, scaled task graph. Expansion follows the exi
 
 - **Quantity propagation.** Amounts flow backwards from the dish's final output as today (`amountsLeft`). The result
   is, for every task, the number of *units* it handles (`n_j`) and the number of *batches* the tool capacity forces
-  (`ceil(n_j / capacity)`; e.g. 64 buns, sheets of 16 → 4 sheet-batches; oven holds 2 sheets → 2 bake rounds).
+  (`ceil(n_j / capacity)`; e.g. 64 buns, sheets of 16 → 4 sheet batches).
 - **Batch instantiation.** A task whose tool capacity forces batches is instantiated once per batch, each with its own
-  precedence links, so the oven rounds are separate tasks with separate completion events.
+  precedence links and the range of units it covers (`#b1` = buns 1–16, …). An appliance step on a carrier is
+  instantiated **once per carrier**, not once per appliance load: four bakes of one sheet each, each needing one of the
+  oven's two slots (`appliance: { slots: 1, of: 2 }`), each with its own completion event. The slots limit how many
+  sheets are in at once; they do not group sheets into rounds, so a sheet goes in as soon as it is ready and a slot is
+  free (§5.3 appliance sequences, §5.5).
+- **Batch boundaries upstream.** A per-unit producer that only works the units (no tools of its own, nothing to hand
+  back, no appliance) and streams into a batched stage of the same size is split at that stage's batch boundaries:
+  rolling 64 buns becomes `roll-buns#b1`–`#b4`, 16 buns each. Each part is a real task, so one person can roll sheet 1,
+  hand it on and come back for sheet 2 (with the switching cost counted), or two people can take different sheets.
+  The scheduler derives the split from the downstream carrier capacity; the recipe keeps one task per step and never
+  repeats a step per batch. The split propagates upstream through such producers and stops at one that has tools, an
+  appliance, something to hand back or a different unit count (split-dough hands back the bowl and the towel, so it
+  stays one task; its stream edges give each rolling batch its own 16 pieces).
 - **Join flattening.** `<join>` groups (see `buns.xml`) become one task whose duration is the sum of the children and
   whose instruction text concatenates them.
 - **Cleaning tasks** are not in the recipe; the scheduler generates them (§3.5).
@@ -146,7 +158,7 @@ Each task instance `j` carries:
 | `divisible` | `none`, `units(minChunk)`, `team(maxPeople, speedup)` | operation (§3.2) |
 | `preemptible` | `never`, `units`, `anywhere(resumeCost)` | operation |
 | `tools` | list of `{type, qty, mode, soilAfter}`; mode is `active` (held during `a_j`), `reserved` (held until the output is consumed) or `consumed` | recipe `<tool>` + operation defaults |
-| `appliance` | `{type, slots, mode}` e.g. oven, 1 slot, 225 °C | recipe options |
+| `appliance` | `{type, slots, of, mode}`: slots this task needs, of how many the appliance has, e.g. oven, 1 slot of 2, 225 °C | recipe options, inventory |
 | `hold_j` | how long the task's output stays good before its consumer must start | recipe output `hold` (§10.1), default ∞ |
 | `completion` | for `p_j > 0`: `{ urgency, earlyTol, lateTol, activeDuration }` of the event that ends the passive phase | operation (§3.6) |
 | `context_j` | `(activity, station, primaryTool)` used for switching cost; the dish is not part of it | derived |
@@ -172,12 +184,27 @@ Three kinds of edges, all derived from input/output references:
 
 1. **Finish-to-start (FS).** Default. `s_k ≥ f_j` when `k` consumes an output of `j`.
 2. **Streaming (SS + FF with lags).** When both `j` and `k` are per-unit over the same unit stream (bun 1..64), `k` may
-   start after the first unit is through `j`: `s_k ≥ s_j + perUnit_j + handoff`, and `f_k ≥ f_j + perUnit_k`. This is
-   what makes pipelines possible. How far `j` may run ahead of `k` is bounded by the **buffer** between them, which is
+   start after the first unit it needs is through `j`, and finish once `j` has made the last unit it needs. Each stream
+   edge records which of the producer's units the consumer batch needs, `units: { from, to, of }` (a half-open range
+   of the producer instance's own units). With `perUnit_j` per unit:
+   `s_k ≥ s_j + perUnit_j × (from + 1) + handoff` and `f_k ≥ f_j − perUnit_j × (of − to) + perUnit_k`.
+   So sheet 2 of a 64-bun split (`units: { from: 16, to: 32, of: 64 }`) may start once bun 17 is cut and finish once
+   bun 32 is, not after bun 64. Between batches of the same size the range is the whole producer (roll `#b1` → place
+   `#b1`: `{ 0, 16, 16 }`). These are the nominal lags the resource-free windows use (the FF lag may be negative); the
+   dispatcher and the simulator apply the range to the producer's real progress (§5.5). This is what makes pipelines
+   possible. How far `j` may run ahead of `k` is bounded by the **buffer** between them, which is
    physical: the sheets, plates, bowls or counter space that hold units in between (§3.9). `j` may not start unit `i`
    until the carrier that held unit `i − B` has been released, where `B` is the buffer's capacity in units.
 3. **Maximum lag (freshness).** `s_k ≤ f_j + hold_j`. The consumer must start before the output degrades. Whipped
-   cream, beaten egg white, hot caramel, anything "serve immediately".
+   cream, beaten egg white, hot caramel, anything "serve immediately". The hot oven is a shared state, not food: its
+   hold counts to its **first use** only (the first sheet). While the sheets follow each other the oven stays hot in
+   use, so later sheets get no maximum-lag edge from the preheat.
+
+Not an edge: **appliance sequences** (`graph.sequences`, `{ from, to, lag, resource }`). Carriers that share an
+appliance's slots cannot all be in at once: with two slots, sheet 3 can only go in once sheet 1 is out. The builder
+records "carrier `b` before carrier `b + slots`" with a lag of put-in + bake + take-out, and only the backward pass
+(§5.3) uses it, to stagger the latest starts. The dispatcher does not treat it as a precedence: it fills whichever
+slot frees first.
 
 ### 3.4 Resources
 
@@ -493,8 +520,12 @@ at C with the past and the present frozen.
    task from the `<tool>` in some downstream task's `<outputs>`, `cap_c` from the tool's `capacity` property and `C`
    from the inventory. Without a carrier, use the counter station's area. Record the carrier cycle path (producer →
    release task) so Phase D can estimate `T_c`.
-3. For each task with a capacity-bearing tool or appliance: `batches_j = ceil(n_j / capacity)`. Instantiate one task
-   per batch; streaming edges connect batch `b` of stage `k` to batch `b` of stage `j`.
+3. For each task with a capacity-bearing tool or appliance: `batches_j = ceil(n_j / capacity)`. For an appliance used
+   on a carrier, the capacity is **one carrier** (one bake per sheet, needing one slot), not `slots × cap_c`. Then
+   split the per-unit producers upstream at the same boundaries (§3.1, batch boundaries upstream). Instantiate one
+   task per batch; streaming edges connect batch `b` of stage `k` to the batches of stage `j` that hold its units,
+   each with the unit range it needs (§3.3). Where a batched appliance step has a passive phase and more carriers
+   than slots, record the appliance sequences (carrier `b` → `b + slots`).
 4. Compute `a_j`, `p_j` from the time model at `speed = 1`; participant speed is applied at assignment time.
 5. Derive `context_j`.
 
@@ -504,15 +535,22 @@ Reverse topological order from each sink:
 
 ```
 LF[serve_d] = T_d          // aim at the serve time itself; lateTolerance only decides when the plan is reported late
-for j in reverse topological order:
+for j in reverse topological order (of the edges plus the appliance sequences):
   LF[j] = min over successors k of:
             FS edge:        LS[k]
-            streaming edge: LF[k] − perUnit_k            (FF lag)
+            streaming edge: LF[k] − ffLag(j→k)            (FF lag, from the unit range, §3.3)
   LS[j] = LF[j] − (a_j + p_j)
-  for streaming successors k: LS[j] = min(LS[j], LS[k] − perUnit_j − handoff)   (SS lag)
+  for streaming successors k: LS[j] = min(LS[j], LS[k] − lag(j→k))            (SS lag, from the unit range)
+  for appliance sequences j → k: LS[j] = min(LS[j], LS[k] − lag); LF[j] = min(LF[j], LS[j] + a_j + p_j)
   // freshness: the consumer must start within hold_j of f_j, so j may not start much earlier than LS_j
   r[j]  = (hold_j finite) ? LS[j] − hold_j : −inf
 ```
+
+The appliance sequences are what make the line work sheet by sheet. Without them every sheet has the same latest
+start (the windows are resource-free and the oven seems to take all four at once), so the dispatcher, which orders by
+latest start, prepares all four sheets stage by stage and sheets 3–4 are ready long before a slot frees. With them,
+sheets 1–2 get latest starts one bake (960 s: put in, 15 min, take out) earlier than sheets 3–4, and so does everything
+upstream of them: rolling, placing, brushing and sprinkling sheets 1–2 come first.
 
 Then a forward pass over `ES_j` from `startTime` (if given) with the same edges but no resources. The critical-path
 check is `ES_j ≤ LS_j` for all `j`; if it fails for a given `startTime`, the session cannot finish on time even with
@@ -530,7 +568,8 @@ Tasks fall into two classes, which the dispatcher treats differently:
 ### 5.4 Phase D: pipeline construction
 
 Input: a **chain** of per-unit stages `S_1 → S_2 → … → S_m` over the same unit stream (detected via streaming edges;
-in `buns.xml`: split → spherify → place-on-sheet → brush → sprinkle, then per-sheet bake). Per stage: per-unit time
+in `buns.xml`: split → roll → place-on-sheet → brush → sprinkle, then one bake per sheet; from rolling on, each stage
+is one task per sheet, §3.1). Per stage: per-unit time
 `u_s`, tool requirements with instance counts `q_s` (∞ if tool-free), and the number of participants `k` the
 dispatcher expects to have free during the chain's window (from Phase C and current lane loads).
 
@@ -567,6 +606,16 @@ serving) gets everyone free, because every minute of filling there delays the la
 burst with its own window, and the dispatcher's blocking rule (§5.5 step 4f) does the interleaving with other work.
 Phase D's job is to stop over-staffing the bursts that have slack.
 
+**Burst deadlines with per-carrier sinks.** A burst's deadline is the latest finish of the last unit it makes (the
+latest of its last-stage instances' `LF`), less the time the sink still needs for the loads after it. Those loads
+leave in **rounds** of `slots × cap_c` units (`unitsPerRound`: two sheets bake at once), not one carrier at a time.
+When the windows already stagger the sink's carriers (appliance sequences, §5.3), the burst's own latest finish has
+that room in it, so the later loads are not subtracted a second time.
+
+Phase D's result is a preference. Its hints (people, chunk plans, stage groups) are applied in a second dispatch and
+kept only when the objective improves. Per-sheet tasks give it, and the dispatcher, something it could not express
+before: one person rolling sheet 1, passing it on and rolling sheet 2 while someone else places sheet 1.
+
 Worked numbers are in §8.
 
 ### 5.5 Phase E: forward dispatch
@@ -582,19 +631,30 @@ unscheduled = all tasks
 
 while unscheduled not empty:
   1. Release: for every task finishing at t, free its participant(s), release tools (→ dirty(soilAfter) or clean),
-     release appliance/station slots, mark successors' edges satisfied (FS at finish; SS at start + lag; FF at finish + lag).
+     release appliance/station slots, mark successors' edges satisfied (FS at finish; SS and FF per unit, below).
+     Streaming edges use the producer's progress, not its start and finish: a consumer batch needing units
+     `[from, to)` may start once the producer has made unit `from + 1` (plus the hand-off), and its active part may
+     end no earlier than the producer has made unit `to`, plus `perUnit_k`. Each placed part (chunk) of the producer
+     makes its units at its own pace from its own start; a part stretched by its own supply makes its last units at
+     that pace before its end; with parallel parts, the first `k` units are made when every part has made its share
+     of them. The simulator applies the same rule to the real progress of the producer's items.
      A released carrier decrements every buffer it served and wakes producers blocked on it (step 4f).
   2. Ready set = tasks with all incoming edges satisfied and r_j ≤ t and ES_j ≤ t.
      Appointments whose window opens at t join the ready set at the front with their fixed holder.
      Freshness: once a producer j with finite hold_j is placed, each consumer k gets
      LS'_k = min(LS_k, f_j + hold_j) and LF'_k = LS'_k + a_k + p_k. Phase C's release times make this
      satisfiable when k runs by LS_k; the tightened values catch resource contention that delays k.
-  3. Sort ready by key (urgencyRank, LS'_j, −tedium_j, id).   // deterministic
+  3. Sort ready by key (urgencyRank, LS'_j, batch_j, −tedium_j, id).   // deterministic
+     Batches of one stage share their latest start when nothing staggers them; the lower batch then goes first. And
+     whatever the priorities (search offsets, Phase D hints), ready siblings of one stage (same dish, same recipe step)
+     take the places they hold in the sorted list in batch order, so sheet 1 is always ahead of sheet 2.
   4. For each ready task j in order:
      a. Tools: bind instances (§3.5). If a needed instance is dirty and none is clean:
         create cleaning task c with release = dirtySince, LF = LS_j; push c into unscheduled/ready; skip j this round.
      b. Appliance: if mode differs from the slot's current mode, the preheat/mode-switch task must precede; it is
-        already a task from expansion, so this is just a precedence check. Bind a slot.
+        already a task from expansion, so this is just a precedence check. Bind as many slots as j needs (one per
+        carrier). A sheet goes in when it is ready and a slot is free: the dispatcher fills each slot as it frees, and
+        the appliance sequences (§5.3) only shape the priorities.
      c. Candidates = participants free at t, available through t + a_j (or preemptible), with capabilities,
         with liveTimers < max if j has a completion event.
         cost(p, j) = switch(lastContext[p], context_j)
@@ -624,6 +684,10 @@ while unscheduled not empty:
                  + λ_timer × liveTimers[p]
                  + λ_free × (p's lane already has planned work overlapping [f_j − lead, f_j + dur])   // normally 0 at this point
         Block [f_j − lead, f_j + completionDuration] in lanes[holder]; attach the timer to the holder.
+        If nobody can hold it because another take-out ends at about the same moment (two sheets put in a minute
+        apart by one cook), try that cook with a shorter walk-up, or right after the other take-out within the
+        completion's `lateTol`, before giving up and leaving it to an interrupt. The item's window stays measured from
+        the timer, not from the take-out it follows.
         For monitored tasks: block the periodic check intervals similarly.
   6. Fillers: for each participant still free at t with no ready task: if policy.endOfSessionCleaning and dirty tools
      exist whose owners are not about to need them, assign a cleaning task. (This is what keeps people busy and fair
@@ -638,6 +702,30 @@ Notes:
   because a participant and a whisk are free: `r_j` forbids it.
 - The dispatcher never produces a planned interrupt: step 5 reserves the holder's lane before any later task can be
   placed there, and step 4d refuses to overlap a non-preemptible task with an appointment.
+- A carrier is taken over only from this batch's own producer: when a task takes a carrier that a pending consumer is
+  waiting for, that consumer must take this batch's output. Otherwise sheet 3's placing could take the sheet that holds
+  sheet 2's buns.
+
+**Preheat timing (after placement).** Dispatch is forward and greedy: a preheat starts as soon as its release
+(`LS − hold`) allows and someone is free, and the oven can then wait hot for the first sheet. Once a complete plan is
+placed, each preheat is moved so that the appliance is hot `policy.preheatMarginSeconds` (default 120 s) before its
+first use in that plan, by giving it that not-before time and dispatching again. If every cook is busy at that moment
+with work that outlasts the heating, the preheat is instead tried just before the task that keeps them busy (up to
+three such tasks; one during cooking), so the oven stays hot a little longer rather than waiting for someone to be free. A try is kept
+when no dish gets later and staleness plus oven wait (the hot oven's wait past the margin, counted like food waiting
+past its hold) drops. During cooking this runs on every re-plan with the search off, so a preheat that has not
+started yet follows slipping prep; once started it is frozen and the oven just stays hot.
+
+**Tail alignment (before preheat timing).** Sheets that follow each other through the slots can make a dish ready
+well before its serve time: each sheet goes in as soon as a slot frees and nothing holds the last ones back. When a
+dish's last item ends two minutes or more before its serve target, its carrier tasks (the ones in appliance
+sequences) are tried that much later, then half that much, all at once while the prep before them stays where it is.
+A try is kept on the same terms as the preheat timing. Re-plans during cooking skip it.
+
+Measured on the kitchen view's default session (buns + negroni, mise en place, serve 18:00 UTC) over 2 and 3 cooks
+and seeds 1–4 (`scripts/batching-sweep.mjs`): sheet 1 always goes in first; the oven waits 40–108 s in the draft
+(before: 45–285 s) and 70–165 s in a simulated run (before: 175–1560 s); the buns are at worst 263 s past the serve
+time in simulation (before: 616 s).
 
 ### 5.6 Phase F: improvement
 
@@ -998,6 +1086,7 @@ them so a recipe author never has to repeat them.
 | `measuringFairnessTolerance` | 0.25 | the measurer may exceed their session share by this much before measuring is shared |
 | `measuringOwnerFocus` | 90 | extra cost for the measurer taking other work while their measuring waits |
 | `lead`, `reactionTime`, `ackTimeout` | 30 s, 30 s, 15 s | appointments and interrupts |
+| `preheatMarginSeconds` | 120 | a preheated appliance is planned hot this long before its first use (§5.5) |
 | `maxConcurrentTimers` | 2 per participant | cognitive load |
 | `replanThreshold`, `replanDebounce`, `stabilityHorizon` | 90 s, 10 s, 15 min | runtime |
 | `searchBudgetMs` | 400 initial, 120 re-plan | Phase F |
@@ -1075,6 +1164,24 @@ participant, number of re-plans, number of interrupts, final lateness per dish, 
   people); basing only the release times on the once-only margin broke an invariant. The margin needs a design of its
   own: probably a margin per dish (the serve), and release times from the margin-free latest starts with the
   dispatcher allowed to start a released step late when that is safe.
+- Ready too early at the oven. Partly resolved. Two causes made baked dishes wait: the oven was hot long before the
+  first sheet (now timed to the first sheet, §5.5), and sheets that follow each other through the slots finish as
+  soon as they can (now shifted later by tail alignment, §5.5). What is still open:
+  - Tail alignment is a heuristic. It moves all of a dish's carrier tasks by one amount (the whole early margin, then
+    half), tries each dish twice, and keeps a try only when the score improves. It does not plan the tail backward
+    from the serve time, and it is skipped on re-plans during cooking. With three cooks the default session's buns are
+    still ready 6–7.5 min before 18:00 in the draft (2 cooks: 2 min at most).
+  - The sheets themselves can be ready early. The raised dough's 15-min hold pins the chain soon after the rise, so
+    in a buns-only plan for three cooks all four sheets are sprinkled by 17:11 while sheet 1 goes in at 17:20 and sheet 3 at 17:36. That
+    is within the sprinkled buns' 30-min hold, but the prep could run later or slower with fewer people.
+  - Filling by rounds (wait for two sheets, put both in) against filling each slot as it frees is not compared by
+    the objective: the dispatcher always fills a free slot. Sheet-first mostly starts the oven earlier; with a 2-slot
+    oven and a 15-min bake the end time is set by the oven, and the spread of finishing times counts against the
+    buns' 10-min hold.
+  - The batch size still comes from the recipe's `capacity 16 bun` on the baking sheet; deriving it from the sheet
+    size and the bun size is not done.
+  - Only `preheat-oven` is recognised as a preheat (the hot oven's hold to first use, `ovenWait`, preheat timing);
+    other preheated appliances would need the operation to say it sets a shared state.
 - Whether the host or every peer runs the search. The spec assumes host-authoritative with deterministic replay as a
   fallback for host loss.
 

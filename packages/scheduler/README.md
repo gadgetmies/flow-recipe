@@ -142,6 +142,7 @@ Policy = {   // defaults in planner/policy.js, see spec §11
   cleaning: 'shared'|'dedicated'|'deferred', endOfSessionCleaning: true,
   miseEnPlace: false,
   leadSeconds: 30, reactionSeconds: 30, ackTimeoutSeconds: 15,
+  preheatMarginSeconds: 120,           // a preheated appliance is planned hot this long before its first use
   replanThresholdSeconds: 90, replanDebounceSeconds: 10, stabilityHorizonSeconds: 900,
   searchBudgetMs: 400, replanBudgetMs: 120, seed: 1,
 }
@@ -161,9 +162,10 @@ Graph = {
   buffers: [Buffer],
   dishes: [{ id, recipeId, title, serveTime, earlyTolerance, lateTolerance, temperature, hold, sinkId }],
   diagnostics: [Diagnostic],
+  sequences: [Sequence],             // appliance sequences: Phase C only, not precedences (see below)
 }
 TaskInstance = {
-  id: 'buns:roll#b1',                // `${dishId}:${recipeTaskId}` + `#b<n>` per batch instance; chunks add `/c<n>` later
+  id: 'buns:roll-buns#b1',               // `${dishId}:${recipeTaskId}` + `#b<n>` per batch instance; chunks add `/c<n>` later
   dishId, recipeTaskId, operation, title,
   instructions: string,              // rendered text (per batch: "sheet 2 of 4" suffix where relevant)
   units: number,                     // n_j
@@ -175,14 +177,18 @@ TaskInstance = {
   context: { dish, station, tool: string|null },
   tedium, requires: [string],
   tools: [{ type, qty, mode: 'active'|'reserved', soil }],
-  appliance: { type, slots: number, mode: string|null } | null,   // mode = temperature string, e.g. '225c'
+  appliance: { type, slots: number, of?: number, mode: string|null } | null,   // slots this task needs (of how many the
+                                     // appliance has, for a per-carrier bake); mode = temperature string, e.g. '225c'
   returnsTools: [type],
   hold: seconds | Infinity,
   outputs: [{ id, amount, unit }], inputs: [{ ref, amount }],
   kind: 'work' | 'sink',             // sink = virtual serve task (active 0)
   serveWindow: { earliest, target, latest } | null,   // epochMs, sinks only; the planner aims at `target` (the serve time)
 }
-Edge = { from, to, kind: 'fs' | 'stream' | 'maxlag', lag: seconds /* stream: SS lag */, ffLag: seconds, hold: seconds /* maxlag */, unitStream }
+Edge = { from, to, kind: 'fs' | 'stream' | 'maxlag', lag: seconds /* stream: SS lag */, ffLag: seconds, hold: seconds /* maxlag */, unitStream,
+         units: { from, to, of } | undefined /* stream: the producer's units this consumer needs, [from, to) of its own `of` */,
+         handoff: seconds | undefined /* stream */ }
+Sequence = { from, to, lag: seconds, resource: 'oven' }   // carrier b before carrier b + slots on one appliance
 Buffer = { from, to, carrier: string|null /* tool type */, capPerCarrier: number, carriers: number, capacity: number, releaseTask: id|null, station: 'counter'|null }
 Diagnostic = { code, message, dish?, task?, delta? }
 ```
@@ -206,12 +212,41 @@ appliance capacity is smaller than `units`; streaming edges between consecutive 
 `unitStream`; maxlag edges for finite `hold`; dish sinks with serve windows and hold from `serving` or policy;
 buffers derived from carrier tools and their release tasks; `appliance.mode` from the `temperature` option.
 
+Batches and the buns line (spec §3.1, §3.3, §5.2):
+
+- **One appliance step per carrier.** An appliance step on a carrier is instantiated per carrier, not per load: four
+  sheets give `bake-buns.in#b1`–`#b4` and `bake-buns.out#b1`–`#b4`, each with `appliance: { type: 'oven', slots: 1,
+  of: 2, mode }`. The dispatcher fills each oven slot as it frees.
+- **Batch boundaries upstream.** A per-unit producer with no tools of its own, nothing to hand back and no appliance,
+  streaming into a batched stage with the same unit count, is split at that stage's boundaries: `roll-buns#b1`–`#b4`,
+  16 buns each. Repeated upstream until a producer does not qualify (`split-dough` hands back its bowl and towel and
+  stays one task). The recipe keeps one task per step.
+- **Stream edges carry unit ranges.** `units: { from, to, of }` is the half-open range of the producer instance's own
+  units that the consumer instance needs: `split-dough → roll-buns#b2` is `{ from: 16, to: 32, of: 64 }`,
+  `roll-buns#b2 → place-on-sheet#b2` is `{ from: 0, to: 16, of: 16 }`. The nominal lags follow from it:
+  `lag = perUnit_p × (from + 1) + handoff`, `ffLag = perUnit_c − perUnit_p × (of − to)` (may be negative). The
+  windows use the lags; the dispatcher (`unitsMadeAt`, `streamStartAt`, `streamEndAt`) and the simulator (`madeUpTo`)
+  use the range against the producer's real progress, chunks included.
+- **Appliance sequences.** For a batched appliance step with a passive phase, `sequences` holds carrier `b` → carrier
+  `b + slots` with `lag` = put-in + passive + take-out (960 s for the buns). Only `computeWindows` uses them (its
+  backward pass runs over the edges plus the sequences), so sheets 1–2 get earlier latest starts than sheets 3–4.
+- **Hot oven hold to first use.** The preheat's maxlag edge goes to the first sheet's put-in only; later sheets have
+  an fs edge from the preheat and no hold.
+
 ## 6. Plan (planner/index.js) — Phases C–H
 
 `plan(graph, session, { previousPlan, frozen, now, mode, status, preferAssignments, budgetMs, maxIterations })` → `Plan`.
 Pipeline inside: Phase C windows → Phase E dispatch → Phase D chain hints (kept only when the objective improves) →
 Phase F seeded annealing (`policy.searchIterations` moves, `searchBudgetMs` as a safety cap; 0 skips it) → Phase G
-repair ladder when a dish is late. Deterministic for a given seed.
+repair ladder when a dish is late → tail alignment (`alignTails`: a dish ready two minutes or more early tries its
+appliance-sequence tasks later; offline only) → preheat timing (`timePreheats`: each preheat moved so the appliance is
+hot `preheatMarginSeconds` before its first use, or started before the task that keeps every cook busy then; also on
+re-plans, until the preheat has started). Both re-dispatch with a not-before time and keep a try only when no dish
+gets later and staleness plus oven wait drops. Deterministic for a given seed.
+
+Ready siblings of one stage (same dish and recipe step) are dispatched in batch order whatever their priorities, and
+the batch index breaks ties on latest start. `ovenWait(plan, graph, margin)` → `{ list: [{ taskId, start, hotAt,
+firstUse, wait, over, frozen }], over }` reports how long each preheated appliance waits hot before its first use.
 
 ```js
 Plan = {
@@ -292,6 +327,8 @@ acknowledge appointments with a reaction delay; every event goes through `applyE
 node scripts/plan-recipes.js buns,tiramisu 3 [items]     # plan real recipes from packages/server/src/recipes and print the lanes
 node scripts/validate-recipes.js                         # schema + parse + validate every recipe
 node bin/demo.js --recipes buns,tiramisu,negroni --participants 4 --sheets 2 --seed 7 [--verbose] [--plan-only]
+node scripts/oven-timeline.mjs [--recipes buns,negroni] [--cooks 2] [--no-mise] [--seed 1] [--sim]   # oven dish per sheet; oven wait
+node scripts/batching-sweep.mjs [--cooks 2,3] [--seeds 1,2,3] [--no-sim]                            # buns vs serve, end, oven wait, first sheet in
 ```
 
 ## 9. Top-level helper

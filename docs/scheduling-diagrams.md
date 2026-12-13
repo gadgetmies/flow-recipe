@@ -237,6 +237,7 @@ classDiagram
     buffers: Buffer[]
     dishes: Dish[]
     diagnostics
+    sequences: Sequence[]
   }
   class Task {
     id, dishId, recipeTaskId
@@ -257,6 +258,12 @@ classDiagram
     lag, ffLag
     hold
     unitStream
+    units: from, to, of
+  }
+  class Sequence {
+    from, to
+    lag
+    resource
   }
   class Buffer {
     from, to
@@ -274,7 +281,9 @@ classDiagram
   Graph *-- Edge
   Graph *-- Buffer
   Graph *-- Dish
+  Graph *-- Sequence
   Edge --> Task : from / to
+  Sequence --> Task : carrier b before b + slots
   Buffer --> Task : releaseTask returns the carrier
 ```
 
@@ -288,7 +297,7 @@ flowchart LR
     a1["knead in butter"] -- "next starts after<br/>this one ends" --> a2["raise dough"]
   end
   subgraph stream["stream: per-unit pipeline"]
-    b1["roll buns<br/>64 units"] -- "start lag = one unit + 10 s handoff<br/>finish lag = one unit of the next" --> b2["place on sheet"]
+    b1["roll buns, sheet 2<br/>16 units"] -- "start: its first unit is made + 10 s handoff<br/>finish: its last unit is made + one unit of the next" --> b2["place on sheet 2"]
   end
   subgraph maxlag["maxlag: freshness"]
     c1["raise dough<br/>output hold 15 min"] -- "next must start within<br/>15 min of this one ending" --> c2["split dough"]
@@ -300,28 +309,48 @@ producer late enough (D13).
 
 ### D10. Batches and carriers in the buns recipe
 
-Sheets are carriers: the sheet a batch is placed on stays taken until the oven step that lists it among its outputs
-gives it back.
+Each sheet is its own line from rolling to the oven. The recipe has one task per step; the scheduler splits rolling
+at the sheet boundaries (16 buns) because rolling has no tools of its own, and makes one bake per sheet. Each bake
+needs one of the oven's two slots. A sheet stays taken from lining until "transfer to rack", the step that lists it
+among its outputs, gives it back.
 
 ```mermaid
-flowchart TB
-  line["line sheets<br/>4 sheets"] --> p1 & p2 & p3 & p4
-  roll["roll buns<br/>64 units"] -- stream --> p1 & p2 & p3 & p4
-  p1["place on sheet b1<br/>16 buns"] --> s1["brush, sprinkle b1"]
-  p2["place on sheet b2<br/>16 buns"] --> s2["brush, sprinkle b2"]
-  p3["place on sheet b3<br/>16 buns"] --> s3["brush, sprinkle b3"]
-  p4["place on sheet b4<br/>16 buns"] --> s4["brush, sprinkle b4"]
-  s1 & s2 --> r1["bake b1<br/>sheets b1 + b2, 32 buns"]
-  s3 & s4 --> r2["bake b2<br/>sheets b3 + b4, 32 buns"]
-  r1 --> o1["take out b1<br/>returns 2 sheets"]
-  r2 --> o2["take out b2<br/>returns 2 sheets"]
-  o1 & o2 -. "sheets free again" .-> pool[("baking-sheet<br/>inventory: 4")]
-  pool -. "a batch waits when<br/>no sheet is free" .-> p1
+flowchart LR
+  split["split dough<br/>64 pieces, one task"]
+  line["line sheets<br/>4 sheets"]
+  split -- "pieces 1-16" --> r1
+  split -- "17-32" --> r2
+  split -- "33-48" --> r3
+  split -- "49-64" --> r4
+  line --> p1 & p2 & p3 & p4
+  subgraph s1["sheet 1"]
+    r1["roll"] --> p1["place"] --> b1["brush, sprinkle"] --> i1["in: 1 of 2 slots"] --> o1["out"]
+  end
+  subgraph s2["sheet 2"]
+    r2["roll"] --> p2["place"] --> b2["brush, sprinkle"] --> i2["in: 1 of 2 slots"] --> o2["out"]
+  end
+  subgraph s3["sheet 3"]
+    r3["roll"] --> p3["place"] --> b3["brush, sprinkle"] --> i3["in: 1 of 2 slots"] --> o3["out"]
+  end
+  subgraph s4["sheet 4"]
+    r4["roll"] --> p4["place"] --> b4["brush, sprinkle"] --> i4["in: 1 of 2 slots"] --> o4["out"]
+  end
+  pre["preheat oven<br/>hot oven: hold 20 min"] --> i1
+  pre -. "hold counts to<br/>the first sheet only" .-> i1
+  i1 -. "sequence: one bake later" .-> i3
+  i2 -. "sequence: one bake later" .-> i4
+  o1 & o2 --> k1["onto rack 1<br/>sheets 1-2"]
+  o3 & o4 --> k2["onto rack 2<br/>sheets 3-4"]
+  k1 & k2 -. "sheets free again" .-> pool[("baking-sheet<br/>inventory: 4")]
 ```
 
-The oven fits two sheets, so the oven step batches by 32. With fewer sheets than batches, placing pauses until a
-take-out returns a sheet. Phase D (D18) sizes the workforce so
-this blocking is short.
+Solid arrows inside a sheet are stream edges: a stage may start once the stage before has made its first bun of
+this sheet, and finish once it has made the sheet's last one. Each stream edge carries the unit range it needs
+(`units: { from, to, of }`), so sheet 2's rolling needs pieces 17–32 of the split, not all 64. The preheat also has an
+fs edge to every sheet (not drawn). The dotted sequence arrows are not edges: they only stagger the latest starts
+(D13), so sheets 1–2 are prepared one bake before sheets 3–4. The oven takes each sheet as a slot frees. With fewer
+sheets than batches, placing pauses until a rack transfer returns a sheet; Phase D (D18) sizes the workforce so this
+blocking is short.
 
 ### D11. Ingredient handling and mise en place
 
@@ -399,7 +428,7 @@ allowed to start.
 flowchart TB
   sinks["sinks: serve window<br/>latest = serve + late tolerance"] --> back
   back["backward pass, reverse order<br/>LF = min over successors<br/>fs, maxlag: LS of next<br/>stream: LF of next - finish lag<br/>then minus the slack buffer"] --> ls
-  ls["LS = LF - duration<br/>stream: also at most<br/>LS of next - start lag"] --> fwd
+  ls["LS = LF - duration<br/>stream: also at most<br/>LS of next - start lag<br/>appliance sequence: at most<br/>LS of sheet b + slots - one bake"] --> fwd
   fwd["forward pass<br/>ES = max over predecessors<br/>fs: end of previous<br/>stream: start + start lag"] --> rel
   rel{"output has a hold<br/>or a release lead?"}
   rel -- "yes" --> anchored["anchored: release r =<br/>LS - min(release lead, hold)<br/>(raised dough, oven,<br/>fridge items)"]
@@ -503,20 +532,27 @@ first and the measurer would otherwise always look ahead. Whoever measures last 
 
 ### D18. Phase D: pipeline balancing
 
-For per-unit chains (roll, place, brush, sprinkle) Phase D works out how many people each stage needs, so the line
-neither starves nor fills every carrier.
+For per-unit chains (split, then roll, place, brush and sprinkle per sheet) Phase D works out how many people each
+stage needs, so the line neither starves nor fills every carrier.
 
 ```mermaid
 flowchart TB
-  dc["detectChains<br/>stream edges in one dish"] --> sr
-  sr["sinkRate<br/>how fast the end of the chain<br/>takes units (oven: 32 per 15 min)"] --> cand
+  dc["detectChains<br/>stream edges in one dish<br/>(per-sheet instances are one stage)"] --> sr
+  sr["sinkRate<br/>how fast the end of the chain<br/>takes units (oven: 2 sheets of 16<br/>per 15 min, one round)"] --> cand
   cand["enumerateCandidates for k cooks<br/>cell: each person does every stage<br/>pipeline: one stage per person<br/>hybrid: groups of stages"] --> simc
   simc["simulateChain<br/>with the carrier buffer<br/>(placing waits for a free sheet)"] --> feas
   feas["feasibleFor: finishes before the<br/>deadline and the buffer never<br/>overflows"] --> rank
   rank["rank: feasible first, then<br/>effective cycle, fewest people,<br/>balance, hand-offs, fill latency"] --> burst
-  burst["per-burst workforce<br/>(people per oven round)"] --> hints
+  burst["per-burst workforce<br/>deadline = latest finish of the<br/>burst's last unit, less the rounds<br/>after it unless the windows<br/>already stagger the sheets"] --> hints
   hints[/"hints: preferred people,<br/>chunk plans, stage groups"/] --> dispatch2["second dispatch<br/>(kept only if the objective improves)"]
 ```
+
+With the sheets staggered by the appliance sequences (D10, D13), each sheet's latest finish already leaves room for
+the bakes after it, so a burst's deadline is not shortened a second time. In the default session (buns + negroni,
+two cooks) Phase D picks a pipeline of two groups (split and roll; place, brush and sprinkle) for one burst of 64
+units; in a buns-only plan for three cooks it picks a cell with one person. In both, the dispatch without the hints
+scores better and is kept (`report.search.hintsApplied` is false): the per-sheet tasks already let the dispatcher
+spread rolling over the cooks sheet by sheet.
 
 ### D19. Phase F: improvement search
 
@@ -604,21 +640,27 @@ that lists the sheet among its outputs returns it.
 
 ### D23. The oven
 
-An appliance has slots and a mode. The mode can only change when every slot is empty.
+An appliance has slots and a mode. The mode can only change when every slot is empty. Each sheet is its own bake and
+takes one slot.
 
 ```mermaid
 stateDiagram-v2
   [*] --> Cold
   Cold --> Preheating: preheat at 225 C<br/>(sets the mode)
   Preheating --> Hot: preheat time passes
-  Hot --> Baking: put in (takes slots)
-  Baking --> Hot: take out (frees slots)
-  Baking --> Baking: another round in a free slot<br/>at the same temperature
+  Hot --> Baking: a sheet goes in (one slot)
+  Baking --> Baking: another sheet in the free slot,<br/>or one out and the next in
+  Baking --> Hot: the last sheet out (all slots free)
   Hot --> Preheating: other temperature needed,<br/>only when all slots are empty
   Hot --> [*]
 ```
 
-The preheat output holds 20 minutes, so the preheat is anchored just before the first bake instead of at the start.
+The preheat is timed to the first sheet. The dispatcher first places it from its release (the latest start minus the
+20 min hold of the hot oven); after placement the planner moves it so the oven is hot `preheatMarginSeconds` (2 min)
+before the first sheet goes in, or starts it just before a long task if every cook would be busy at that moment. The
+hold counts to the first sheet only: while sheets follow each other the oven stays hot in use. On a re-plan a preheat
+that has not started yet moves with the prep; once started, the oven just stays hot. In the default session the oven
+waits 108 s in the draft and 105 s in a simulated run for seed 1 (before this: 285 s and 450 s).
 
 ### D24. Passive tasks, timers and appointments
 
@@ -853,11 +895,15 @@ sequenceDiagram
 
 ## L4 Examples
 
-These come from real runs of `planSession` on the recipes in `packages/server/src/recipes` (serve 18:00 UTC, seed 1).
+These come from real draft plans for the recipes in `packages/server/src/recipes`, with the kitchen view's set-up
+(default inventory, shared cleaning, serve 18:00 UTC, seed 1), as `packages/scheduler/scripts/oven-timeline.mjs` makes
+them. Times are rounded to the second.
 
 ### D34. The buns recipe as a task graph
 
-Recipe tasks and their outputs, with holds. The shaping chain (orange) is a per-unit pipeline.
+Recipe tasks and their outputs, with holds. The shaping chain (orange) is a per-unit pipeline. The recipe has one task
+per step; in the graph, rolling, placing, brushing, sprinkling and the bake become four tasks each, one per sheet
+(D10), and the rack transfer two, one per rack of 32.
 
 ```mermaid
 flowchart TB
@@ -870,102 +916,131 @@ flowchart TB
   raise --> split["split dough<br/>64 pieces"]
   egg["measure egg, beat egg<br/>beaten egg: hold 60 min"] --> brush
   line["line 4 sheets"] --> place
-  split --> roll["roll buns"]
+  split --> roll["roll buns<br/>(split per sheet)"]
   roll --> place["place on sheet<br/>16 per sheet"]
   place --> brush["brush"]
   brush --> spr["sprinkle pearl sugar<br/>oven ready: hold 30 min"]
-  pre["preheat oven<br/>hot oven: hold 20 min"] --> bake
-  spr --> bake["bake, 15 min per round<br/>baked bun: hold 10 min"]
+  pre["preheat oven<br/>hot oven: hold 20 min<br/>to the first sheet"] --> bake
+  spr --> bake["bake, 15 min per sheet,<br/>2 sheets at once<br/>baked bun: hold 10 min"]
   bake --> rack["transfer to rack"]
   rack --> serve(["serve"])
   classDef chain fill:#f6d7b0,stroke:#b5651d,color:#3b2412
   class roll,place,brush,spr chain
 ```
 
-### D35. Buns for three cooks: the shaping pipeline
+### D35. Buns for three cooks: the shaping line
 
-From the real plan for buns with Ada, Bea and Cal. Rolling is split in two, the sheets move through placing,
-brushing and sprinkling, and the two oven batches follow each other. Sheets b3 and b4 were ready first, so bake b2
-goes in first.
+From the draft plan for buns alone with Ada, Bea and Cal, no mise en place (`scripts/oven-timeline.mjs --recipes buns
+--cooks 3 --no-mise`). Rolling is one task per sheet, spread over all three cooks, and each sheet moves on after its
+own 16 buns. Sheets 1–2 are sprinkled before sheets 3–4, and the sheets go into the oven in order, each as soon as
+a slot frees. The oven is hot at 17:18:18, 80 s before sheet 1 goes in. The raised dough may wait only 15 min, so the
+line runs soon after the rise and the sheets wait for the oven (within the sprinkled buns' 30 min hold).
 
 ```mermaid
 gantt
-  title Buns, 3 cooks (excerpt 17:04 to 17:56)
-  dateFormat HH:mm
+  title Buns, 3 cooks (excerpt 16:50 to 17:56)
+  dateFormat HH:mm:ss
   axisFormat %H:%M
   section Ada
-  roll buns 1-32       :a1, 17:06, 8m
-  brush b3             :a2, 17:14, 1m
-  brush b4             :a3, 17:16, 1m
-  brush b1             :a4, 17:17, 1m
-  brush b2             :a5, 17:19, 1m
+  roll sheet 2          :a1, 16:57:53, 240s
+  sprinkle sheets 1, 2  :a2, 17:02:03, 170s
+  roll sheet 4          :a3, 17:05:03, 240s
+  sprinkle sheet 3      :a4, 17:09:13, 80s
   section Bea
-  take raised dough    :crit, b0, 17:04, 1m
-  roll buns 33-64      :b1, 17:07, 8m
-  place b4             :b2, 17:15, 1m
-  place b1             :b3, 17:17, 1m
-  place b2             :b4, 17:18, 1m
-  bake b2 in           :b5, 17:20, 1m
-  take out b2          :crit, b6, 17:36, 1m
-  bake b1 in           :b7, 17:36, 1m
-  take out b1          :crit, b8, 17:52, 1m
+  split dough           :b1, 16:55:35, 222s
+  place sheet 1         :b2, 16:59:42, 80s
+  brush sheets 1, 2     :b3, 17:01:27, 170s
+  place sheets 3, 4     :b4, 17:05:12, 236s
+  sprinkle sheet 4      :b5, 17:09:33, 80s
+  sheet 2 out, 4 in     :crit, b6, 17:36:17, 70s
+  sheet 3 out           :crit, b7, 17:51:18, 30s
+  sheet 4 out           :crit, b8, 17:52:27, 30s
   section Cal
-  split dough          :c1, 17:05, 3m
-  place b3             :c2, 17:09, 6m
-  sprinkle b3          :c3, 17:15, 1m
-  sprinkle b4          :c4, 17:17, 1m
-  sprinkle b1          :c5, 17:18, 1m
-  sprinkle b2          :c6, 17:20, 1m
-  rack b2              :c7, 17:51, 2m
-  rack b1              :c8, 17:53, 2m
+  preheat oven          :c0, 16:50:28, 30s
+  take raised dough     :crit, c1, 16:55:10, 30s
+  roll sheet 1          :c2, 16:56:28, 240s
+  place sheet 2         :c3, 17:00:53, 80s
+  roll sheet 3          :c4, 17:02:38, 240s
+  brush sheets 3, 4     :c5, 17:07:03, 170s
+  sheets 1, 2 in        :c6, 17:19:38, 99s
+  sheet 1 out, 3 in     :crit, c7, 17:35:08, 70s
+  rack sheets 1, 2      :c8, 17:46:36, 124s
+  rack sheets 3, 4      :c9, 17:53:07, 124s
   section Oven
-  bake b2              :o1, 17:21, 15m
-  bake b1              :o2, 17:37, 15m
+  preheating            :o0, 16:50:58, 1640s
+  sheet 1               :o1, 17:20:08, 900s
+  sheet 2               :o2, 17:21:17, 900s
+  sheet 3               :o3, 17:36:18, 900s
+  sheet 4               :o4, 17:37:27, 900s
 ```
 
 ### D36. Mise en place: buns and a negroni for two cooks
 
-From the real plan with mise en place on. Bea makes the tool trips, one per place the tools are kept (cupboard, towel
-drawer, bakeware cupboard, utensil drawer, glass cabinet), each delivering to every station that needs it, plus the
-spice rack, the fruit bowl and the first fridge trip. Ada gets the scale out and gathers from the pantry and the
-drinks cabinet. Nobody's work follows a dish: Ada measures the buns' sugar and the negroni's bitters back to back. Fridge
-and freezer items come out just before use: the buns' milk, yeast, eggs and butter at 16:23, the egg for brushing at
-16:33, vermouth at 17:25, and ice at 17:45 and 17:53 for the negroni served at 18:10. The buns come off the second
-sheet onto the rack at 17:59, for 18:00.
+The kitchen view's default session, from the draft plan (`scripts/oven-timeline.mjs` prints the buns part; serve
+18:00 UTC for the buns and 18:10 for the negroni, seed 1). Ada gets out the cupboard tools and the spice rack, then
+measures for both dishes back to back: the buns' cardamom, sugar and flour, then the negroni's rum, bitters and
+Campari. Bea makes the other tool trips and gathers from the pantry, the drinks cabinet and the counter, plus the
+first fridge trip (milk, yeast, eggs and butter). Fridge and freezer items come out just before use: the egg for
+brushing at 16:32, the vermouth at 17:20, and ice at 17:45 and 17:53.
+
+The buns line works sheet by sheet: Ada rolls sheet 1 while Bea splits the dough, and sheets 1–2 are placed,
+brushed and sprinkled before anyone rolls sheets 3–4. The preheat is timed to the first sheet: the oven is hot at
+17:19:25 and sheet 1 goes in at 17:21:13 (108 s). Sheets 3 and 4 go in as sheets 1 and 2 come out. The buns come off
+the last sheet onto the rack at 17:58, for 18:00.
 
 ```mermaid
 gantt
   title Buns + negroni, 2 cooks, mise en place on
-  dateFormat HH:mm
+  dateFormat HH:mm:ss
   axisFormat %H:%M
   section Ada
-  scale out, gather pantry     :crit, a1, 16:17, 2m
-  measure flour, cardamom, sugar :a2, 16:19, 3m
-  gather drinks cabinet, measure bitters :crit, a3, 16:23, 2m
-  line sheets                  :a4, 16:25, 4m
-  measure yeast, eggs, butter  :a5, 16:29, 3m
-  fridge trip (egg)            :crit, a6, 16:33, 1m
-  measure and beat egg, peel orange :a7, 16:34, 5m
-  check the dough, split dough :a8, 16:57, 3m
-  place on sheets              :a9, 17:02, 18m
-  sprinkle sugar               :a10, 17:20, 5m
-  fridge trip, measure vermouth :crit, a11, 17:25, 2m
-  buns out, round 2 in         :a12, 17:40, 2m
-  freezer trip (ice cubes)     :crit, a13, 17:45, 1m
-  onto the rack                :a14, 17:47, 3m
-  freezer trip (large ice cube) :crit, a15, 17:53, 1m
+  cupboard, spice rack          :crit, a1, 16:20:03, 80s
+  measure cardamom, sugar, flour :a2, 16:21:48, 200s
+  measure rum, bitters, Campari :a3, 16:25:18, 200s
+  measure yeast, eggs, butter   :a4, 16:28:48, 200s
+  fridge trip (egg)             :crit, a5, 16:32:33, 38s
+  line sheets                   :a6, 16:33:36, 190s
+  measure and beat egg          :a7, 16:37:11, 145s
+  take raised dough             :crit, a8, 16:58:21, 30s
+  roll sheet 1                  :a9, 17:00:24, 240s
+  place sheets 1, 2             :a10, 17:04:49, 170s
+  sprinkle sheets 1, 2          :a11, 17:08:04, 170s
+  roll sheet 4                  :a12, 17:11:04, 240s
+  place sheet 4                 :a13, 17:15:29, 80s
+  sprinkle sheets 3, 4          :a14, 17:17:53, 170s
+  fridge trip, measure vermouth :crit, a15, 17:20:53, 108s
+  sheet 2 in                    :a16, 17:23:21, 30s
+  fill glass, build drink       :a17, 17:47:05, 150s
+  freezer trip (large ice cube) :crit, a18, 17:53:17, 38s
+  sheet 4 out                   :crit, a19, 17:55:01, 30s
+  onto the rack (sheets 3, 4)   :a20, 17:56:11, 124s
+  garnish                       :a21, 18:01:10, 180s
   section Bea
-  tool trips, spice rack, fruit bowl :crit, b1, 16:17, 6m
-  fridge trip (milk, yeast, eggs, butter) :crit, b2, 16:23, 1m
-  measure milk, Campari, rum, heat milk :b3, 16:25, 5m
-  dissolve yeast, mix, knead, raise :b4, 16:32, 5m
-  preheat oven                 :b5, 16:52, 1m
-  split, roll buns             :b6, 16:58, 17m
-  brush, sprinkle, into the oven :b7, 17:16, 9m
-  fill glass, build drink      :b8, 17:47, 2m
-  stir, strain, express peel   :b9, 17:53, 3m
-  buns out, onto the rack      :b10, 17:56, 3m
-  garnish                      :b11, 18:01, 3m
+  tool trips, pantry, drinks cabinet, counter :crit, b1, 16:20:03, 416s
+  fridge trip (milk, yeast, eggs, butter) :crit, b2, 16:27:09, 62s
+  measure and heat milk         :b3, 16:28:36, 130s
+  dissolve yeast, mix, knead, raise :b4, 16:33:06, 315s
+  peel orange                   :b5, 16:38:46, 120s
+  preheat oven                  :b6, 16:51:35, 30s
+  split dough                   :b7, 16:59:01, 222s
+  roll sheet 2                  :b8, 17:02:53, 240s
+  brush sheets 1, 2             :b9, 17:07:18, 170s
+  roll sheet 3                  :b10, 17:11:03, 240s
+  place sheet 3                 :b11, 17:15:28, 80s
+  brush sheets 3, 4             :b12, 17:17:13, 170s
+  sheet 1 in                    :b13, 17:21:13, 30s
+  sheet 1 out, sheet 3 in       :crit, b14, 17:36:43, 70s
+  sheet 2 out, sheet 4 in       :crit, b15, 17:38:51, 70s
+  freezer trip (ice cubes)      :crit, b16, 17:45:17, 38s
+  onto the rack (sheets 1, 2)   :b17, 17:46:21, 124s
+  sheet 3 out                   :crit, b18, 17:52:53, 30s
+  stir, strain, express peel    :b19, 17:53:45, 345s
+  section Oven
+  preheating                    :o0, 16:52:05, 1640s
+  sheet 1                       :o1, 17:21:43, 900s
+  sheet 2                       :o2, 17:23:51, 900s
+  sheet 3                       :o3, 17:37:53, 900s
+  sheet 4                       :o4, 17:40:01, 900s
 ```
 
 Without mise en place there are no gathering or set-up steps; measuring still goes to one person and perishable
