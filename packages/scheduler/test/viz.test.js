@@ -222,3 +222,20 @@ test('scene: dry ingredients and tools are fetched from separate places; hand-ov
     }
   }
 })
+
+test('estimateParts breaks an estimate into the parts the dispatcher adds up', async () => {
+  const { estimateParts } = await import('../src/viz/scene.js')
+  const timing = { active: 30 + 5 * 16, passive: 0, perUnit: 5, timeModel: 'per-unit', units: 16, unitStream: 'bun', opActive: 30, opPerUnit: 5, join: false }
+  const item = { uuid: 'x', taskId: 'buns:brush#b1', kind: 'work', start: 0, end: 150_000, plannedStart: 0, plannedEnd: 150_000, setupSeconds: 25, passiveUntil: null }
+  const p = estimateParts(item, timing, { speed: 1 })
+  assert.deepEqual(p.rows.map((r) => [r.label, r.ms]), [['Getting started', 30_000], ['Per unit', 80_000], ['Waiting for supply', 40_000]])
+  assert.equal(p.rows.reduce((a, r) => a + r.ms, 0), p.estimate)
+  assert.deepEqual(p.before, [{ label: 'Switching before it', ms: 25_000 }])
+  // a chunk of a per-unit task: only its units, no fixed part (as dispatch places chunks)
+  const chunk = estimateParts({ ...item, units: { from: 1, to: 8, of: 16 }, end: 40_000, plannedEnd: 40_000 }, timing, { speed: 1 })
+  assert.deepEqual(chunk.rows.map((r) => [r.label, r.ms]), [['Hands-on', 40_000]])
+  // a slower cook
+  const slow = estimateParts({ ...item, end: 220_000, plannedEnd: 220_000 }, timing, { speed: 0.5 })
+  assert.equal(slow.rows.find((r) => r.label === 'Cook speed').ms, 110_000)
+  assert.equal(estimateParts({ kind: 'idle' }, null), null)
+})

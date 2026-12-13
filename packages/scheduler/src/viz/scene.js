@@ -53,7 +53,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
   const cookIds = plan.lanes.map((l) => l.participantId)
   const nameOf = (id) => (participants.find((p) => p.id === id) || {}).name || id
   const door = (i) => ({ x: layout.width / 2 - (cookIds.length - 1) / 2 + i, y: layout.depth - 0.6 })
-  const cooks = cookIds.map((id, i) => ({ id, name: nameOf(id), color: COOK_COLOURS[i % COOK_COLOURS.length], segments: [] }))
+  const cooks = cookIds.map((id, i) => ({ id, name: nameOf(id), speed: (participants.find((p) => p.id === id) || {}).speed || 1, color: COOK_COLOURS[i % COOK_COLOURS.length], segments: [] }))
   const cookState = new Map(cooks.map((c, i) => [c.id, { cook: c, pos: door(i), fixtureId: null, spotKey: null, free: start, lastSpot: {} }]))
 
   // ---- tools ----
@@ -492,11 +492,26 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     fetches: (((graphTasks[baseTaskId(it.taskId)] || {}).delivers) || []).flatMap((d) => Array.from({ length: d.count }, (_, i) => ({ id: `${d.type}#${i + 1}`, station: d.station }))),
     // the plan's estimate of the active part when the task was started (falls back to the scheduled span)
     estimate: it.plannedStart && it.plannedEnd ? it.plannedEnd - it.plannedStart : it.end - it.start,
+    // for the estimate breakdown (estimateParts): the task, planned switching before it, and the plan's own span
+    taskId: it.taskId,
+    ...(it.setupSeconds > 0 ? { setupSeconds: it.setupSeconds } : {}),
+    ...(it.plannedStart && it.plannedEnd ? { plannedStart: it.plannedStart, plannedEnd: it.plannedEnd } : {}),
     units: it.units || null,
   }))
 
+  // duration parts of every task shown, for estimateParts (seconds at speed 1)
+  const timings = {}
+  for (const it of slimItems) {
+    const id = baseTaskId(it.taskId)
+    const tm = graphTasks[id] && graphTasks[id].timing
+    if (tm && !timings[id]) timings[id] = tm
+  }
+  const cleaning = { rinseSeconds: inventory.cleaning?.rinseSeconds ?? 20, washSeconds: inventory.cleaning?.washSeconds ?? 90 }
+
   return {
     start: viewStart,
+    timings,
+    cleaning,
     end,
     layout,
     cooks,
@@ -511,6 +526,79 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     truncatedAt,
     reason,
   }
+}
+
+/**
+ * How the plan arrived at an item's estimate, as the dispatcher computes it (planner/dispatch.js `place`): the
+ * hands-on seconds from the catalogue for the units this item covers, divided by the cook's speed, then stretched
+ * when a step feeding it unit by unit cannot keep up. Switching time comes before the item and the passive part
+ * (timer) after it; neither is in the estimate, both are listed so the numbers add up to what the cook sees.
+ * Returns null for items with no timing to show (idle, blocked).
+ *
+ * @returns {{ estimate, rows: [{ label, detail, ms, kind: 'part'|'adjust' }], before: [{ label, ms }], after: [{ label, ms }], speed } | null} ms values
+ */
+export function estimateParts(it, timing, { speed = 1, cleaning = {} } = {}) {
+  if (!WORK_KINDS.has(it.kind)) return null
+  const estimate = it.plannedStart && it.plannedEnd ? it.plannedEnd - it.plannedStart : it.end - it.start
+  const sec = (x) => Math.round(x * 1000)
+  const rows = []
+  let base = null
+  const tm = timing || null
+  if (it.kind === 'appointment') {
+    rows.push({ label: 'Timed finish', detail: 'a fixed slot for taking care of the finished step', ms: estimate, kind: 'part' })
+    base = estimate / 1000
+  } else if (it.kind === 'cleaning' || /^clean:/.test(it.taskId || '')) {
+    const c = cleaning || {}
+    const wash = /^Wash/.test(it.instructions || '')
+    base = wash ? (c.washSeconds ?? 90) : (c.rinseSeconds ?? 20)
+    rows.push({ label: wash ? 'Washing' : 'Rinsing', detail: 'kitchen cleaning time for one tool', ms: sec(base), kind: 'part' })
+  } else if (tm) {
+    const word = (n) => (tm.unitStream ? (n === 1 ? String(tm.unitStream).replace(/s$/, '') : /s$/.test(tm.unitStream) ? tm.unitStream : `${tm.unitStream}s`) : n === 1 ? 'unit' : 'units')
+    const chunk = it.units && it.units.of === tm.units && (it.units.to - it.units.from + 1) < tm.units ? it.units.to - it.units.from + 1 : null
+    if (chunk !== null && tm.timeModel === 'per-unit') {
+      base = tm.perUnit * chunk
+      rows.push({ label: 'Hands-on', detail: `${fmtSec(tm.perUnit)} × ${chunk} ${word(chunk)} (this part: ${word(2)} ${it.units.from}–${it.units.to} of ${tm.units})`, ms: sec(base), kind: 'part' })
+    } else if (chunk !== null) {
+      base = tm.active * (chunk / tm.units)
+      rows.push({ label: 'Hands-on', detail: `${chunk} of ${tm.units} ${word(tm.units)} of ${fmtSec(tm.active)}`, ms: sec(base), kind: 'part' })
+    } else if (tm.timeModel === 'per-unit' && tm.perUnit > 0) {
+      base = tm.active
+      const fixed = Math.max(0, tm.active - tm.perUnit * tm.units)
+      if (fixed > 0) rows.push({ label: 'Getting started', detail: 'fixed part of the step', ms: sec(fixed), kind: 'part' })
+      rows.push({ label: 'Per unit', detail: `${fmtSec(tm.perUnit)} × ${tm.units} ${word(tm.units)}`, ms: sec(tm.perUnit * tm.units), kind: 'part' })
+    } else if (tm.timeModel === 'sub-linear' && tm.perUnit > 0) {
+      base = tm.active
+      const fixed = Math.max(0, tm.active - tm.perUnit * Math.sqrt(tm.units))
+      if (fixed > 0) rows.push({ label: 'Getting started', detail: 'fixed part of the step', ms: sec(fixed), kind: 'part' })
+      rows.push({ label: 'Per unit', detail: `${fmtSec(tm.perUnit)} × √${tm.units} ${word(tm.units)}`, ms: sec(tm.perUnit * Math.sqrt(tm.units)), kind: 'part' })
+    } else if (tm.opPerUnit > 0 && tm.units > 0 && Math.abs(tm.active - (tm.opActive + tm.opPerUnit * tm.units)) < 1e-6) {
+      // generated trips: a walk plus a little per thing fetched
+      base = tm.active
+      rows.push({ label: 'The trip', detail: 'walk there and back', ms: sec(tm.opActive), kind: 'part' })
+      rows.push({ label: 'Per item', detail: `${fmtSec(tm.opPerUnit)} × ${tm.units} ${tm.units === 1 ? 'item' : 'items'}`, ms: sec(tm.opPerUnit * tm.units), kind: 'part' })
+    } else {
+      base = tm.active
+      rows.push({ label: 'Hands-on', detail: tm.join ? 'the steps of this task together' : 'fixed time for this step', ms: sec(base), kind: 'part' })
+    }
+  }
+  if (base === null) {
+    rows.push({ label: 'Planned time', detail: 'no breakdown for this step', ms: estimate, kind: 'part' })
+    base = estimate / 1000
+  }
+  const atSpeed = it.kind === 'appointment' ? base : base / (speed || 1)
+  if (Math.abs(speed - 1) > 1e-9 && it.kind !== 'appointment') rows.push({ label: 'Cook speed', detail: `÷ ${speed}`, ms: sec(atSpeed - base), kind: 'adjust' })
+  const rest = estimate - sec(atSpeed)
+  const streamed = tm && tm.unitStream && tm.timeModel !== 'fixed'
+  if (rest > 999) rows.push(streamed ? { label: 'Waiting for supply', detail: 'the step before feeds this one unit by unit and is slower', ms: rest, kind: 'adjust' } : { label: 'Planner adjustment', detail: 'set when the plan was last made', ms: rest, kind: 'adjust' })
+  else if (rest < -999) rows.push({ label: 'Already done', detail: it.kind === 'resume' ? 'the part done before the pause' : 'the plan expects it to take less', ms: rest, kind: 'adjust' })
+  const before = it.setupSeconds > 0 ? [{ label: 'Switching before it', ms: sec(it.setupSeconds) }] : []
+  const after = it.passiveUntil && it.passiveUntil > it.end ? [{ label: 'Then unattended (timer)', ms: it.passiveUntil - it.end }] : []
+  return { estimate, rows, before, after, speed }
+}
+
+function fmtSec(s) {
+  const r = Math.round(s)
+  return r >= 60 ? `${Math.floor(r / 60)} min${r % 60 ? ` ${r % 60} s` : ''}` : `${r} s`
 }
 
 /** A short dish name for tight places: 'tomato-soup' → 'Tomato soup' (titles can be long). */

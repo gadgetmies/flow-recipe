@@ -2,7 +2,7 @@
 // controls. Self-contained: recipes, the operation catalogue and a few pre-computed sessions are embedded in the page;
 // other sessions are simulated in the browser with the bundled scheduler (deterministic for a given seed).
 
-import { runSession, progressAt, sharesAt, cookAt } from '../../scheduler/src/viz/index.js'
+import { runSession, progressAt, sharesAt, cookAt, estimateParts, baseTaskId } from '../../scheduler/src/viz/index.js'
 import { TOOL_TYPES } from '../../scheduler/src/inventory.js'
 import { createKitchen, DISH_COLOURS, shortTitle, fmtTimer as dur } from './iso.js'
 import { glyphSvg, materialIcon } from './glyphs.js'
@@ -398,23 +398,23 @@ function updateUi(force = false) {
         const est = it.estimate || it.end - it.start
         const over = spent > est
         const pct = Math.min(100, (spent / Math.max(1, est)) * 100)
-        timeRow = `<div class="cc-time"><span>${dur(spent)} of est. ${dur(est)}</span><span class="tbar"><i class="${over ? 'over' : ''}" style="width:${pct.toFixed(1)}%"></i></span>${over ? `<span class="over">+${dur(spent - est)}</span>` : `<span class="muted">${dur(est - spent)} left</span>`}</div>`
+        timeRow = `<div class="cc-time"><span>${dur(spent)} of ${estTag(it, `est. ${dur(est)}`)}</span><span class="tbar"><i class="${over ? 'over' : ''}" style="width:${pct.toFixed(1)}%"></i></span>${over ? `<span class="over">+${dur(spent - est)}</span>` : `<span class="muted">${dur(est - spent)} left</span>`}</div>`
       } else if (it && (st.type === 'walk' || st.type === 'fetch')) {
-        timeRow = `<div class="cc-time muted">task est. ${dur(it.estimate || it.end - it.start)}</div>`
+        timeRow = `<div class="cc-time muted">task ${estTag(it, `est. ${dur(it.estimate || it.end - it.start)}`)}</div>`
       }
       const last = scene.items.filter((x) => x.participantId === c.id && x.end <= t && x.kind !== 'blocked').pop()
       const lastRow = last ? (() => {
         const took = last.end - last.start
         const diff = took - (last.estimate || took)
         const cls = diff > 5000 ? 'over' : diff < -5000 ? 'under' : ''
-        return `<div class="cc-next muted">last: ${esc(shortTitle(last.title))} took ${dur(took)} (est. ${dur(last.estimate || took)}${cls ? `, <span class="${cls}">${diff > 0 ? '+' : '−'}${dur(Math.abs(diff))}</span>` : ''})</div>`
+        return `<div class="cc-next muted">last: ${esc(shortTitle(last.title))} took ${dur(took)} (${estTag(last, `est. ${dur(last.estimate || took)}`)}${cls ? `, <span class="${cls}">${diff > 0 ? '+' : '−'}${dur(Math.abs(diff))}</span>` : ''})</div>`
       })() : ''
       return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="share" title="Share of the hands-on work done so far (plan for the whole session: ${pctOf(shareOf[c.id].plannedShare)})">${started ? pctOf(shareOf[c.id].share) : '0%'}</span><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
         <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
         ${timeRow}
         ${it ? `${!active ? `<div class="cc-next muted">for: ${esc(it.title)}</div>` : ''}${handoverNote(it)}${it.instructions ? `<div class="cc-instr">${esc(it.instructions)}</div>` : ''}${taskChips(it)}` : ''}
         ${carrying}
-        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · est. ${dur(next.estimate || next.end - next.start)}</div>${handoverNote(next, true)}${next.instructions ? `<div class="cc-instr small">${esc(next.instructions)}</div>` : ''}${taskChips(next, true)}` : ''}
+        ${next ? `<div class="cc-next muted">next ${clock(next.start, false)}: ${esc(shortTitle(next.title))} · ${estTag(next, `est. ${dur(next.estimate || next.end - next.start)}`)}</div>${handoverNote(next, true)}${next.instructions ? `<div class="cc-instr small">${esc(next.instructions)}</div>` : ''}${taskChips(next, true)}` : ''}
         ${lastRow}</div>`
     })
     .join('')
@@ -457,6 +457,27 @@ else show(data.presets[0].result, 0)
 requestAnimationFrame(frame)
 window.__kitchen = app
 
+// ---------- estimate breakdown ----------
+// An estimate on a cook card is marked with data-est (the item's uuid); hovering it shows how the plan got there.
+function estTag(x, text) {
+  return x && x.uuid ? `<span class="est" data-est="${esc(x.uuid)}">${text}</span>` : text
+}
+function estimateHtml(uuid) {
+  const scene = app.scene
+  const x = scene && scene.items.find((i) => i.uuid === uuid)
+  if (!x) return ''
+  const cook = scene.cooks.find((c) => c.id === x.participantId)
+  const parts = estimateParts(x, (scene.timings || {})[baseTaskId(x.taskId)], { speed: cook ? cook.speed || 1 : 1, cleaning: scene.cleaning })
+  if (!parts) return ''
+  const sign = (ms) => (ms < 0 ? '−' : '')
+  const row = (r) => `<tr class="${r.kind}"><td><b>${esc(r.label)}</b>${r.detail ? `<div class="d">${esc(r.detail)}</div>` : ''}</td><td class="n">${r.kind === 'adjust' && r.ms > 0 ? '+' : sign(r.ms)}${dur(Math.abs(r.ms))}</td></tr>`
+  const side = (r) => `<tr class="side"><td>${esc(r.label)}</td><td class="n">${dur(r.ms)}</td></tr>`
+  return `<div class="et-h">${esc(shortTitle(x.title))}</div>
+    <table>${parts.rows.map(row).join('')}
+    <tr class="sum"><td>Estimate</td><td class="n">${dur(parts.estimate)}</td></tr>
+    ${parts.before.length || parts.after.length ? `<tr><td colspan="2" class="et-note">Not in the estimate</td></tr>${parts.before.map(side).join('')}${parts.after.map(side).join('')}` : ''}</table>`
+}
+
 // ---------- instant tooltips ----------
 // The browser's own title tooltips appear after a delay; this one shows at once. Any element with a title (icons,
 // chips, tray items) gets it: the title moves to data-tip on first hover so the native tooltip never competes.
@@ -475,25 +496,41 @@ window.__kitchen = app
     if (y + r.height > window.innerHeight - 4) y = e.clientY - r.height - pad
     tip.style.transform = `translate(${Math.max(4, x)}px, ${Math.max(4, y)}px)`
   }
-  document.addEventListener('mouseover', (e) => {
-    const el = e.target.closest && e.target.closest('[title], [data-tip]')
-    if (!el || el.closest('dialog')) { tip.hidden = true; current = null; return }
+  const SEL = '[data-est], [title], [data-tip]'
+  const fill = (el) => {
     if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title') }
     current = el
-    tip.textContent = el.dataset.tip
-    tip.hidden = false
+    const html = el.dataset.est ? estimateHtml(el.dataset.est) : ''
+    tip.classList.toggle('rich', !!html)
+    if (html) tip.innerHTML = html
+    else tip.textContent = el.dataset.tip || ''
+    tip.hidden = !html && !el.dataset.tip
+  }
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest && e.target.closest(SEL)
+    if (!el || el.closest('dialog')) { tip.hidden = true; current = null; return }
+    fill(el)
     place(e)
+  })
+  // touch: tapping an estimate shows its breakdown below it; tapping elsewhere hides it
+  const showAt = (el) => {
+    fill(el)
+    const r = el.getBoundingClientRect()
+    place({ clientX: r.left, clientY: r.bottom })
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return
+    const el = e.target.closest && e.target.closest('[data-est]')
+    if (el) showAt(el)
+    else if (current && current.dataset.est) { tip.hidden = true; current = null }
   })
   document.addEventListener('mousemove', (e) => {
     if (!current) return
     if (!current.isConnected || !current.contains(e.target)) {
       // the element under the pointer was re-rendered: pick up its replacement, else hide
-      const el = e.target.closest && e.target.closest('[title], [data-tip]')
+      const el = e.target.closest && e.target.closest(SEL)
       if (!el) { tip.hidden = true; current = null; return }
-      if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title') }
-      current = el
-      tip.textContent = el.dataset.tip
-      tip.hidden = false
+      fill(el)
     }
     place(e)
   })

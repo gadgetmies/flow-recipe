@@ -83,7 +83,10 @@ export function runSession({ recipes, operationsXml, DOMParser, config }) {
   const materials = taskMaterials(graph, dishes)
   const graphTasks = {}
   for (const [id, t] of Object.entries(graph.tasks)) {
-    graphTasks[id] = { operation: t.operation, storage: t.storage || null, delivers: t.delivers || null, appliance: t.appliance || null, access: t.access || null, materials: materials[id] }
+    // the parts of the duration estimate (seconds at speed 1), so the view can break an item's estimate down
+    const opTime = (catalogue[t.operation] || {}).time || null
+    const timing = { active: t.active || 0, passive: t.passive || 0, perUnit: t.perUnit || 0, timeModel: t.timeModel || 'fixed', units: t.units || 1, unitStream: t.unitStream || null, opActive: opTime ? Number(opTime.active) || 0 : null, opPerUnit: opTime ? Number(opTime.perUnit) || 0 : null, join: t.operation === 'join' }
+    graphTasks[id] = { operation: t.operation, storage: t.storage || null, delivers: t.delivers || null, appliance: t.appliance || null, access: t.access || null, materials: materials[id], timing }
   }
   const scene = buildScene({
     plan: finalPlan,
