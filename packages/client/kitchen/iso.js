@@ -2,7 +2,7 @@
 // (labels, speech bubbles, timers) so that text stays legible when the SVG is scaled down to phone width.
 
 import { cookAt, slotsAt, toolsAt } from '../../scheduler/src/viz/index.js'
-import { glyph } from './glyphs.js'
+import { glyph, glyphSvg, materialIcon } from './glyphs.js'
 
 const TW = 64 // tile width (px in the SVG's own units)
 const TH = 32
@@ -200,7 +200,25 @@ export function createKitchen(container, scene) {
     <g>${room}</g><g class="dyn"></g></svg><div class="overlay"></div></div></div>`
   const svg = container.querySelector('svg')
   const dyn = container.querySelector('.dyn')
+  // fixture labels (HTML): anchored low on the front
+  const fixtureLabels = fixtures
+    .filter((f) => f.label && f.kind !== 'microwave')
+    .map((f) => ({ f, p: f.kind === 'fruit-bowl' ? topAt(f, 0.5, 0.5, f.h + 0.3) : f.wall === 'left' ? iso(f.x + f.w, f.y + f.d / 2, 0.3) : iso(f.x + f.w / 2, f.y + f.d, 0.3) }))
   const overlay = container.querySelector('.overlay')
+  overlay.innerHTML = `<div class="labels">${fixtureLabels.map(({ f, p }) => `<div class="flabel" style="${posStyle(p)}">${esc(f.label)}</div>`).join('')}</div><div class="timers"></div><div class="bubbles"></div>`
+  const timersEl = overlay.querySelector('.timers')
+  const bubblesEl = overlay.querySelector('.bubbles')
+  const bubbleEls = new Map()
+  const bubblePos = new Map()
+  const bubbleEl = (cook) => {
+    if (!bubbleEls.has(cook.id)) {
+      const el = document.createElement('div')
+      el.style.setProperty('--c', cook.color)
+      bubblesEl.appendChild(el)
+      bubbleEls.set(cook.id, el)
+    }
+    return bubbleEls.get(cook.id)
+  }
   const stage = container.querySelector('.stage')
   const scroller = container.querySelector('.scroller')
   const ZOOMS = [1, 1.5, 2, 2.6]
@@ -231,41 +249,7 @@ export function createKitchen(container, scene) {
     scroller.scrollTop += (ty - scroller.scrollTop) * (force ? 1 : 0.08)
   }
 
-  // fixture labels (HTML): anchored low on the front
-  const fixtureLabels = fixtures
-    .filter((f) => f.label && f.kind !== 'microwave')
-    .map((f) => ({ f, p: f.kind === 'fruit-bowl' ? topAt(f, 0.5, 0.5, f.h + 0.3) : f.wall === 'left' ? iso(f.x + f.w, f.y + f.d / 2, 0.3) : iso(f.x + f.w / 2, f.y + f.d, 0.3) }))
 
-  /**
-   * Put a w×h box (centred) at the first candidate offset that overlaps nothing placed so far; else at the one with
-   * the least overlap. Keeps every piece of text in the kitchen readable.
-   */
-  function place(placed, x, y, w, h, offsets, bounds) {
-    let best = null
-    for (const [dx, dy] of offsets) {
-      let cx = x + dx
-      let cy = y + dy
-      cx = Math.min(Math.max(cx, w / 2 + 2), bounds.w - w / 2 - 2)
-      cy = Math.max(cy, h / 2 + 2)
-      let overlap = 0
-      for (const q of placed) {
-        const ox = (q.w + w) / 2 - Math.abs(q.x - cx)
-        const oy = (q.h + h) / 2 - Math.abs(q.y - cy)
-        if (ox > 0 && oy > 0) overlap += ox * oy
-      }
-      if (!best || overlap < best.overlap) best = { x: cx, y: cy, overlap }
-      if (overlap === 0) break
-    }
-    const r = { x: best.x, y: best.y, w, h }
-    placed.push(r)
-    return r
-  }
-  const stackOffsets = (h, w) => {
-    const out = [[0, 0]]
-    for (let k = 1; k <= 4; k++) out.push([0, -k * (h + 2)], [0, k * (h + 2)])
-    for (const dx of [w * 0.6, -w * 0.6]) for (let k = 0; k <= 2; k++) out.push([dx, -k * (h + 2)])
-    return out
-  }
 
   function posStyle(p) {
     return `left:${(((p[0] - vb.x) / vb.w) * 100).toFixed(2)}%;top:${(((p[1] - vb.y) / vb.h) * 100).toFixed(2)}%`
@@ -410,54 +394,42 @@ export function createKitchen(container, scene) {
     parts.sort((a, b) => a[0] - b[0])
     dyn.innerHTML = parts.map((x) => x[1]).join('')
 
-    // text in the kitchen (HTML): fixture labels, then timers and badges, then the speech bubbles, none overlapping
+    // text in the kitchen (HTML). Fixture labels and timers stay where they belong; each cook's popup is a
+    // persistent element that eases to its place above the cook, so it never jumps and its tooltips stay hoverable.
     const rect = stage.getBoundingClientRect()
     const scale = rect.width / vb.w || 1
-    const big = rect.width >= 700
-    const fs = big ? 12 : 10.5
-    overlay.style.setProperty('--fs', `${fs}px`)
-    const charW = fs * 0.56
-    const bounds = { w: rect.width, h: rect.height }
-    const toPx = (p) => [(p[0] - vb.x) * scale, (p[1] - vb.y) * scale]
-    const placed = []
-    // the cooks' own figures are obstacles too
-    for (const b of bubbles) {
-      const [x, y] = toPx(b.p)
-      placed.push({ x, y: y - 32 * scale, w: 26 * scale, h: 64 * scale })
-    }
     let html = ''
-    for (const { f, p } of fixtureLabels) {
-      const [x, y] = toPx(p)
-      const w = f.label.length * charW * 0.9 + 10
-      const h = fs + 3
-      const r = place(placed, x, y, w, h, stackOffsets(h, w), bounds)
-      html += `<div class="flabel" style="left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px">${esc(f.label)}</div>`
+    for (const l of labels) html += `<div class="${l.cls}" style="${posStyle(l.p)}">${l.html}</div>`
+    timersEl.innerHTML = html
+
+    const targets = []
+    for (const b of bubbles.slice().sort((p, q) => scene.cooks.indexOf(p.cook) - scene.cooks.indexOf(q.cook))) {
+      const el = bubbleEl(b.cook)
+      const content = bubbleHtml(b.st, b.it, b.cook)
+      if (el.dataset.key !== content) {
+        el.dataset.key = content
+        el.innerHTML = content
+        el.className = `bubble ${b.st.type}${b.it && b.it.kind === 'appointment' && b.st.type === 'appointment' ? ' appointment' : ''}`
+      }
+      const w = el.offsetWidth
+      const h = el.offsetHeight
+      // anchor: the bubble's bottom centre just above the cook's hat; stack above earlier bubbles it would cover
+      let x = (b.p[0] - vb.x) * scale
+      let y = (b.p[1] - 74 - vb.y) * scale
+      x = Math.min(Math.max(x, w / 2 + 2), rect.width - w / 2 - 2)
+      for (let guard = 0; guard < targets.length + 1; guard++) {
+        const hit = targets.find((q) => Math.abs(q.x - x) < (q.w + w) / 2 + 4 && y > q.y - q.h - 4 && y - h < q.y + 4)
+        if (!hit) break
+        y = hit.y - hit.h - 6
+      }
+      targets.push({ x, y, w, h })
+      const prev = bubblePos.get(b.cook.id)
+      const k = snap || !prev ? 1 : 1 - Math.exp(-dtReal / 160)
+      const nx = prev ? prev.x + (x - prev.x) * k : x
+      const ny = prev ? prev.y + (y - prev.y) * k : y
+      bubblePos.set(b.cook.id, { x: nx, y: ny })
+      el.style.transform = `translate(${(nx - w / 2).toFixed(1)}px, ${(ny - h).toFixed(1)}px)`
     }
-    for (const l of labels) {
-      const [x, y] = toPx(l.p)
-      const text = l.html.replace(/<[^>]*>|&\w+;/g, ' ')
-      const w = text.length * charW + 12
-      const h = fs + 5
-      const r = place(placed, x, y - h / 2, w, h, stackOffsets(h, w), bounds)
-      html += `<div class="${l.cls}" style="left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px">${l.html}</div>`
-    }
-    const maxW = big ? 190 : 150
-    const order = bubbles.slice().sort((a, b) => a.p[1] - b.p[1])
-    for (const b of order) {
-      const { st, cook, it } = b
-      const text = bubbleText(st, it)
-      const w = Math.min(maxW, 16 + Math.max(cook.name.length + 2, text.length) * charW)
-      const h = text ? fs * 2.4 + 6 : fs + 8
-      const [x, y0] = toPx(b.p)
-      const y = y0 - 70 * scale - h / 2 - 4
-      const offs = [[0, 0]]
-      for (let k = 1; k <= 4; k++) offs.push([0, -k * (h / 2 + 2)])
-      for (const dx of [w / 2 + 16, -(w / 2 + 16)]) for (let k = 0; k <= 3; k++) offs.push([dx, -k * (h / 2 + 2) + 20 * scale])
-      const r = place(placed, x, y, w, h, offs, bounds)
-      const cls = `bubble ${st.type}${it && it.kind === 'appointment' ? ' appointment' : ''}`
-      html += `<div class="${cls}" style="left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px;--c:${cook.color};width:${w.toFixed(0)}px"><b>${esc(cook.name)}</b>${text ? `<span>${esc(text)}</span>` : ''}</div>`
-    }
-    overlay.innerHTML = html
     if (bubbles.length) {
       const xs = bubbles.map((b) => b.p[0])
       const ys = bubbles.map((b) => b.p[1] - 30)
@@ -467,27 +439,29 @@ export function createKitchen(container, scene) {
     void svg
   }
 
-  function bubbleText(st, it) {
+  const VERBS = { walk: 'walking', fetch: 'fetching', work: 'working', clean: 'washing up', appointment: 'timer!', wait: 'waiting', idle: 'free', done: 'done' }
+  function bubbleHtml(st, it, cook) {
     const dish = it && it.dishId ? scene.dishes.find((d) => d.id === it.dishId) : null
-    const dishTag = dish ? ` (${dish.short})` : ''
+    let text
     switch (st.type) {
       case 'walk':
-        return `→ ${shortTitle(st.label)}`
-      case 'fetch':
-        return shortTitle(st.label)
-      case 'work':
-        return `${shortTitle(st.label)}${dishTag}`
-      case 'clean':
-        return shortTitle(st.label)
+        text = `→ ${st.label}`
+        break
       case 'appointment':
-        return `⏰ ${shortTitle(st.label.replace(/^Finish: /, ''))}${dishTag}`
-      case 'wait':
-        return st.label
-      case 'done':
-        return st.label
+        text = `⏰ ${st.label.replace(/^Finish: /, '')} is ready`
+        break
+      case 'idle':
+        text = st.label && st.label !== 'free' ? st.label : ''
+        break
       default:
-        return st.label === 'free' ? 'free' : st.label
+        text = st.label || ''
     }
+    const active = ['work', 'clean', 'appointment'].includes(st.type)
+    const tools = (st.holding || []).map((id) => `<span class="ic" title="${esc(id)} (tool)">${glyphSvg(id.split('#')[0], 20)}</span>`)
+    const mats = (active ? st.uses : st.carry || []).map((m) => materialIcon(m))
+    const makes = active && st.makes && st.makes.length ? [`<span class="arrow">→</span>`, ...st.makes.map((m) => materialIcon(m))] : []
+    const icons = [...tools, ...mats, ...makes]
+    return `<div class="bh"><b>${esc(cook.name)}</b><span class="verb">${VERBS[st.type] || st.type}</span>${dish ? `<span class="dish">${esc(dish.short)}</span>` : ''}</div>${text ? `<div class="bt">${esc(text)}</div>` : ''}${active && it && it.instructions && it.instructions !== it.title ? `<div class="bx">${esc(it.instructions)}</div>` : ''}${icons.length ? `<div class="bi">${icons.join('')}</div>` : ''}`
   }
 
   return { render, viewBox: vb, dishColour, fixtureById }

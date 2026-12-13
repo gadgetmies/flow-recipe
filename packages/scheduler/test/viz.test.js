@@ -161,6 +161,14 @@ test('runSession: a real session is deterministic and every cook is somewhere se
     const at = cookAt(c, it.end - 1)
     assert.ok(['work', 'clean', 'appointment'].includes(at.type), `${it.title}: ${at.type}`)
   }
+  // the view starts with the first action, not at an idle plan start
+  const firstAction = Math.min(...scene.cooks.map((c) => c.segments.find((g) => g.type !== 'idle').t0))
+  assert.ok(firstAction - scene.start <= 3000)
+  // cooks handle named ingredients and products, not only tools
+  const segs = scene.cooks.flatMap((c) => c.segments)
+  assert.ok(segs.some((g) => g.type === 'work' && g.uses.some((m) => m.kind === 'ingredient')))
+  assert.ok(segs.some((g) => g.type === 'work' && g.makes.some((m) => m.kind === 'product')))
+  assert.ok(segs.some((g) => g.type === 'fetch' && g.carry.some((m) => m.kind === 'ingredient')), 'gathering trips carry ingredients')
   const done = progressAt(scene, scene.end)
   assert.equal(done.remaining, 0)
   assert.ok(done.dishes.every((d) => d.ready))

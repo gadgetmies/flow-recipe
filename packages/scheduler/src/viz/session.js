@@ -8,6 +8,7 @@ import { plan as planGraph } from '../planner/index.js'
 import { defaultInventory } from '../inventory.js'
 import { createSimulation } from '../sim/index.js'
 import { buildScene } from './scene.js'
+import { taskMaterials } from './materials.js'
 
 export const DEMO_DAY_UTC = Date.UTC(2026, 9, 11) // serve times are shown in UTC, so the page reads the same anywhere
 export const COOK_NAMES = ['Ada', 'Bea', 'Cal', 'Dee', 'Eli', 'Fay']
@@ -77,9 +78,10 @@ export function runSession({ recipes, operationsXml, DOMParser, config }) {
   }
   const finalPlan = sim.state.plan
   const truncatedAt = status === 'ok' ? null : status === 'stalled' ? lastChange : sim.now
+  const materials = taskMaterials(graph, dishes)
   const graphTasks = {}
   for (const [id, t] of Object.entries(graph.tasks)) {
-    graphTasks[id] = { operation: t.operation, storage: t.storage || null, delivers: t.delivers || null, appliance: t.appliance || null }
+    graphTasks[id] = { operation: t.operation, storage: t.storage || null, delivers: t.delivers || null, appliance: t.appliance || null, materials: materials[id] }
   }
   const scene = buildScene({
     plan: finalPlan,

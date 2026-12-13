@@ -166,6 +166,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     return { type: 'idle', label: to - from > 30_000 ? 'free' : '' }
   }
 
+  const itemFixture = new Map() // item uuid → fixture it happened at
   const segKind = (it) => (it.kind === 'cleaning' ? 'clean' : it.kind === 'appointment' ? 'appointment' : 'work')
   const legSeconds = (a, b) => (distance(a, b) < 0.05 ? 0 : distance(a, b) * WALK_SECONDS_PER_TILE + LEG_OVERHEAD_SECONDS)
 
@@ -174,6 +175,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     if (!cs) continue
     const segs = cs.cook.segments
     const task = graphTasks[baseTaskId(it.taskId)] || {}
+    const mats = task.materials || { ins: [], outs: [], gathered: [] }
 
     if (it.kind === 'blocked') {
       const from = Math.max(cs.free, it.start)
@@ -209,6 +211,17 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       addStop(f.id, Math.max(5, (duration / 1000) * 0.5), it.title)
     }
     const carriedFromHere = []
+    // products this cook made where they stand now travel with them (dough to the oven, buns to the rack)
+    const carry = []
+    for (const m of mats.ins) {
+      if (m.kind !== 'product') continue
+      const madeHere = (it.dependencies || []).some((dep) => {
+        const dm = graphTasks[baseTaskId(dep)] && graphTasks[baseTaskId(dep)].materials
+        if (!dm || !dm.outs.some((o) => o.id === m.id)) return false
+        return (itemsByTask.get(dep) || []).some((d) => d.participantId === it.participantId && itemFixture.get(d.uuid) === cs.fixtureId)
+      })
+      if (madeHere && cs.fixtureId) carry.push({ kind: 'product', name: m.name })
+    }
     for (const id of moving) {
       const now = toolNow(id, Math.max(cs.free, it.start - 1))
       if (now.state === 'in-use' && now.cook && now.cook !== it.participantId) continue // someone else holds it; it will free up
@@ -229,7 +242,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     cur = cs.pos
     for (const s of ordered) {
       legs.push({ type: 'walk', from: cur, to: s.spot, ms: legSeconds(cur, s.spot) * 1000, fixtureId: s.fixtureId })
-      legs.push({ type: 'fetch', from: s.spot, to: s.spot, ms: s.dwell * 1000, fixtureId: s.fixtureId, label: s.label, pick: s.pick })
+      legs.push({ type: 'fetch', from: s.spot, to: s.spot, ms: s.dwell * 1000, fixtureId: s.fixtureId, label: s.label, pick: s.pick, gathers: task.storage && s.label === it.title })
       cur = s.spot
     }
     legs.push({ type: 'walk', from: cur, to: dest.spot, ms: legSeconds(cur, dest.spot) * 1000, fixtureId: dest.fixtureId })
@@ -254,16 +267,19 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       const ms = leg.ms * scale
       if (ms <= 0) continue
       if (leg.type === 'walk') {
-        segs.push({ t0: t, t1: t + ms, type: 'walk', from: leg.from, to: leg.to, fixtureId: leg.fixtureId, label: it.title, itemUuid: it.uuid, holding: [...holding] })
+        segs.push({ t0: t, t1: t + ms, type: 'walk', from: leg.from, to: leg.to, fixtureId: leg.fixtureId, label: it.title, itemUuid: it.uuid, holding: [...holding], carry: [...carry] })
       } else {
-        segs.push({ t0: t, t1: t + ms, type: 'fetch', from: leg.from, to: leg.to, fixtureId: leg.fixtureId, label: leg.label, itemUuid: it.uuid, holding: [...holding] })
+        segs.push({ t0: t, t1: t + ms, type: 'fetch', from: leg.from, to: leg.to, fixtureId: leg.fixtureId, label: leg.label, itemUuid: it.uuid, holding: [...holding], carry: leg.gathers ? mats.gathered.map((g) => ({ kind: g.kind, name: g.name })) : [...carry] })
+        if (leg.gathers) for (const g of mats.gathered) carry.push({ kind: g.kind, name: g.name })
         for (const id of leg.pick) { holding.push(id); move(id, t + ms, null, 'carried', it.participantId) }
       }
       t += ms
     }
     const arrive = Math.min(t, it.end)
     const workTools = it.kind === 'cleaning' ? itemTools : (it.tools || []).map((x) => x.instanceId)
-    segs.push({ t0: arrive, t1: it.end, type: segKind(it), from: dest.spot, to: dest.spot, fixtureId: dest.fixtureId, label: it.title, itemUuid: it.uuid, holding: workTools })
+    const uses = [...mats.ins.map((m) => ({ kind: m.kind, name: m.name })), ...(task.storage ? mats.gathered.map((g) => ({ kind: g.kind, name: g.name })) : [])]
+    segs.push({ t0: arrive, t1: it.end, type: segKind(it), from: dest.spot, to: dest.spot, fixtureId: dest.fixtureId, label: it.title, itemUuid: it.uuid, holding: workTools, uses, makes: mats.outs.map((m) => ({ kind: m.kind, name: m.name })) })
+    itemFixture.set(it.uuid, dest.fixtureId)
     occupy(dest.key, arrive, it.end, it.participantId)
 
     // tool states at arrival and after the item
@@ -323,6 +339,16 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     if (cs.free < end) segs.push({ t0: cs.free, t1: end, type: 'done', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: truncatedAt !== null ? 'stopped' : 'all done', holding: [] })
   }
 
+  // start the view just before the first action (the plan's start can precede it)
+  const firstAction = Math.min(...cooks.map((c) => (c.segments.find((g) => g.type !== 'idle') || { t0: Infinity }).t0))
+  const viewStart = Number.isFinite(firstAction) ? Math.max(start, firstAction - 3000) : start
+  if (viewStart > start) {
+    for (const c of cooks) {
+      c.segments = c.segments.filter((g) => g.t1 > viewStart)
+      if (c.segments.length) c.segments[0] = { ...c.segments[0], t0: Math.max(viewStart, c.segments[0].t0) }
+    }
+  }
+
   // ---- progress ----
   const work = items.filter((it) => WORK_KINDS.has(it.kind))
   const doneTimes = work.map((it) => it.end).sort((a, b) => a - b)
@@ -361,7 +387,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
   }))
 
   return {
-    start,
+    start: viewStart,
     end,
     layout,
     cooks,
@@ -408,7 +434,7 @@ export function cookAt(cook, t) {
   const f = span > 0 ? Math.min(1, Math.max(0, (t - s.t0) / span)) : 1
   const x = s.from.x + (s.to.x - s.from.x) * f
   const y = s.from.y + (s.to.y - s.from.y) * f
-  return { x, y, type: s.type, label: s.label, itemUuid: s.itemUuid || null, holding: s.holding || [], fixtureId: s.fixtureId, walking: s.type === 'walk', dx: s.to.x - s.from.x, dy: s.to.y - s.from.y, until: s.t1 }
+  return { x, y, type: s.type, label: s.label, itemUuid: s.itemUuid || null, holding: s.holding || [], carry: s.carry || [], uses: s.uses || [], makes: s.makes || [], fixtureId: s.fixtureId, walking: s.type === 'walk', dx: s.to.x - s.from.x, dy: s.to.y - s.from.y, until: s.t1 }
 }
 
 /** Every tool instance's state at `t`: [{ id, type, at, state, cook }] (stored tools included). */

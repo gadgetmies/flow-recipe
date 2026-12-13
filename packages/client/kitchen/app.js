@@ -4,7 +4,7 @@
 
 import { runSession, progressAt, cookAt } from '../../scheduler/src/viz/index.js'
 import { createKitchen, DISH_COLOURS, shortTitle } from './iso.js'
-import { glyphSvg } from './glyphs.js'
+import { glyphSvg, materialIcon } from './glyphs.js'
 
 const data = JSON.parse(document.getElementById('kitchen-data').textContent)
 const $ = (id) => document.getElementById(id)
@@ -311,7 +311,11 @@ function updateUi(force = false) {
       const doing = st.type === 'walk' ? `to: ${shortTitle(st.label)}` : st.type === 'idle' ? (st.label && st.label !== 'free' ? st.label : '') : st.label
       const dish = it && it.dishId ? scene.dishes.find((d) => d.id === it.dishId) : null
       const toolsShown = st.type === 'walk' || st.type === 'fetch' ? st.holding : it && ['work', 'clean', 'appointment'].includes(st.type) ? it.tools : []
-      const chips = toolsShown.map((id) => `<span class="chip">${glyphSvg(id.split('#')[0])}${esc(id)}</span>`).join('')
+      const active = ['work', 'clean', 'appointment'].includes(st.type)
+      const mats = [...(active ? st.uses : st.carry), ...(active ? st.makes.map((m) => ({ ...m, made: true })) : [])]
+      const chips =
+        toolsShown.map((id) => `<span class="chip">${glyphSvg(id.split('#')[0])}${esc(id)}</span>`).join('') +
+        mats.map((m) => `<span class="chip">${m.made ? '→ ' : ''}${materialIcon(m, 16)}${esc(m.name)}</span>`).join('')
       return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
         <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
         ${chips ? `<div class="chips">${chips}</div>` : ''}
