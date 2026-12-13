@@ -625,6 +625,14 @@ while unscheduled not empty:
                  + λ_free × (p's lane already has planned work overlapping [f_j − lead, f_j + dur])   // normally 0 at this point
         Block [f_j − lead, f_j + completionDuration] in lanes[holder]; attach the timer to the holder.
         For monitored tasks: block the periodic check intervals similarly.
+  4g. Start when possible: when the chosen person would start a streaming consumer that has to wait for its supply
+     (its active end is pushed to the producer's progress: "place on sheet 2" while sheet 2's buns are still being
+     rolled), a batch whose inputs are all there may go first if it fits in that wait: its own setup and work plus
+     the switch back ≤ the wait + `fillerDelaySeconds` (15 s), and the wait is at least `minFillerSeconds` (60 s).
+     The filler has no appliance, holding place, passive phase or storage trip, is not itself waiting for supply,
+     and has its tools. A filler held back by its release time goes early only when every other input of its users
+     is already under way and ready within its hold, so the food does not wait past it. The stretched step stays
+     ready and starts later, still ending when its supply does. `fillStretchedSteps: false` turns this off.
   6. Fillers: for each participant still free at t with no ready task: if policy.endOfSessionCleaning and dirty tools
      exist whose owners are not about to need them, assign a cleaning task. (This is what keeps people busy and fair
      during long passive phases.)
@@ -996,6 +1004,7 @@ them so a recipe author never has to repeat them.
 | `gatherLeadSeconds` | 900 | with mise en place, perishables come out at most this long before their latest start |
 | `measuringHandoffWaitSeconds` | 180 | wait this long for the measurer before giving a measurement to someone else |
 | `measuringFairnessTolerance` | 0.25 | the measurer may exceed their session share by this much before measuring is shared |
+| `fillStretchedSteps`, `minFillerSeconds`, `fillerDelaySeconds` | `true`, 60, 15 | a ready batch fills the wait inside a stretched streaming step (§5.5 step 4g) |
 | `measuringOwnerFocus` | 90 | extra cost for the measurer taking other work while their measuring waits |
 | `lead`, `reactionTime`, `ackTimeout` | 30 s, 30 s, 15 s | appointments and interrupts |
 | `maxConcurrentTimers` | 2 per participant | cognitive load |

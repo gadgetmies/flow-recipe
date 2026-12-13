@@ -316,6 +316,70 @@ export function dispatch(graph, session, windows, opts = {}) {
     }))
   }
 
+  /**
+   * How long a streaming consumer would wait for supply if `p` started it at `t`: its active end is pushed to the
+   * producer's progress (streamEndAt), so a person who starts it early is booked for the whole span although the work
+   * itself is shorter ("place on sheet 2" while the buns of sheet 2 are still being rolled). 0 when not stretched.
+   */
+  function stretchOf(r, p, t, setup) {
+    const a = (r.task.active || 0) / p.speed
+    let minEnd = -INF
+    for (const e of pred.get(r.id) || []) {
+      if (e.kind !== 'stream') continue
+      const pr = rt.get(e.from)
+      if (pr && pr.status !== 'pending' && pr.end !== null) minEnd = Math.max(minEnd, streamEndAt(e, pr))
+    }
+    return Math.max(0, minEnd - (t + setup + a))
+  }
+  /**
+   * Start when possible (spec §5.5): a batch whose inputs are all there may go before a stretched streaming step of the
+   * same person when it fits in the wait, so it delays nothing; the stretched step then starts later and still ends
+   * when its supply does ("brush sheet 1" while the buns for sheet 2 are rolled). A batch held back by its release time
+   * goes early only when the food would not wait past its hold: every other input of its users is already under way
+   * and they could take it in time (like tripNeededNow for gathering trips).
+   */
+  function fillerFor(r, cand, t) {
+    const p = cand.p
+    // a few seconds of delay to the stretched step are accepted (the switch back to it), never more
+    const slack = stretchOf(r, p, t, cand.setup) + (policy.fillerDelaySeconds ?? 15)
+    if (slack < (policy.minFillerSeconds ?? 60)) return null
+    let best = null
+    for (const x of rt.values()) {
+      if (x === r || x.status !== 'pending' || !x.task.batch || x.isCleaning || x.fixedStart !== null) continue
+      const task = x.task
+      if (task.kind === 'sink' || (task.passive || 0) > 0 || applianceNeed(task) || holdingNeed(task) || stationNeed(task) || task.access) continue
+      if (task.requires && task.requires.length && p.caps && !task.requires.every((c) => p.caps.has(c))) continue
+      const at = predsSatisfiedAt(x)
+      if (at === null || at > t + 1e-9) continue
+      const setup = switchSeconds(p.lastContext, contextOf(task), policy.switchMatrix)
+      const a = (task.active || 0) / p.speed
+      const back = switchSeconds(contextOf(task), contextOf(r.task), policy.switchMatrix)
+      if (setup + a + back > slack + 1e-9) continue
+      if (stretchOf(x, p, t, setup) > 1e-9) continue // the filler itself must not wait for supply
+      if (!availableThrough(p, t, t + setup + a) || laneBlockOverlap(p, t, t + setup + a + back)) continue
+      if (Number.isFinite(x.window.r) && x.window.r > t + 1e-9 && !earlyBatchKeepsFresh(x, t + setup + a)) continue
+      if (!requiredToolBindings(x, t).ok) continue
+      const key = priorityKey(x)
+      if (!best || cmpKey(key, best.key) < 0) best = { x, key }
+    }
+    return best ? best.x : null
+  }
+  function earlyBatchKeepsFresh(x, end) {
+    const hold = Number.isFinite(x.task.hold) ? x.task.hold : INF
+    if (!Number.isFinite(hold)) return true
+    return (succ.get(x.id) || []).every((e) => {
+      const u = rt.get(e.to)
+      if (!u || u.task.kind === 'sink') return true
+      return (pred.get(u.id) || []).every((f) => {
+        if (f.from === x.id) return true
+        const q = rt.get(f.from)
+        if (!q || q.status === 'pending') return false
+        const ready = f.kind === 'stream' ? streamStartAt(f, q) : q.end
+        return ready <= end + hold + 1e-9
+      })
+    })
+  }
+
   function priorityKey(r) {
     const u = r.task.completion ? URGENCY_RANK[r.task.completion.urgency] ?? 2 : 2
     const anchoredBoost = r.window.anchored ? 0 : 1
@@ -826,6 +890,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     let placedAny = false
     for (const r of ready) {
       const task = r.task
+      if (r.status !== 'pending') continue // placed earlier in this round as a filler
       if (task.kind === 'sink') {
         const earliest = task.serveWindow ? (task.serveWindow.earliest - session.t0) / 1000 : t
         const st = Math.max(t, earliest)
@@ -986,6 +1051,14 @@ export function dispatch(graph, session, windows, opts = {}) {
         placedAny = true
         if (task.passive > 0) placeAppointment(r)
         continue
+      }
+      if (!best.block && policy.fillStretchedSteps !== false) {
+        const filler = fillerFor(r, best, t)
+        if (filler) {
+          place(filler, best.p, t)
+          placedAny = true
+          continue // r stays ready; its person comes back to it with time to spare
+        }
       }
       place(r, best.p, t)
       placedAny = true
