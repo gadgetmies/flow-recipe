@@ -43,11 +43,11 @@ test('detectChains: buns roll → place → brush → sprinkle is one chain of 4
   assert.ok(chain, 'buns chain found')
   assert.equal(chain.stages.length, 4)
   assert.deepEqual(chain.stages.map((st) => st.recipeTaskId), ['roll', 'place', 'brush', 'sprinkle'])
-  assert.deepEqual(chain.stages.map((st) => st.instances.length), [1, 4, 4, 4])
+  assert.deepEqual(chain.stages.map((st) => st.instances.length), [4, 4, 4, 4])
   assert.equal(chain.units, 64)
   assert.deepEqual(chain.stages.map((st) => st.perUnit), [15, 5, 5, 5])
   assert.deepEqual(chain.stages[1].ranges['buns:place#b3'], { from: 33, to: 48 })
-  assert.deepEqual(chain.sinks.map((t) => t.id), ['buns:bake.in#b1', 'buns:bake.in#b2'])
+  assert.deepEqual(chain.sinks.map((t) => t.id), ['buns:bake.in#b1', 'buns:bake.in#b2', 'buns:bake.in#b3', 'buns:bake.in#b4'])
   assert.equal(chain.buffers.filter((b) => b.carrier === 'baking-sheet').length, 8)
   // the tiramisu ladyfinger stream is its own chain
   const lady = chains.find((c) => c.stream === 'ladyfinger')
@@ -139,29 +139,26 @@ test('applyChainHints materialises bursts as chunk plans and stage ownership tha
   const chain = bunsChain(graph)
   const b = balanceChain(chain, 3, graph, s, s.policy, { windows: win.windows, start: HOUR3 })
   const hints = applyChainHints(graph, [b], ['0', 'p2', 'p3'])
-  const roll = hints.chunkPlan['buns:roll']
-  assert.ok(Array.isArray(roll) && roll.length >= 2, 'roll is split per burst / replica')
-  assert.equal(roll[0].from, 1)
-  assert.equal(roll[roll.length - 1].to, 64)
-  for (let i = 1; i < roll.length; i++) assert.equal(roll[i].from, roll[i - 1].to + 1)
+  // rolling is split per sheet in the graph: each sheet's rolling is one owner's whole range
+  const rolls = [1, 2, 3, 4].map((i) => `buns:roll#b${i}`)
+  for (const id of rolls) assert.deepEqual(hints.chunkPlan[id].map((c) => [c.from, c.to]), [[1, 16]], id)
   // burst 1 (sheets 1–2) is one person's cell: the same owner for place/brush/sprinkle b1 and b2 and roll 1–32
   const owner = hints.preferAssignments['buns:place#b1']
   for (const id of ['buns:place#b2', 'buns:brush#b1', 'buns:brush#b2', 'buns:sprinkle#b1', 'buns:sprinkle#b2']) assert.equal(hints.preferAssignments[id], owner)
-  assert.equal(roll[0].participantId, owner)
+  assert.equal(hints.preferAssignments['buns:roll#b1'], owner)
+  assert.equal(hints.preferAssignments['buns:roll#b2'], owner)
   assert.ok(hints.stageGroups[owner].includes('buns:brush#b1'))
-  // burst 2 is the hybrid: brush+sprinkle of b3/b4 share one owner, roll/place slices go to the other two
+  // burst 2 is the hybrid: brush+sprinkle of b3/b4 share one owner, sheets 3 and 4 are rolled and placed by the other two
   assert.equal(hints.preferAssignments['buns:brush#b3'], hints.preferAssignments['buns:sprinkle#b4'])
   assert.notEqual(hints.preferAssignments['buns:place#b3'], hints.preferAssignments['buns:brush#b3'])
-  // dispatch honours the chunk plan: roll is split exactly as planned
+  assert.notEqual(hints.preferAssignments['buns:roll#b3'], hints.preferAssignments['buns:roll#b4'])
+  // dispatch honours the chunk plan: each sheet's rolling is one item, no greedy split
   const d = dispatch(graph, s, win.windows, { now: 0, preferAssignments: hints.preferAssignments, chunkPlan: hints.chunkPlan })
-  const rollItems = d.items.filter((it) => it.taskId === 'buns:roll' && it.kind === 'work').sort((a, b) => a.units.from - b.units.from)
-  assert.equal(rollItems.length, roll.length)
-  assert.deepEqual(rollItems.map((it) => [it.units.from, it.units.to]), roll.map((c) => [c.from, c.to]))
-  assert.deepEqual(rollItems.map((it) => it.participantId), roll.map((c) => c.participantId))
+  for (const id of rolls) assert.equal(d.items.filter((it) => it.taskId === id && it.kind === 'work').length, 1, id)
   assert.ok(d.done)
   // a single-range plan disables the greedy split
-  const d1 = dispatch(graph, s, win.windows, { now: 0, chunkPlan: { 'buns:roll': [{ from: 1, to: 64 }] } })
-  assert.equal(d1.items.filter((it) => it.taskId === 'buns:roll' && it.kind === 'work').length, 1)
+  const d1 = dispatch(graph, s, win.windows, { now: 0, chunkPlan: Object.fromEntries(rolls.map((id) => [id, [{ from: 1, to: 16 }]])) })
+  for (const id of rolls) assert.equal(d1.items.filter((it) => it.taskId === id && it.kind === 'work').length, 1)
   // rechooseBursts re-derives a different choice for Phase F
   const alt = rechooseBursts(b, { workforceDelta: 1 })
   assert.equal(alt.bursts[0].workforce, 2)

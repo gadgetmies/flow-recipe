@@ -182,7 +182,8 @@ export function sinkRate(chain, graph, session, opts = {}) {
   if (oven && oven.rate < rate) { rate = oven.rate; binding = 'oven' }
   if (carrier && carrier.rate < rate) { rate = carrier.rate; binding = 'carrier' }
   const bufferUnits = carrier ? carrier.capacity : INF
-  return { rate, binding, bufferUnits, bindsChain: bufferUnits < chain.units, oven, carrier, carriers, serve, loads: oven ? oven.loads : 0, unitsPerLoad: oven ? oven.unitsPerLoad : null, sinkSeconds: oven ? oven.duration : 0, cycle }
+  // `unitsPerRound`: what the appliance takes at once (a load per slot): loads after a unit leave in rounds of that size
+  return { rate, binding, bufferUnits, bindsChain: bufferUnits < chain.units, oven, carrier, carriers, serve, loads: oven ? oven.loads : 0, unitsPerLoad: oven ? oven.unitsPerLoad : null, unitsPerRound: oven ? oven.unitsPerLoad * oven.concurrent : null, sinkSeconds: oven ? oven.duration : 0, cycle }
 }
 
 /**
@@ -258,7 +259,7 @@ function feasibleFor(cand, sim, start, deadline, sink) {
   if (start + sim.finish > deadline + 1e-6) return false
   if (sink && sink.unitsPerLoad && sink.sinkSeconds > 0) {
     const N = sim.exits.length
-    const perLoad = sink.unitsPerLoad
+    const perLoad = sink.unitsPerRound || sink.unitsPerLoad
     const loadsTotal = Math.ceil(N / perLoad)
     for (let i = perLoad; i <= N; i += perLoad) {
       const loadsAfter = loadsTotal - Math.ceil(i / perLoad)
@@ -296,7 +297,8 @@ export function balanceChain(chain, k, graph, session, policy, opts = {}) {
     windows = computeWindows(graph, t0, { slackBuffer: policy?.slackBufferMinSeconds || 0 }).windows
   }
   const esOf = (ids) => Math.max(0, Math.max(...ids.map((id) => windows[id]?.ES ?? 0)))
-  const lfOf = (ids) => Math.min(...ids.map((id) => windows[id]?.LF ?? INF))
+  // the deadline is for the last unit: with per-carrier sinks the windows already stagger the earlier carriers
+  const lfOf = (ids) => { const lf = ids.map((id) => windows[id]?.LF ?? INF).filter(Number.isFinite); return lf.length ? Math.max(...lf) : INF }
   const start = opts.start ?? esOf(chain.firstIds)
   const deadline = opts.deadline ?? lfOf(chain.lastIds)
   const N = chain.units
@@ -319,8 +321,11 @@ export function balanceChain(chain, k, graph, session, policy, opts = {}) {
     const from = j * B + 1, to = Math.min(N, (j + 1) * B)
     const lastInstances = chain.stages[chain.stages.length - 1].instances.filter((id) => { const r = chain.stages[chain.stages.length - 1].ranges[id]; return r.from <= to && r.to >= from })
     const unitsAfter = N - to
-    const loadsAfter = sink.unitsPerLoad ? Math.ceil(unitsAfter / sink.unitsPerLoad) : 0
-    const burstDeadline = (opts.deadline !== undefined ? opts.deadline : lfOf(lastInstances.length ? lastInstances : chain.lastIds)) - loadsAfter * sink.sinkSeconds
+    const loadsAfter = sink.unitsPerLoad ? Math.ceil(unitsAfter / (sink.unitsPerRound || sink.unitsPerLoad)) : 0
+    // the loads after this burst must still fit before the last deadline; when the windows already stagger the sink's
+    // carriers (appliance sequences), the burst's own latest finish has that room in it
+    const staggered = opts.deadline === undefined && (graph.sequences || []).some((q) => (chain.sinks || []).some((t) => t.id === q.from))
+    const burstDeadline = (opts.deadline !== undefined ? opts.deadline : lfOf(lastInstances.length ? lastInstances : chain.lastIds)) - (staggered ? 0 : loadsAfter * sink.sinkSeconds)
     const burstStart = cursorStart
     const scored = rankCandidates(raw.map((c) => {
       const sim = simulateChain(chain, c, { units: to - from + 1, buffer: null })

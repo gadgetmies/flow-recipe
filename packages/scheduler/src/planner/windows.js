@@ -6,6 +6,28 @@
 
 const INF = Number.POSITIVE_INFINITY
 
+/** Topological order over the edges plus the appliance sequences (Kahn; ties keep the graph's order). */
+function orderWith(graph, sequences) {
+  const ids = graph.order
+  const pos = new Map(ids.map((id, i) => [id, i]))
+  const indeg = new Map(ids.map((id) => [id, 0]))
+  const out = new Map(ids.map((id) => [id, []]))
+  for (const e of [...graph.edges, ...sequences]) {
+    if (!indeg.has(e.from) || !indeg.has(e.to)) continue
+    indeg.set(e.to, indeg.get(e.to) + 1)
+    out.get(e.from).push(e.to)
+  }
+  const ready = ids.filter((id) => indeg.get(id) === 0)
+  const order = []
+  while (ready.length) {
+    ready.sort((a, b) => pos.get(a) - pos.get(b))
+    const id = ready.shift()
+    order.push(id)
+    for (const n of out.get(id)) { indeg.set(n, indeg.get(n) - 1); if (indeg.get(n) === 0) ready.push(n) }
+  }
+  return order.length === ids.length ? order : ids
+}
+
 function toRel(ms, t0) {
   return (ms - t0) / 1000
 }
@@ -29,7 +51,9 @@ export function computeWindows(graph, t0, opts = {}) {
   const slack = opts.slackBuffer || 0
   const frozen = opts.frozen || {}
   const tasks = graph.tasks
-  const order = graph.order
+  // appliance sequences (carrier k before carrier k + slots) order the backward pass too
+  const sequences = (graph.sequences || []).filter((q) => tasks[q.from] && tasks[q.to])
+  const order = sequences.length ? orderWith(graph, sequences) : graph.order
   const succ = new Map()
   const pred = new Map()
   for (const id of order) { succ.set(id, []); pred.set(id, []) }
@@ -43,6 +67,9 @@ export function computeWindows(graph, t0, opts = {}) {
     const t = tasks[id]
     return (t.active || 0) + (t.passive || 0)
   }
+
+  const seqSucc = new Map()
+  for (const q of sequences) { if (!seqSucc.has(q.from)) seqSucc.set(q.from, []); seqSucc.get(q.from).push(q) }
 
   // Backward pass
   const LF = {}
@@ -67,6 +94,9 @@ export function computeWindows(graph, t0, opts = {}) {
     for (const e of succ.get(id)) {
       if (e.kind === 'stream') ls = Math.min(ls, LS[e.to] - (e.lag || 0))
     }
+    for (const q of seqSucc.get(id) || []) ls = Math.min(ls, LS[q.to] - q.lag)
+    if (seqSucc.has(id) && Number.isFinite(ls)) lf = Math.min(lf, ls + dur(id))
+    LF[id] = lf
     LS[id] = ls
   }
 

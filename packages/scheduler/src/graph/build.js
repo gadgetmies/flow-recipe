@@ -122,7 +122,7 @@ function streamEdge(p, c, prodUnits, consUnits, unitStream) {
 }
 
 function batchWord(record) {
-  if (record.applianceBatched) return 'round'
+  if (record.batchedFrom) return batchWord(record.batchedFrom)
   if (record.carrier) return record.carrier.type.split('-').pop()
   return 'batch'
 }
@@ -226,19 +226,56 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
   }
   for (const task of tasks) carrierOf(task.id)
 
-  // --- pass 3: batch counts (spec §5.2 step 3) and instances ---
+  // --- pass 3: batch counts (spec §5.2 step 3) ---
   for (const task of tasks) {
     const record = records.get(task.id)
-    const { op, units, unitStream, timing, tools, appliance, carrier, returnsTools, hold } = record
+    const { unitStream, appliance, carrier } = record
     let cap = Infinity
     if (appliance) {
       if (carrier) {
-        cap = appliance.slots * carrier.cap
+        // one carrier per instance (a sheet goes in when it is ready); the appliance's slots limit how many are in at
+        // once (spec §3.3, §5.2): the dispatcher fills each free slot, and the windows stagger the carriers (below)
+        cap = carrier.cap
         record.applianceBatched = true
       } else if (unitStream) {
         pushDiagnostic(graph, seen, { code: 'NO_CAPACITY', message: `Task '${task.id}' uses the ${appliance.type} on stream '${unitStream}' without a carrier capacity; cannot derive rounds`, dish: dishId, task: task.id })
       }
     } else if (carrier) cap = carrier.cap
+    record.cap = cap
+  }
+  // Batch boundaries upstream (spec §5.2 step 3): a per-unit producer that only works the units (no tools of its own,
+  // nothing to hand back) and streams into a batched stage on the same stream is split at the same boundaries, so the
+  // first sheet's buns can be rolled, finished and moved on before the rest. The recipe keeps one task per step.
+  const streamConsumers = new Map()
+  for (const task of tasks) {
+    for (const input of task.inputs ?? []) {
+      const src = outputs.get(input.ref)
+      if (!src || src.task === task) continue
+      const prod = records.get(src.task.id)
+      const cons = records.get(task.id)
+      if (!isStreamLink(prod, cons, src.output)) continue
+      if (!streamConsumers.has(src.task.id)) streamConsumers.set(src.task.id, [])
+      streamConsumers.get(src.task.id).push(cons)
+    }
+  }
+  for (let changed = true; changed;) {
+    changed = false
+    for (const task of tasks) {
+      const record = records.get(task.id)
+      if (Number.isFinite(record.cap) || record.op.divisible !== 'units' || record.tools.length || record.returnsTools.length || record.appliance) continue
+      const caps = (streamConsumers.get(task.id) ?? []).filter((c) => Number.isFinite(c.cap) && c.cap < c.units && c.units === record.units && !c.applianceBatched)
+      if (!caps.length) continue
+      const from = caps.sort((a, b) => a.cap - b.cap)[0]
+      record.cap = from.cap
+      record.batchedFrom = from
+      changed = true
+    }
+  }
+
+  // --- pass 4: instances ---
+  for (const task of tasks) {
+    const record = records.get(task.id)
+    const { op, units, unitStream, timing, tools, appliance, returnsTools, hold, cap } = record
     const batches = Number.isFinite(cap) && cap < units ? Math.ceil(units / cap) : 1
     const ranges = batchRanges(units, cap, batches)
     const qi = q.tasks[task.id]
@@ -280,7 +317,8 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         tedium: op.tedium ?? 1,
         requires: uniq([...(op.requires ?? []), ...(task.requires ?? [])]),
         tools: tools.map(({ type, qty, mode, soil }) => ({ type, qty, mode, soil })),
-        appliance: appliance ? { ...appliance } : null,
+        // `slots`: how many slots this instance needs (one per carrier); `of`: how many the appliance has
+        appliance: appliance ? (record.applianceBatched ? { ...appliance, slots: 1, of: appliance.slots } : { ...appliance }) : null,
         returnsTools,
         hold,
         outputs: qi.outputs.map((o) => ({ id: o.id, amount: o.amount != null ? o.amount * share : null, unit: o.unit })),
@@ -314,10 +352,28 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         } else {
           addEdge({ from: p.instance.id, to: c.instance.id, kind: 'fs', lag: 0, ffLag: 0, hold: null, unitStream: null })
         }
-        if (src.output.hold != null && Number.isFinite(src.output.hold)) {
+        // a hot oven's hold counts to its first use: while the sheets follow each other it stays hot in use
+        const laterBatchOfSharedState = src.task.operation === 'preheat-oven' && c.instance.batch && c.instance.batch.index > 1
+        if (src.output.hold != null && Number.isFinite(src.output.hold) && !laterBatchOfSharedState) {
           addEdge({ from: p.instance.id, to: c.instance.id, kind: 'maxlag', lag: 0, ffLag: 0, hold: src.output.hold, unitStream: null })
         }
       }
+    }
+  }
+
+  // --- appliance sequences (spec §5.3): carriers that share an appliance's slots cannot all be in at once, so the
+  // latest starts of carrier k must leave room for carrier k + slots after it. Only the backward pass uses these: the
+  // dispatcher fills each slot as it frees, they are not precedences.
+  for (const task of tasks) {
+    const record = records.get(task.id)
+    if (!record.applianceBatched || !(record.timing.passive > 0)) continue
+    const list = record.instances.map((x) => x.instance)
+    const slots = Math.max(1, record.appliance.slots || 1)
+    for (let k = 0; k + slots < list.length; k++) {
+      const a = list[k]
+      const after = graph.edges.filter((e) => e.from === a.id && e.kind === 'fs').map((e) => graph.tasks[e.to]).find((x) => x && x.appliance && x.appliance.type === a.appliance.type)
+      const lag = (a.active || 0) + (a.passive || 0) + (after ? after.active || 0 : 0)
+      graph.sequences.push({ from: a.id, to: list[k + slots].id, lag, resource: a.appliance.type })
     }
   }
 
@@ -510,7 +566,7 @@ export function topologicalOrder(graph) {
 export function buildGraph(session, catalogue) {
   const inventory = session.inventory ?? defaultInventory()
   const policy = session.policy ?? {}
-  const graph = { tasks: {}, order: [], edges: [], buffers: [], dishes: [], diagnostics: [] }
+  const graph = { tasks: {}, order: [], edges: [], buffers: [], dishes: [], diagnostics: [], sequences: [] }
   const seen = new Set()
   const ids = new Set()
   for (const dish of session.dishes ?? []) {

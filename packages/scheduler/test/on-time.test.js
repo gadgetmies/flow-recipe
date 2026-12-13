@@ -52,29 +52,39 @@ for (const ids of [['buns'], ['bday-cake'], ['buns', 'negroni']]) {
   })
 }
 
-test('buns, one cook: each oven round is taken out when its timer fires, before the next round goes in', () => {
+// at every moment, how many sheets are in the oven (put in, not yet taken out)
+function maxInOven(plan) {
+  const sheets = items(plan).filter((it) => /^buns:bake-buns\.in#b\d+$/.test(it.uuid)).map((it) => ({ in: it.start, out: item(plan, it.uuid.replace('.in#', '.out#')).end }))
+  return Math.max(...sheets.map((s) => sheets.filter((x) => x.in <= s.in && s.in < x.out).length))
+}
+
+test('buns, one cook: each sheet is taken out when its timer fires; the 2-slot oven never holds more than two', () => {
   const { plan } = run(['buns'])
-  for (const b of [1, 2]) {
+  for (const b of [1, 2, 3, 4]) {
     const bake = item(plan, `buns:bake-buns.in#b${b}`)
     const out = item(plan, `buns:bake-buns.out#b${b}`)
     assert.ok(bake && out)
     assert.equal(out.kind, 'appointment', 'the take-out is the timer appointment')
-    assert.equal(out.start, bake.passiveUntil, `round ${b} is taken out at its timer`)
+    assert.equal(out.start, bake.passiveUntil, `sheet ${b} is taken out at its timer`)
   }
-  // both rounds need both oven slots: round two goes in only after round one is out
-  assert.ok(item(plan, 'buns:bake-buns.in#b2').start >= item(plan, 'buns:bake-buns.out#b1').end)
+  assert.ok(maxInOven(plan) <= 2)
+  // sheet 1 goes in first, and sheet 3 only once a slot is free again
+  const at = (id) => item(plan, id).start
+  assert.ok(at('buns:bake-buns.in#b1') <= at('buns:bake-buns.in#b2'))
+  assert.ok(at('buns:bake-buns.in#b3') >= Math.min(item(plan, 'buns:bake-buns.out#b1').end, item(plan, 'buns:bake-buns.out#b2').end))
 })
 
-test('buns ×3, one cook: food left in the oven until its take-out does not deadlock the later rounds', () => {
+test('buns ×3, one cook: food left in the oven until its take-out does not deadlock the later sheets', () => {
   const { plan } = run(['buns'], { scale: 3 })
   assert.ok(sound(plan), codes(plan).join(','))
   assert.equal(plan.dishes[0].late, 0)
-  const rounds = items(plan).filter((it) => /^buns:bake-buns\.in#b\d+$/.test(it.uuid)).sort((a, b) => a.start - b.start)
-  for (const r of rounds) {
+  const sheets = items(plan).filter((it) => /^buns:bake-buns\.in#b\d+$/.test(it.uuid))
+  assert.equal(sheets.length, 12)
+  for (const r of sheets) {
     const out = item(plan, r.uuid.replace('.in#', '.out#'))
     assert.equal(out.start, r.passiveUntil, `${r.uuid} is taken out at its timer`)
   }
-  for (let i = 1; i < rounds.length; i++) assert.ok(rounds[i].start >= rounds[i - 1].passiveUntil, 'the oven holds one round at a time')
+  assert.ok(maxInOven(plan) <= 2, 'the oven holds two sheets at a time')
 })
 
 test('the start-earlier retry keeps plans deterministic for a seed', () => {
