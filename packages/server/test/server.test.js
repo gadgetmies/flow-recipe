@@ -313,12 +313,18 @@ test('server: sessions, joins, settings, start and events', async (t) => {
     const session = await inv;
     assert.ok(session.inventory.tools.length > 0, 'merged over the default inventory');
 
-    // any participant may add a tool they found; other inventory changes stay with the host
+    // any participant may change the kitchen (a knife they found, a second sink); the policy stays with the host
     const knives = waitFor(host, 'session', (s) => s.inventory.tools.some((x) => x.type === 'knife' && x.count === 3));
     cook.emit('updateInventory', { sessionId, participantId: '1', inventory: { tools: [{ type: 'knife', count: 3 }] } });
     await knives;
+    const sinks = waitFor(host, 'session', (s) => s.inventory.stations.some((x) => x.type === 'sink' && x.count === 2));
+    cook.emit('updateInventory', { sessionId, participantId: '1', inventory: { stations: [{ type: 'sink', count: 2 }] } });
+    await sinks;
+    const notSelf = waitFor(cook, 'error');
+    cook.emit('updateInventory', { sessionId, participantId: '0', inventory: { tools: [{ type: 'knife', count: 9 }] } });
+    assert.match((await notSelf).message, /host/i);
     const refused = waitFor(cook, 'error');
-    cook.emit('updateInventory', { sessionId, participantId: '1', inventory: { appliances: [{ type: 'oven', slots: 3 }] } });
+    cook.emit('updatePolicy', { sessionId, participantId: '1', policy: { cleaning: 'dedicated' } });
     assert.match((await refused).message, /host/i);
 
     const pol = waitFor(cook, 'session', (s) => s.policy.cleaning === 'dedicated');

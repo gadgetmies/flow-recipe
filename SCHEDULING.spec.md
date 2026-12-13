@@ -781,22 +781,25 @@ duration estimates in the operation catalogue need calibration (§12).
 
 ---
 
-#### 6.3.1 Waiting for a tool
+#### 6.3.1 Waiting for a tool or a station
 
-When a step waits because every unit of a tool is in use or dirty, the plan shows the wait as a `blocked` item that
-names the tool (`waitedFor: { type, resource: 'tool' }`), and `plan.report.toolShortages` lists every tool waited
-for, longest total wait first. The participant does not have to accept the wait:
+When a step waits because every unit of a tool is in use or dirty, or because the sink is taken, the plan shows the
+wait as a `blocked` item that names what it waits for (`waitedFor: { type, resource: 'tool' | 'station' }`), and
+`plan.report.toolShortages` lists every tool waited for, longest total wait first. The participant does not have to
+accept the wait. "Missing tools" (on the waiting card, and on a banner while the plan has tool waits) opens the
+kitchen list: the tools waited for at the top, the one this person waits for first, so the likely fix is one tap
+away; below them every other tool with a filter and a field to add a tool the kitchen does not list yet; then the
+stations, where a second sink or another station can be added. A count changed there redoes the plan
+(`resourceChanged`); found another knife means one tap on its "+". The host's inventory settings sort tools the same
+way.
 
-- **Look for another one.** The waiting card offers "Look for another knife". If they find one, "Found one" adds a
-  unit to the kitchen's tools and the plan is redone (`resourceChanged`); the wait usually disappears. "No luck"
-  leaves everything as it was.
-- **See and edit the tools.** "Missing tools" (on the card, and on a banner while the plan has tool waits) opens the
-  kitchen's tool list with the tools waited for at the top, the one this person waits for first, so the likely fix
-  is one tap away. Below them is every other tool with a filter, and a field to add a tool the kitchen does not list
-  yet. The host's inventory settings sort tools the same way.
+There is no separate "look for another one" action on the card: it would need a rule for which things can be looked
+for (another knife, yes; another oven, no), and the kitchen list already covers it. Waits for an appliance (the oven,
+the hob) get no shortcut.
 
-Any participant may change tool counts; appliances, stations and cleaning settings stay with the host. This is how
-the defaults (§1.1) get corrected: in the moment, by whoever notices, rather than in settings before cooking.
+Any participant may change the kitchen: tools, stations, appliances and cleaning times. The policy and the dishes stay
+with the host. This is how the defaults (§1.1) get corrected: in the moment, by whoever notices, rather than in
+settings before cooking.
 
 ---
 

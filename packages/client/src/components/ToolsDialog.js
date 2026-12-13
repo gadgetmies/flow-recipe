@@ -1,7 +1,7 @@
-// The kitchen's tools, editable by anyone cooking (spec §6.3.1). Tools that people are waiting for come first, so
-// that whoever found another one (or knows one is missing) can fix the count in one tap; every other tool follows,
-// with a filter. A tool the kitchen does not list yet can be added by name. Changes are sent as they are made and the
-// plan is redone around them.
+// The kitchen's tools and stations, editable by anyone cooking (spec §6.3.1). Tools that people are waiting for come
+// first, so that whoever found another one (or knows one is missing) can fix the count in one tap; every other tool
+// follows, with a filter. Stations (a second sink, another stretch of counter) come last. A tool or station the kitchen
+// does not list yet can be added by name. Changes are sent as they are made and the plan is redone around them.
 
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -23,6 +23,32 @@ import RemoveIcon from '@mui/icons-material/Remove'
 import { fmtMinutes } from '../utils/time'
 
 export const toolLabel = (type) => String(type || '').replace(/-/g, ' ')
+
+const slug = (name) => name.trim().toLowerCase().replace(/\s+/g, '-')
+
+function AddRow({ placeholder, label, onAdd }) {
+  const [name, setName] = useState('')
+  const add = () => {
+    if (!slug(name)) return
+    onAdd(slug(name))
+    setName('')
+  }
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" sx={{ pt: 1 }}>
+      <TextField
+        size="small"
+        placeholder={placeholder}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        sx={{ flex: 1 }}
+        inputProps={{ 'aria-label': label }}
+      />
+      <Button startIcon={<AddIcon />} onClick={add} disabled={!name.trim()} aria-label={`add ${label.replace(/^new /, '')}`}>
+        Add
+      </Button>
+    </Stack>
+  )
+}
 
 function ToolRow({ type, count, note, highlight, onChange }) {
   return (
@@ -60,26 +86,30 @@ function ToolRow({ type, count, note, highlight, onChange }) {
 /**
  * @param {object} props
  * @param {boolean} props.open
- * @param {object|null} props.inventory session inventory ({ tools: [{ type, count }] })
+ * @param {object|null} props.inventory session inventory ({ tools: [{ type, count }], stations: [{ type, count }] })
  * @param {Array} props.shortages plan.report.toolShortages: [{ type, waits, minutes, count }]
- * @param {string|null} props.focusType the tool the opener is waiting for (listed first even if the plan has no wait)
- * @param {function} props.onChange ({ tools: [{ type, count }] }) → void
+ * @param {string|null} props.focusType the tool or station the opener is waiting for (listed first)
+ * @param {function} props.onChange ({ tools: [{ type, count }] } or { stations: [{ type, count }] }) → void
  * @param {function} props.onClose
  */
 export default function ToolsDialog({ open, inventory, shortages = [], focusType = null, onChange, onClose }) {
   const [counts, setCounts] = useState({})
+  const [stationCounts, setStationCounts] = useState({})
   const [filter, setFilter] = useState('')
-  const [newType, setNewType] = useState('')
   useEffect(() => {
-    if (open) setCounts(Object.fromEntries((inventory?.tools || []).map((t) => [t.type, t.count ?? 0])))
+    if (!open) return
+    setCounts(Object.fromEntries((inventory?.tools || []).map((t) => [t.type, t.count ?? 0])))
+    setStationCounts(Object.fromEntries((inventory?.stations || []).map((t) => [t.type, t.count ?? 0])))
   }, [open, inventory])
+  const focusIsStation = !!focusType && (inventory?.stations || []).some((x) => x.type === focusType)
 
   const missing = useMemo(() => {
     const list = [...shortages]
+    if (focusIsStation) return list
     if (focusType && !list.some((x) => x.type === focusType)) list.unshift({ type: focusType, waits: 0, minutes: 0 })
     else if (focusType) list.sort((a, b) => (a.type === focusType ? -1 : b.type === focusType ? 1 : 0))
     return list
-  }, [shortages, focusType])
+  }, [shortages, focusType, focusIsStation])
   const missingTypes = new Set(missing.map((x) => x.type))
   const others = Object.keys(counts)
     .filter((type) => !missingTypes.has(type))
@@ -90,16 +120,15 @@ export default function ToolsDialog({ open, inventory, shortages = [], focusType
     setCounts((c) => ({ ...c, [type]: count }))
     onChange && onChange({ tools: [{ type, count }] })
   }
-  const add = () => {
-    const type = newType.trim().toLowerCase().replace(/\s+/g, '-')
-    if (!type) return
-    set(type, (counts[type] ?? 0) + 1)
-    setNewType('')
+  const setStation = (type, count) => {
+    setStationCounts((c) => ({ ...c, [type]: count }))
+    onChange && onChange({ stations: [{ type, count }] })
   }
+  const stations = Object.keys(stationCounts).sort((a, b) => (a === focusType ? -1 : b === focusType ? 1 : a.localeCompare(b)))
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" scroll="paper">
-      <DialogTitle>Kitchen tools</DialogTitle>
+      <DialogTitle>Kitchen</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={1}>
           {missing.length > 0 && (
@@ -137,19 +166,23 @@ export default function ToolsDialog({ open, inventory, shortages = [], focusType
           {others.map((type) => (
             <ToolRow key={type} type={type} count={counts[type] ?? 0} onChange={(n) => set(type, n)} />
           ))}
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ pt: 1 }}>
-            <TextField
-              size="small"
-              placeholder="Another tool, e.g. paring knife"
-              value={newType}
-              onChange={(e) => setNewType(e.target.value)}
-              sx={{ flex: 1 }}
-              inputProps={{ 'aria-label': 'new tool' }}
+          <AddRow placeholder="Another tool, e.g. paring knife" label="new tool" onAdd={(type) => set(type, (counts[type] ?? 0) + 1)} />
+          <Divider />
+          <Typography variant="subtitle2">Stations</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Places to work at the same time, such as a second sink.
+          </Typography>
+          {stations.map((type) => (
+            <ToolRow
+              key={type}
+              type={type}
+              count={stationCounts[type] ?? 0}
+              highlight={type === focusType}
+              note={type === focusType ? 'you are waiting for this' : null}
+              onChange={(n) => setStation(type, n)}
             />
-            <Button startIcon={<AddIcon />} onClick={add} disabled={!newType.trim()}>
-              Add
-            </Button>
-          </Stack>
+          ))}
+          <AddRow placeholder="Another station, e.g. kitchen island" label="new station" onAdd={(type) => setStation(type, (stationCounts[type] ?? 0) + 1)} />
         </Stack>
       </DialogContent>
       <DialogActions>
