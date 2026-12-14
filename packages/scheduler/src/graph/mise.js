@@ -13,12 +13,16 @@
 //   - fridge and freezer ingredients are taken out just in time, one trip per storage place for everything needed
 //     at about the same time, with a freshness edge to every task that uses them;
 //   - every station that has tools gets a set-up step that gets them out before their first use;
-//   - every trip that took ingredients out has a put-back step after the last step that uses them. A cold one goes
+//   - an ingredient the recipe counts in single units (`<property name="counted" value="single"/>`: eggs, an orange,
+//     ice cubes, a pack that is used up) comes out in the amount called for: the trip says how many, nothing goes back;
+//   - every trip that took out something kept in a pack (flour, a bottle, a block of butter) has a put-back step after
+//     the last step that uses it. A cold one goes
 //     right after that use, with the mise steps (`backWithin`, policy.putBackSeconds, default 1 min, orders it among
 //     them; the dispatcher sets its latest start when it becomes ready). A shelf-stable one has no deadline: it waits
 //     for a cook with nothing more urgent, at the latest for the end of the session.
 
-import { toSeconds } from '../units.js'
+import { toSeconds, isCount } from '../units.js'
+import { plural } from '../catalogue/instructions.js'
 import { defaultInventory } from '../inventory.js'
 
 export const DEFAULT_STORAGE_HOLD_SECONDS = Object.freeze({ fridge: 3600, freezer: 600 })
@@ -44,6 +48,38 @@ export function ingredientStorage(ingredient, policy = {}) {
   return { storage: raw, hold }
 }
 
+/** Counted in single units: only the amount called for is taken out, so there is nothing to put back. */
+export function countedSingly(ingredient) {
+  const p = ingredient?.properties?.counted
+  return String(p?.value ?? p?.text ?? '').trim().toLowerCase() === 'single'
+}
+
+/**
+ * What a trip takes out, by name: a single-unit ingredient with the number called for when the recipe gives one
+ * ("2 eggs"; from the amounts of the steps that count it out, else the ingredient's own quantity), the rest by name.
+ */
+function taken(uses) {
+  const out = new Map() // name → pieces (null when not counted or not known)
+  const stepsSeen = new Set()
+  for (const u of uses) {
+    const name = u.ingredient.name || u.ingredient.id
+    if (!out.has(name)) out.set(name, countedSingly(u.ingredient) ? 0 : null)
+    if (out.get(name) === null) continue
+    const step = `${u.dish.id}|${u.task.recipeTaskId}`
+    if (stepsSeen.has(`${step}|${u.ingredient.id}`)) continue // the batches of one step count it once
+    stepsSeen.add(`${step}|${u.ingredient.id}`)
+    const amount = (u.dish.recipe?.tasks ?? []).find((t) => t.id === u.task.recipeTaskId)?.options?.amount ?? u.ingredient.properties?.quantity
+    const n = amount && isCount(amount.unit) ? Number(amount.number) * (u.dish.scale ?? 1) : NaN
+    out.set(name, Number.isFinite(n) ? out.get(name) + n : null)
+  }
+  return [...out].map(([name, n]) => (n ? `${Math.ceil(n)} ${plural(name, Math.ceil(n))}` : name))
+}
+/** "the flour, 2 eggs and the butter": counted items carry their number instead of the article. */
+function theNames(list) {
+  if (!list.some((x) => /^\d/.test(x))) return `the ${names(list)}`
+  return names([...new Set(list)].map((x) => (/^\d/.test(x) ? x : `the ${x}`)))
+}
+
 function names(list) {
   const uniq = [...new Set(list)]
   if (uniq.length <= 1) return uniq.join('')
@@ -64,7 +100,7 @@ function them(list) {
  * @param {function} opFor (name) → operation with catalogue defaults
  */
 export function applyIngredientHandling(graph, session, policy, opFor) {
-  const dishes = (session.dishes ?? []).map((d) => ({ id: d.id ?? d.recipe?.id, recipe: d.recipe, title: d.recipe?.title ?? d.id }))
+  const dishes = (session.dishes ?? []).map((d) => ({ id: d.id ?? d.recipe?.id, recipe: d.recipe, title: d.recipe?.title ?? d.id, scale: d.scale ?? 1 }))
   const succ = new Map()
   for (const e of graph.edges) {
     if (!succ.has(e.from)) succ.set(e.from, [])
@@ -112,6 +148,8 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
 
   // 2. gathering steps
   const lead = policy?.gatherLeadSeconds ?? 900
+  // how many of the things a trip takes out are packs that go back afterwards
+  const packs = (list) => new Set(list.filter((u) => !countedSingly(u.ingredient)).map((u) => u.ingredient.id)).size
   const make = ({ id, operation = 'gather', units, title, text, hold, station, releaseLead = null, extra = {} }) => {
     const op = opFor(operation)
     const time = op.time ?? { active: 30, perUnit: 8 }
@@ -182,9 +220,9 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
   if (split) {
     for (const place of places) {
       const group = shelf.filter((u) => u.info.storage === place)
-      const list = [...new Set(group.map((u) => u.ingredient.name || u.ingredient.id))]
+      const list = taken(group)
       const from = placeName(place)
-      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather the ${names(list)} from ${from} and set ${them(list)} out on the counter.`, hold: Infinity, extra: { gather: true, storage: place, access: [{ place, name: from, items: list.length }] } })
+      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather ${theNames(list)} from ${from} and set ${them(list)} out on the counter.`, hold: Infinity, extra: { gather: true, packs: packs(group), storage: place, access: [{ place, name: from, items: list.length }] } })
       for (const u of group) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
       trips.push({ g, place, uses: group, suffix: place })
     }
@@ -200,14 +238,14 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     for (const u of cold) if (!inWalk.has(u) && walked.has(u.ingredient.id) && useAt(u) - start <= Math.max(lead, u.info.hold - lead)) inWalk.add(u)
     const stops = [...places, ...['fridge', 'freezer'].filter((c) => [...inWalk].some((u) => u.info.storage === c))]
     const steps = stops.map((place) => {
-      const list = [...new Set([...shelf, ...inWalk].filter((u) => u.info.storage === place).map((u) => u.ingredient.name || u.ingredient.id))]
+      const list = taken([...shelf, ...inWalk].filter((u) => u.info.storage === place))
       return { place, list }
     })
     const text = steps.length === 1
-      ? `Gather the ${names(steps[0].list)} from ${placeName(steps[0].place)} and set ${them(steps[0].list)} out on the counter.`
-      : `Gather in one walk and set out on the counter: ${steps.map((x) => `${names(x.list)} from ${placeName(x.place)}`).join('; ')}.`
+      ? `Gather ${theNames(steps[0].list)} from ${placeName(steps[0].place)} and set ${them(steps[0].list)} out on the counter.`
+      : `Gather in one walk and set out on the counter: ${steps.map((x) => `${theNames(x.list).replace(/^the /, '')} from ${placeName(x.place)}`).join('; ')}.`
     const units = steps.reduce((n, x) => n + x.list.length, 0)
-    const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, storage: null, stops, access: steps.map((x) => ({ place: x.place, name: placeName(x.place), items: x.list.length })) } })
+    const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, packs: packs([...shelf, ...inWalk]), storage: null, stops, access: steps.map((x) => ({ place: x.place, name: placeName(x.place), items: x.list.length })) } })
     for (const u of [...shelf, ...inWalk]) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
     for (const u of inWalk) freshnessEdges(g, u)
     for (const place of stops) trips.push({ g, place, uses: [...shelf, ...inWalk].filter((u) => u.info.storage === place), suffix: `shelf:${place}` })
@@ -240,9 +278,9 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     rounds.sort((a, b) => a.first - b.first || a.key.localeCompare(b.key))
     rounds.forEach((r, i) => {
       const hold = Math.min(...r.uses.map((u) => u.info.hold))
-      const list = [...new Set(r.uses.map((u) => u.ingredient.name || u.ingredient.id))]
-      const text = `Take the ${names(list)} out of the ${storage}.`
-      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage, access: [{ place: storage, name: placeName(storage), items: list.length }] } })
+      const list = taken(r.uses)
+      const text = `Take ${theNames(list)} out of the ${storage}.`
+      const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, packs: packs(r.uses), storage, access: [{ place: storage, name: placeName(storage), items: list.length }] } })
       for (const u of r.uses) {
         addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
         // each ingredient keeps its own limit (butter may stay out longer than milk)
@@ -363,17 +401,19 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
   // late use must not count twice as food waiting.)
   const backWithin = policy?.putBackSeconds ?? 60
   for (const trip of trips) {
-    const list = [...new Set(trip.uses.map((u) => u.ingredient.name || u.ingredient.id))]
+    // what is counted in single units came out in the amount called for: only the packs go back
+    const back = trip.uses.filter((u) => !countedSingly(u.ingredient))
+    const list = [...new Set(back.map((u) => u.ingredient.name || u.ingredient.id))]
     if (!list.length) continue
     const from = placeName(trip.place)
-    const hold = Math.min(...trip.uses.map((u) => u.info.hold))
+    const hold = Math.min(...back.map((u) => u.info.hold))
     const pb = make({
       id: `mise:put-back:${trip.suffix}`, operation: 'put-back', units: list.length, title: `Put back ${placePrep(trip.place)} ${from}`,
       text: `Put the ${names(list)} back ${placePrep(trip.place)} ${from}.`, hold: Infinity,
       extra: { putBack: true, backWithin: Number.isFinite(hold) ? backWithin : null, storage: trip.place, takenOutBy: trip.g.id, access: [{ place: trip.place, name: from, items: list.length }] },
     })
     addEdge({ from: trip.g.id, to: pb.id, kind: 'fs' })
-    for (const id of new Set(trip.uses.map((u) => u.task.id))) addEdge({ from: id, to: pb.id, kind: 'fs' })
+    for (const id of new Set(back.map((u) => u.task.id))) addEdge({ from: id, to: pb.id, kind: 'fs' })
   }
 }
 

@@ -18,7 +18,7 @@
         <ingredient id="butter">unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
         <ingredient id="salt">salt</ingredient>
         <ingredient id="flour">plain flour</ingredient>
-        <ingredient id="egg">egg<properties><property name="storage" value="fridge"/></properties></ingredient>
+        <ingredient id="egg">egg<properties><property name="counted" value="single"/><property name="storage" value="fridge"/></properties></ingredient>
         <ingredient id="gruyere">Gruyère<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="90" unit="minutes"/></property></properties></ingredient>
     </ingredients>
     <tools>

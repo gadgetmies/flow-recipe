@@ -20,7 +20,7 @@
         <ingredient id="cocoa">cocoa powder</ingredient>
         <ingredient id="chocolate">dark chocolate (70% cocoa)</ingredient>
         <ingredient id="sugar">golden caster sugar</ingredient>
-        <ingredient id="egg">egg<properties><property name="storage" value="fridge"/></properties></ingredient>
+        <ingredient id="egg">egg<properties><property name="counted" value="single"/><property name="storage" value="fridge"/></properties></ingredient>
         <ingredient id="flour">plain flour</ingredient>
         <ingredient id="ice-cream">vanilla ice cream<properties><property name="storage" value="freezer"/><property name="out-of-storage"><numeric-value number="5" unit="minutes"/></property></properties></ingredient>
     </ingredients>

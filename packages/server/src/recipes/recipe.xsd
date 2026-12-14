@@ -23,6 +23,9 @@
                 <xs:element name="ingredients">
                     <xs:complexType>
                         <xs:sequence>
+                            <!-- Ingredient properties the planner reads: storage (fridge, freezer, pantry, ...), out-of-storage (how long it may
+                                 stay out), quantity, and counted="single" for what is counted in single units (eggs, an orange, ice
+                                 cubes, a pack that is used up): only the amount called for is taken out and nothing is put back. -->
                             <xs:element name="ingredient" maxOccurs="unbounded">
                                 <xs:complexType mixed="true">
                                     <xs:sequence>

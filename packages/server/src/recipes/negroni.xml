@@ -8,9 +8,9 @@
         <ingredient id="campari">Campari<properties><property name="storage" value="bar"/></properties></ingredient>
         <ingredient id="sweet-vermouth">sweet Vermouth<properties><property name="storage" value="fridge"/></properties></ingredient>
         <ingredient id="orange-bitters">orange bitters<properties><property name="storage" value="bar"/></properties></ingredient>
-        <ingredient id="ice-cubes">ice cubes<properties><property name="storage" value="freezer"/><property name="out-of-storage"><numeric-value number="5" unit="minutes"/></property></properties></ingredient>
-        <ingredient id="orange">orange<properties><property name="storage" value="fruit-bowl"/></properties></ingredient>
-        <ingredient id="large-ice-cube">large ice cube<properties><property name="storage" value="freezer"/><property name="out-of-storage"><numeric-value number="5" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="ice-cubes">ice cubes<properties><property name="counted" value="single"/><property name="storage" value="freezer"/><property name="out-of-storage"><numeric-value number="5" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="orange">orange<properties><property name="counted" value="single"/><property name="storage" value="fruit-bowl"/></properties></ingredient>
+        <ingredient id="large-ice-cube">large ice cube<properties><property name="counted" value="single"/><property name="storage" value="freezer"/><property name="out-of-storage"><numeric-value number="5" unit="minutes"/></property></properties></ingredient>
     </ingredients>
     <tools>
         <tool id="mixing-glass">mixing glass<properties>

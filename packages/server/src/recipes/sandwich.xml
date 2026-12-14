@@ -7,7 +7,7 @@
         <ingredient id="bread">bread<properties><property name="storage" value="bread-box"/></properties></ingredient>
         <ingredient id="butter">butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
         <ingredient id="cucumber">cucumber</ingredient>
-        <ingredient id="tomato">tomato<properties><property name="storage" value="counter"/></properties></ingredient>
+        <ingredient id="tomato">tomato<properties><property name="counted" value="single"/><property name="storage" value="counter"/></properties></ingredient>
     </ingredients>
     <tools>
         <tool id="knife">knife</tool>

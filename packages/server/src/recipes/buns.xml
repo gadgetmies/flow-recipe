@@ -16,7 +16,7 @@
                 <property name="type" value="dry"/>
             </properties>
         </ingredient>
-        <ingredient id="egg">egg<properties>
+        <ingredient id="egg">egg<properties><property name="counted" value="single"/>
                 <property name="storage" value="fridge"/>
                 <property name="size" value="medium"/>
             </properties>

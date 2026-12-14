@@ -11,13 +11,13 @@
     <title>Seared scallops with lemon beurre blanc</title>
     <serving temperature="hot" hold="3" hold-unit="minutes"/>
     <ingredients>
-        <ingredient id="scallops">large sea scallops<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="20" unit="minutes"/></property><property name="quantity"><numeric-value number="18" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="scallops">large sea scallops<properties><property name="counted" value="single"/><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="20" unit="minutes"/></property><property name="quantity"><numeric-value number="18" unit="pieces"/></property></properties></ingredient>
         <ingredient id="salt">sea salt</ingredient>
         <ingredient id="white-pepper">ground white pepper<properties><property name="storage" value="spice-rack"/></properties></ingredient>
         <ingredient id="oil">grapeseed oil</ingredient>
-        <ingredient id="lemon">lemon<properties><property name="storage" value="fruit-bowl"/></properties></ingredient>
+        <ingredient id="lemon">lemon<properties><property name="counted" value="single"/><property name="storage" value="fruit-bowl"/></properties></ingredient>
         <ingredient id="vermouth">dry white vermouth<properties><property name="storage" value="bar"/></properties></ingredient>
-        <ingredient id="shallot">shallot<properties><property name="storage" value="counter"/></properties></ingredient>
+        <ingredient id="shallot">shallot<properties><property name="counted" value="single"/><property name="storage" value="counter"/></properties></ingredient>
         <ingredient id="butter">cold unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="15" unit="minutes"/></property></properties></ingredient>
         <ingredient id="chives">chives<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property></properties></ingredient>
     </ingredients>

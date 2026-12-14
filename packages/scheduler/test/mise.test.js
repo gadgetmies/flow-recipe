@@ -21,7 +21,7 @@ function run(ids, n, policy = {}) {
     id: 't',
     dishes: ids.map((id, i) => ({ recipeId: id, serveTime: SERVE + i * 600_000 })),
     participants: ['Ada', 'Bea', 'Cal', 'Dee'].slice(0, n).map((name) => ({ id: name, name })),
-    policy: { searchIterations: 0, ...policy },
+    policy: { searchIterations: 0, searchBudgetMs: 600000, replanBudgetMs: 600000, ...policy }, // the caps end the searches, not the clock
   }
   return planSession({ recipes, operationsXml, session, DOMParser })
 }

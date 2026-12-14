@@ -12,15 +12,13 @@ const SESSIONS = [
   {
     name: 'tomato soup + sandwich, 2 cooks',
     dishes: [['tomato-soup', '18:00'], ['sandwich', '18:10']], cooks: 2, mise: true,
-    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', FETCH_MISMATCH: 'N14', TOOL_NOT_LISTED: 'N14', PUT_BACK_USED: 'N6', DURATION: 'N15', CONTAINER: 'N2', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3' },
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', FETCH_MISMATCH: 'N14', TOOL_NOT_LISTED: 'N14', DURATION: 'N15', CONTAINER: 'N2', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3' },
   },
   {
     name: 'buns + negroni, 2 cooks',
     dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 2, mise: true, simSeed: 1,
-    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', PUT_BACK_USED: 'N6', STATION_TEXT: 'N15', DURATION: 'N15', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', PING_PONG: 'N18' },
-    // SIM_DIAG: one re-plan forecasts the sheets 11 min apart (hold 10) and a later one mends it; how far apart portions
-    // may finish is part of decision B (N3)
-    sim: { NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', SIM_DIAG: 'N3' },
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', PING_PONG: 'N18' },
+    sim: { NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15' },
   },
   {
     name: 'five-course menu, 3 cooks, no mise en place',
@@ -106,4 +104,16 @@ test('the audit ran every check without an internal error', () => {
   const built = buildSession({ dishes: [['tomato-soup', '18:00'], ['sandwich', '18:10']], cooks: 2, seed: 1, mise: true })
   const { draft } = planAndSimulate(built)
   assert.deepEqual(audit({ ...built, plan: draft, phase: 'draft' }).filter((v) => v.check === 'AUDIT_ERROR'), [])
+})
+
+// N6 (decision E): an ingredient the recipe counts in single units comes out in the amount called for, and nothing of
+// it goes back; packs (flour, a bottle, a block of butter) do
+test('single units: the negroni has no put-back for the orange or the ice; the five-course menu puts back no leeks, eggs, lemon or chicken', () => {
+  for (const dishes of [[['negroni', '18:00']], FIVE_COURSE]) {
+    const built = buildSession({ dishes, cooks: 2, seed: 1, mise: true })
+    const backs = Object.values(built.graph.tasks).filter((t) => t.putBack).map((t) => t.instructions)
+    for (const text of backs) assert.doesNotMatch(text, /\b(orange(?! bitters)|ice cubes?|leeks|eggs?|lemon|chicken thighs|scallops|shallot)\b/, text)
+    assert.ok(backs.length > 0, 'the packs still go back')
+    assert.deepEqual(audit({ ...built, plan: planAndSimulate(built).draft, phase: 'draft' }).filter((v) => v.check === 'PUT_BACK_USED' || v.check === 'NO_PUT_BACK').map((v) => v.detail), [])
+  }
 })

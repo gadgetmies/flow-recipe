@@ -81,8 +81,10 @@ test('amounts for the same next step share one container, in recipe order; a ste
 test('eggs for the dough and for brushing come out of the fridge in one trip; a much later use gets a trip of its own', () => {
   for (const cooks of [1, 2, 3]) {
     const { graph } = run(['buns', 'negroni'], cooks, { miseEnPlace: true })
-    const eggTrips = Object.values(graph.tasks).filter((x) => x.gather && /\begg\b/.test(x.instructions))
+    const eggTrips = Object.values(graph.tasks).filter((x) => x.gather && /\beggs?\b/.test(x.instructions))
     assert.equal(eggTrips.length, 1, `${cooks} cook(s): ${eggTrips.map((x) => x.instructions).join(' | ')}`)
+    // eggs are counted in single units: the trip says how many (2 for the dough, 1 for brushing)
+    assert.match(eggTrips[0].instructions, /\b3 eggs\b/)
     // the vermouth is used about an hour after the milk: out and back in on its own
     const vermouth = Object.values(graph.tasks).filter((x) => x.gather && /Vermouth/.test(x.instructions))
     assert.equal(vermouth.length, 1)
@@ -102,9 +104,13 @@ test('one cook puts cold ingredients back right after the last use', () => {
   }
 })
 
-test('with mise en place every take-out has a put-back after the last use, and the take-out says nothing about it', () => {
+test('with mise en place every take-out of a pack has a put-back after the last use, and the take-out says nothing about it', () => {
   const { graph, plan } = run(['buns', 'negroni'], 2, { miseEnPlace: true })
-  const trips = Object.values(graph.tasks).filter((x) => x.gather)
+  // what is counted in single units (the orange, the ice, the eggs) comes out in the amount called for: a trip for
+  // such things only has nothing to put back (decision E, docs/sim-findings.md N6)
+  const single = Object.values(graph.tasks).filter((x) => x.gather && x.packs === 0)
+  assert.deepEqual(single.map((x) => x.instructions).sort(), ['Gather the orange from the fruit bowl and set it out on the counter.', 'Take the ice cubes out of the freezer.', 'Take the large ice cube out of the freezer.'])
+  const trips = Object.values(graph.tasks).filter((x) => x.gather && x.packs > 0)
   const backs = Object.values(graph.tasks).filter((x) => x.putBack)
   assert.equal(backs.length, trips.length)
   for (const g of trips) {
@@ -112,13 +118,15 @@ test('with mise en place every take-out has a put-back after the last use, and t
     const back = backs.find((b) => b.takenOutBy === g.id)
     assert.ok(back, `${g.id} has a put-back`)
     assert.equal(back.storage, g.storage)
-    // after every step the trip feeds (the uses), and it feeds nothing itself
-    for (const e of graph.edges.filter((x) => x.from === g.id && x.kind === 'fs' && x.to !== back.id)) {
+    // after every step that takes from a pack the trip took out (the uses), and it feeds nothing itself
+    const countsEggs = (id) => /measure-egg/.test(id)
+    for (const e of graph.edges.filter((x) => x.from === g.id && x.kind === 'fs' && x.to !== back.id && !countsEggs(x.to))) {
       assert.ok(graph.edges.some((x) => x.from === e.to && x.to === back.id && x.kind === 'fs'), `${back.id} after ${e.to}`)
     }
     assert.ok(!graph.edges.some((e) => e.from === back.id))
   }
-  assert.equal(graph.tasks['mise:put-back:fridge:1'].instructions, 'Put the milk, yeast, egg and butter back in the fridge.')
+  assert.equal(graph.tasks['mise:gather-fridge:1'].instructions, 'Take the milk, the yeast, 3 eggs and the butter out of the fridge.')
+  assert.equal(graph.tasks['mise:put-back:fridge:1'].instructions, 'Put the milk, yeast and butter back in the fridge.')
   assert.equal(graph.tasks['mise:put-back:spice-rack'].instructions, 'Put the cardamom back on the spice rack.')
   // cold ingredients go back soon after their last use; every put-back is in the plan
   const all = items(plan).filter((it) => it.kind !== 'blocked')

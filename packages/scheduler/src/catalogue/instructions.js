@@ -343,7 +343,7 @@ function measuringText(c, m) {
   return `Measure ${amt} ${m.what}${into ? ` into ${into}` : ''}.`
 }
 
-function plural(name, n) {
+export function plural(name, n) {
   if (n === 1 || !Number.isFinite(n) || /s$/.test(name)) return name
   if (/(sh|ch|x)$/.test(name)) return `${name}es`
   if (/[^aeiou]y$/.test(name)) return `${name.slice(0, -1)}ies`

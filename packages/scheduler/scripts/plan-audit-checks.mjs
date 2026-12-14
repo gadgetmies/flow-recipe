@@ -139,7 +139,8 @@ check('TEXT_TITLE', (x, out) => {
 
 check('NO_PUT_BACK', (x, out) => {
   const tasks = Object.values(x.graph.tasks)
-  for (const g of tasks.filter((t) => t.gather)) {
+  // (what is counted in single units comes out in the amount called for: a trip for such things only has no return)
+  for (const g of tasks.filter((t) => t.gather && (t.packs ?? 1) > 0)) {
     if (!tasks.some((t) => t.putBack && t.takenOutBy === g.id)) out(`${g.id}: “${g.instructions}” has no put-back step`, { task: g.id })
   }
 })
@@ -221,28 +222,16 @@ check('TOOL_NOT_LISTED', (x, out) => {
   }
 })
 
-const USES_UP = new Set(['slice', 'split', 'peel', 'trim', 'pat-dry', 'fill', 'strain', 'rinse'])
 
-// Put back something that is used up or cut up (a peeled orange, the one large ice cube that is now in the drink).
-// The data cannot tell a packet from a whole item, so this lists ingredients no step measures from: used directly.
+// Put back something that is used up (a peeled orange, the one large ice cube that is now in the drink). The recipe
+// says which ingredients are counted in single units (`counted="single"`): those come out in the amount called for,
+// and no put-back step may name them.
 check('PUT_BACK_USED', (x, out) => {
-  const ingredients = new Map() // `${dish}|${ref}` → name
-  for (const d of x.session.dishes) for (const i of d.recipe?.ingredients || []) ingredients.set(`${d.id}|${i.id}`, i.name || i.id)
+  const single = new Set()
+  for (const d of x.session.dishes) for (const i of d.recipe?.ingredients || []) if (String(i.properties?.counted?.value || '').toLowerCase() === 'single') single.add(i.name || i.id)
   for (const pb of Object.values(x.graph.tasks).filter((t) => t.putBack)) {
-    const users = (x.pred.get(pb.id) || []).filter((e) => e.from !== pb.takenOutBy).map((e) => x.graph.tasks[e.from]).filter(Boolean)
-    const direct = new Map()
     const listed = ((pb.instructions || '').match(/^Put the (.*) back /)?.[1] || '').split(/, (?=[a-zA-Z])| and /).map((s) => s.trim())
-    for (const u of users) for (const inp of u.inputs || []) {
-      const name = ingredients.get(`${u.dishId}|${inp.ref}`)
-      if (!name || !listed.includes(name)) continue
-      if (!direct.has(name)) direct.set(name, [])
-      direct.get(name).push(u)
-    }
-    for (const [name, list] of direct) {
-      // steps that use a whole item up or cut it up; a pinch from a jar or a knob from a packet leaves something to return
-      if (list.some((u) => !USES_UP.has(u.operation))) continue
-      out(`${pb.id}: “${pb.instructions.length > 90 ? pb.instructions.slice(0, 90) + '…' : pb.instructions}” but ${name} is used whole by ${list.map((u) => `${u.id} (${u.operation})`).join(', ')}`, { task: pb.id, ingredient: name, operation: list[0].operation })
-    }
+    for (const name of listed.filter((n) => single.has(n))) out(`${pb.id}: “${pb.instructions.length > 90 ? pb.instructions.slice(0, 90) + '…' : pb.instructions}” but ${name} is counted in single units: only what is called for comes out`, { task: pb.id, ingredient: name })
   }
 })
 
@@ -602,7 +591,8 @@ check('HOB', (x, out) => {
 
 check('LANE_OVERLAP', (x, out) => {
   for (const lane of x.plan.lanes) {
-    const list = x.items.filter((it) => it.participantId === lane.participantId && it.kind !== 'blocked').sort((a, b) => x.S(a) - x.S(b))
+    // (an item of no length is a note: a timer seen to by starting the step that follows it)
+    const list = x.items.filter((it) => it.participantId === lane.participantId && it.kind !== 'blocked' && x.E(it) > x.S(it)).sort((a, b) => x.S(a) - x.S(b))
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const a = list[i], b = list[j]
       if (x.S(b) >= x.E(a) - 1000) break
@@ -718,7 +708,9 @@ check('DIAG_FALSE_ALARM', (x, out) => {
   if (x.actual) return // SIM_DIAG reports these for a run, with the time they first appear
   const onTime = x.plan.dishes.every((d) => !d.late)
   if (!onTime) return
-  for (const d of x.plan.diagnostics || []) if (/^(CRITICAL_PATH|REPAIR_|SPREAD|START_EARLIER|LATE|NEEDS_HELPER)/.test(d.code)) out(`${d.code} on a plan with every dish on time: ${d.message}`, { code: d.code })
+  // (SPREAD is not here: how far apart the batches finish is about freshness, and true or not whatever the serve
+  // time; AGE_AT_SERVE measures the same thing)
+  for (const d of x.plan.diagnostics || []) if (/^(CRITICAL_PATH|REPAIR_|START_EARLIER|LATE|NEEDS_HELPER)/.test(d.code)) out(`${d.code} on a plan with every dish on time: ${d.message}`, { code: d.code })
 })
 check('DIAG_OTHER', (x, out) => {
   for (const d of [...(x.graph.diagnostics || []), ...(x.plan.diagnostics || [])]) if (!['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(d.code) && !/^(CRITICAL_PATH|REPAIR_|SPREAD|START_EARLIER)/.test(d.code)) out(`${d.code}: ${d.message}`, { code: d.code })
@@ -729,6 +721,7 @@ check('BLOCKED_FREE', (x, out) => {
   for (const b of x.items) {
     if (b.kind !== 'blocked' || b.waitedFor?.resource !== 'tool' || x.E(b) - x.S(b) < 30000) continue
     if (/^Waiting for a clean /.test(b.instructions || '')) continue // the tool is there but dirty: a wait for the washing-up
+    if (b.waitedFor.own) continue // the container its own input is in: no other one will do
     const type = b.waitedFor.type
     const count = x.inv.get(type)?.count ?? 1
     const busy = new Set()

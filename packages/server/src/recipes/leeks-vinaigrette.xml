@@ -10,14 +10,14 @@
     <title>Leeks vinaigrette</title>
     <serving temperature="cold" hold="15" hold-unit="minutes"/>
     <ingredients>
-        <ingredient id="leeks">leeks<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="240" unit="minutes"/></property><property name="quantity"><numeric-value number="3" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="leeks">leeks<properties><property name="counted" value="single"/><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="240" unit="minutes"/></property><property name="quantity"><numeric-value number="3" unit="pieces"/></property></properties></ingredient>
         <ingredient id="salt">salt</ingredient>
         <ingredient id="olive-oil">extra virgin olive oil</ingredient>
         <ingredient id="sherry-vinegar">sherry vinegar</ingredient>
         <ingredient id="balsamic-glaze">balsamic glaze</ingredient>
         <ingredient id="sugar">caster sugar</ingredient>
         <ingredient id="mustard">Dijon mustard<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
-        <ingredient id="garlic">garlic<properties><property name="storage" value="counter"/><property name="quantity"><numeric-value number="2" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="garlic">garlic<properties><property name="counted" value="single"/><property name="storage" value="counter"/><property name="quantity"><numeric-value number="2" unit="pieces"/></property></properties></ingredient>
         <ingredient id="crispy-shallots">crispy fried shallots<properties><property name="quantity"><numeric-value number="4" unit="tbsp"/></property></properties></ingredient>
         <ingredient id="chives">chives<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property></properties></ingredient>
     </ingredients>

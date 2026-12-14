@@ -13,7 +13,7 @@
     <title>Pommes purée</title>
     <serving temperature="hot" hold="10" hold-unit="minutes"/>
     <ingredients>
-        <ingredient id="potatoes">Yukon Gold potatoes<properties><property name="storage" value="counter"/><property name="quantity"><numeric-value number="900" unit="g"/></property></properties></ingredient>
+        <ingredient id="potatoes">Yukon Gold potatoes<properties><property name="counted" value="single"/><property name="storage" value="counter"/><property name="quantity"><numeric-value number="900" unit="g"/></property></properties></ingredient>
         <ingredient id="butter">unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
         <ingredient id="milk">whole milk<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="30" unit="minutes"/></property></properties></ingredient>
         <ingredient id="salt">salt</ingredient>

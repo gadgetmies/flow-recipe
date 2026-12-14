@@ -17,13 +17,13 @@
     <serving temperature="hot" hold="5" hold-unit="minutes"/>
     <ingredients>
         <ingredient id="olive-oil">olive oil</ingredient>
-        <ingredient id="pancetta">diced pancetta<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property><property name="quantity"><numeric-value number="170" unit="g"/></property></properties></ingredient>
-        <ingredient id="chicken">bone-in, skin-on chicken thighs<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="30" unit="minutes"/></property><property name="quantity"><numeric-value number="12" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="pancetta">diced pancetta<properties><property name="counted" value="single"/><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property><property name="quantity"><numeric-value number="170" unit="g"/></property></properties></ingredient>
+        <ingredient id="chicken">bone-in, skin-on chicken thighs<properties><property name="counted" value="single"/><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="30" unit="minutes"/></property><property name="quantity"><numeric-value number="12" unit="pieces"/></property></properties></ingredient>
         <ingredient id="salt">salt</ingredient>
         <ingredient id="black-pepper">black pepper<properties><property name="storage" value="spice-rack"/></properties></ingredient>
-        <ingredient id="onion">yellow onions<properties><property name="storage" value="counter"/><property name="quantity"><numeric-value number="2" unit="pieces"/></property></properties></ingredient>
-        <ingredient id="garlic">garlic<properties><property name="storage" value="counter"/><property name="quantity"><numeric-value number="6" unit="pieces"/></property></properties></ingredient>
-        <ingredient id="carrots">carrots<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="240" unit="minutes"/></property><property name="quantity"><numeric-value number="5" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="onion">yellow onions<properties><property name="counted" value="single"/><property name="storage" value="counter"/><property name="quantity"><numeric-value number="2" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="garlic">garlic<properties><property name="counted" value="single"/><property name="storage" value="counter"/><property name="quantity"><numeric-value number="6" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="carrots">carrots<properties><property name="counted" value="single"/><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="240" unit="minutes"/></property><property name="quantity"><numeric-value number="5" unit="pieces"/></property></properties></ingredient>
         <ingredient id="cognac">Cognac<properties><property name="storage" value="bar"/></properties></ingredient>
         <ingredient id="red-wine">red Burgundy or other Pinot Noir</ingredient>
         <ingredient id="stock">chicken stock</ingredient>
@@ -32,7 +32,7 @@
         <ingredient id="sugar">sugar</ingredient>
         <ingredient id="thyme">fresh thyme leaves<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
         <ingredient id="bay-leaf">bay leaves<properties><property name="storage" value="spice-rack"/></properties></ingredient>
-        <ingredient id="mushrooms">sliced cremini mushrooms<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property><property name="quantity"><numeric-value number="340" unit="g"/></property></properties></ingredient>
+        <ingredient id="mushrooms">sliced cremini mushrooms<properties><property name="counted" value="single"/><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property><property name="quantity"><numeric-value number="340" unit="g"/></property></properties></ingredient>
         <ingredient id="butter">unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
         <ingredient id="flour">plain flour</ingredient>
     </ingredients>
