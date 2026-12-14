@@ -26,6 +26,8 @@ export function frozenFromPlan(state, now) {
   const frozen = { done: [], running: [] }
   const paused = new Map()
   const tasks = { ...state.graph.tasks }
+  // the instances a task's items list: the planner replays them, so the re-plan knows which bowl holds what
+  const toolsOf = (list) => [...new Map(list.flatMap((it) => it.tools || []).map((t) => [t.instanceId, t])).values()]
   for (const [taskId, list] of byTask) {
     const task = state.graph.tasks[taskId]
     const started = list.filter((it) => it.status === 'started')
@@ -36,7 +38,7 @@ export function frozenFromPlan(state, now) {
     if (started.length) {
       const holder = started[0]
       const remaining = started.reduce((s, it) => s + remainingSeconds(state, it, now), 0) + planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0)
-      const entry = { taskId, participantId: holder.participantId, start: Math.min(...list.map((it) => it.actualStart ?? it.start)), remainingActive: remaining }
+      const entry = { taskId, participantId: holder.participantId, start: Math.min(...list.map((it) => it.actualStart ?? it.start)), remainingActive: remaining, tools: toolsOf([...list, ...planned]) }
       const chunks = chunksOf(state, list, planned, now)
       if (chunks) entry.chunks = chunks
       frozen.running.push(entry)
@@ -50,7 +52,7 @@ export function frozenFromPlan(state, now) {
     } else if (done.length) {
       if (planned.length) {
         // some chunks done, others not started: the rest stays with the first holder as running work
-        const entry = { taskId, participantId: done[0].participantId, start: Math.min(...done.map((it) => it.actualStart ?? it.start)), remainingActive: planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0) }
+        const entry = { taskId, participantId: done[0].participantId, start: Math.min(...done.map((it) => it.actualStart ?? it.start)), remainingActive: planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0), tools: toolsOf([...list, ...planned]) }
         const chunks = chunksOf(state, list, planned, now, done[0].participantId)
         if (chunks) entry.chunks = chunks
         frozen.running.push(entry)
@@ -59,6 +61,7 @@ export function frozenFromPlan(state, now) {
           taskId, participantId: done[0].participantId,
           start: Math.min(...done.map((it) => it.actualStart ?? it.start)),
           end: Math.max(...done.map((it) => it.passiveUntil ?? it.actualEnd ?? it.end)),
+          tools: toolsOf(done),
         })
       }
     }
@@ -236,11 +239,9 @@ export function replan(state, now) {
   const ends = allItems(next).map((it) => it.passiveUntil || it.end)
   if (ends.length) next.endTime = Math.max(...ends)
 
-  // the planner checked its invariants before the frozen items were back in the lanes; check the whole plan.
-  // Tool usage of done items is history (two late starts may really have shared a bowl) and is not re-checked.
+  // the planner checked its invariants before the frozen items were back in the lanes; check the whole plan
   next.diagnostics = next.diagnostics.filter((d) => d.code !== 'INVARIANT')
-  const checkable = { ...next, lanes: next.lanes.map((l) => ({ ...l, items: l.items.map((it) => (it.status === 'done' ? { ...it, tools: [] } : it)) })) }
-  const violations = checkPlan(checkable, state.graph, { minPassive: policy.minAppointmentPassiveSeconds })
+  const violations = checkPlan(next, state.graph, { minPassive: policy.minAppointmentPassiveSeconds })
   if (violations.length) next.diagnostics.push({ code: 'INVARIANT', message: violations.slice(0, 5).join('; '), count: violations.length })
 
   const diff = diffPlans(prev, next, now, policy.stabilityHorizonSeconds, state.lastReason)

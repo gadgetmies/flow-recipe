@@ -18,7 +18,7 @@ const SESSIONS = [
     name: 'buns + negroni, 2 cooks',
     dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 2, mise: true, simSeed: 1,
     draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', TEXT_TITLE: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', FETCH_MISMATCH: 'N14', TOOL_NOT_LISTED: 'N14', PUT_BACK_USED: 'N6', STATION_TEXT: 'N15', DURATION: 'N15', CONTAINER: 'N2', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', IDLE_WAIT: 'N18', TIMER: 'N5', DIAG_FALSE_ALARM: 'N12' },
-    sim: { COLD_OUT_LONG: 'N9', FETCH_MISMATCH: 'N1', CONTAINER: 'N1', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', PING_PONG: 'N18', TIMER: 'N5', SIM_DIAG: 'N4' },
+    sim: { COLD_OUT_LONG: 'N9', CONTAINER: 'N2', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', PING_PONG: 'N18', TIMER: 'N5', SIM_DIAG: 'N4' },
   },
   {
     name: 'five-course menu, 3 cooks, no mise en place',
@@ -40,6 +40,7 @@ for (const s of SESSIONS) {
     }
     return cache
   }
+  s.run = run
   for (const phase of ['draft', 'sim']) {
     if (!s[phase]) continue
     for (const id of CHECK_IDS) {
@@ -53,6 +54,13 @@ for (const s of SESSIONS) {
     }
   }
 }
+
+// N1: a re-plan replays the tools of the steps already done or under way, so the food stays in the bowl it is in
+test('buns + negroni, simulated: after the re-plans every step takes the container its food is in, and no tool is in two steps at once', () => {
+  const found = SESSIONS[1].run().sim
+  assert.deepEqual(found.filter((v) => v.check === 'CONTAINER' && v.kind === 'wrong-instance').map((v) => v.detail), [])
+  assert.deepEqual(found.filter((v) => v.check === 'TOOL_DOUBLE').map((v) => v.detail), [])
+})
 
 test('the audit ran every check without an internal error', () => {
   const built = buildSession({ dishes: [['tomato-soup', '18:00'], ['sandwich', '18:10']], cooks: 2, seed: 1, mise: true })

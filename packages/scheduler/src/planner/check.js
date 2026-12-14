@@ -27,6 +27,8 @@ export function checkPlan(plan, graph, { minPassive = 180 } = {}) {
       // carriers are shared along a batch chain and between consecutive streaming stages; flag only unrelated simultaneous use
       const a = list[i - 1], b = list[i]
       const related = a.taskId === b.taskId || a.taskId.split('#')[0] === b.taskId.split('#')[0] || streamPairs.has(`${a.taskId}>${b.taskId}`) || streamPairs.has(`${b.taskId}>${a.taskId}`)
+      // what two done items shared is history (two late starts may really have shared a bowl)
+      if (a.status === 'done' && b.status === 'done') continue
       if (!related && a.participantId !== b.participantId && b.start < a.end - 1) {
         errors.push(`tool ${inst} used by '${a.uuid}' and '${b.uuid}' at the same time`)
       }

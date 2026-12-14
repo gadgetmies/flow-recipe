@@ -150,17 +150,20 @@ export function dispatch(graph, session, windows, opts = {}) {
   // completion appointment is (re)placed so the follow-up stays pinned (spec §6.2, "near-future appointments").
   const frozen = opts.frozen || { done: [], running: [] }
   const frozenStillEnding = []
+  const frozenCleaning = [] // washing-up of the past and the present: not in the graph, see replayFrozenTools
   for (const d of frozen.done || []) {
     const r = rt.get(d.taskId || d.uuid)
-    if (!r) continue
-    r.status = 'done'; r.start = d.start; r.activeEnd = d.end - (r.task.passive || 0); r.end = d.end; r.participant = d.participantId
+    if (!r) { frozenCleaning.push({ ...d, done: true }); continue }
+    // (a done step whose timer still runs is over only when the timer ends: the loop finishes it then)
+    r.start = d.start; r.activeEnd = d.end - (r.task.passive || 0); r.end = d.end; r.participant = d.participantId
+    r.status = r.end > now0 + 1e-9 ? 'placed' : 'done'
     r.frozenItem = d
     if (r.end > now0 + 1e-9) frozenStillEnding.push(r)
     else if (r.task.operation === 'preheat-oven' && r.task.appliance && r.task.appliance.mode) appliances.setMode(r.task.appliance.type, r.task.appliance.mode)
   }
   for (const d of frozen.running || []) {
     const r = rt.get(d.taskId || d.uuid)
-    if (!r) continue
+    if (!r) { frozenCleaning.push(d); continue }
     const p = pById.get(d.participantId)
     r.status = 'placed'; r.start = d.start; r.participant = d.participantId
     r.activeEnd = now0 + Math.max(0, d.remainingActive || 0)
@@ -456,13 +459,31 @@ export function dispatch(graph, session, windows, opts = {}) {
     return !!u.feeds && (succ.get(task.id) || []).some((e) => e.kind !== 'maxlag' && u.feeds.includes(e.to))
   }
 
+  function soilOf(need, task) {
+    return NEVER_SOIL.has(need.type) ? 'none' : (need.soil || task.soil || 'rinse')
+  }
+
+  /** The bindings of a step already done or under way: the instances it really took (`used`: [{ type, instanceId }]). */
+  function recordedBindings(r, used) {
+    const keys = predKeys(r)
+    const bindings = []
+    for (const need of r.task.tools || []) {
+      for (const u of used) {
+        const instance = u.type === need.type ? tools.all(need.type).find((i) => i.id === u.instanceId) : null
+        if (!instance || bindings.some((b) => b.instance === instance)) continue
+        bindings.push({ instance, type: need.type, mode: need.mode || 'active', soil: soilOf(need, r.task), reserved: need.mode === 'reserved', inherited: !!instance.binding && keys.has(instance.binding) })
+      }
+    }
+    return bindings
+  }
+
   function requiredToolBindings(r, t) {
     // Returns { ok, bindings: [{instance, type, mode, soil, reserved}], missingType, needsCleaning, waitUntil }
     const task = r.task
     const bindings = []
     const keys = predKeys(r)
     for (const need of task.tools || []) {
-      const soil = NEVER_SOIL.has(need.type) ? 'none' : (need.soil || task.soil || 'rinse')
+      const soil = soilOf(need, task)
       const reserved = need.mode === 'reserved'
       // 1. every instance that physically holds one of our inputs (reserved containers, carriers) comes with the input
       let holding = tools.all(need.type).filter((i) => i.binding && keys.has(i.binding) && !bindings.some((b) => b.instance === i))
@@ -647,10 +668,9 @@ export function dispatch(graph, session, windows, opts = {}) {
     return hits.reduce((a, b) => (b.start < a.start ? b : a))
   }
 
-  function makeCleaningTask(instance, needingTask, t) {
+  function makeCleaningTask(instance, needingTask, t, id = `clean:${instance.id}:${++seq}`) {
     const level = instance.state === 'wash' ? 'wash' : 'rinse'
     const active = cleanSeconds[level]
-    const id = `clean:${instance.id}:${++seq}`
     const task = {
       id, dishId: needingTask ? needingTask.dishId : null, recipeTaskId: null, operation: 'clean',
       title: `Wash ${instance.type}`, instructions: `${level === 'wash' ? 'Wash' : 'Rinse'} the ${instance.type} (${instance.id})${needingTask ? ` so it is ready for ${needingTask.title.toLowerCase()}` : ''}`,
@@ -777,34 +797,18 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
   }
 
-  function place(r, p, t, { units = null, chunkIndex = null, chunkOf = null, fixed = false } = {}) {
+  /**
+   * Take the tool instances of a step that runs from `start` (hands-on until `activeEnd`, over at `end`): the chosen
+   * `bindings`, and the containers its inputs are in. Returns the item's tool list. Used when a step is placed and when
+   * the steps already done or under way are replayed for a re-plan.
+   */
+  function bindTools(r, bindings, start, activeEnd, end) {
     const task = r.task
-    const setup = fixed ? 0 : switchSeconds(p.lastContext, contextOf(task), policy.switchMatrix)
-    const s = fixed ? t : t + setup
-    const unitsHere = units ?? task.units
-    let active = task.active || 0
-    if (units !== null && task.units > 0 && task.timeModel === 'per-unit') active = (task.perUnit || 0) * units
-    else if (units !== null && task.units > 0) active = active * (units / task.units)
-    const a = active / p.speed
-    let activeEnd = s + a
-    let end = activeEnd + (task.passive || 0)
-    // stream finish-to-finish lag
-    for (const e of pred.get(r.id) || []) {
-      if (e.kind === 'stream') {
-        const pr = rt.get(e.from)
-        if (pr && pr.end !== null) {
-          const minEnd = streamEndAt(e, pr)
-          if (activeEnd < minEnd) { activeEnd = minEnd; end = activeEnd + (task.passive || 0) }
-        }
-      }
-    }
-    // resources
-    const bind = requiredToolBindings(r, t)
     const toolRefs = []
     const firstOut = task.outputs && task.outputs[0] ? task.outputs[0].id : null
     const myKey = firstOut ? bindKey(task, firstOut) : carrierKey(task, 'x')
     const returns = new Set(task.returnsTools || [])
-    for (const b of bind.bindings || []) {
+    for (const b of bindings || []) {
       const inst = b.instance
       const isCarrier = carrierTypes.has(b.type)
       let binding = null
@@ -847,9 +851,34 @@ export function dispatch(graph, session, windows, opts = {}) {
         r.boundTools.push({ instance: inst, soil: 'none', binding: myKey, reserved: true, type: inst.type, carried: true })
         toolRefs.push({ type: inst.type, instanceId: inst.id })
       } else {
-        tools.release(inst, s, inst.state === 'clean' ? 'rinse' : 'none', { unbind: true })
+        tools.release(inst, start, inst.state === 'clean' ? 'rinse' : 'none', { unbind: true })
       }
     }
+    return toolRefs
+  }
+
+  function place(r, p, t, { units = null, chunkIndex = null, chunkOf = null, fixed = false } = {}) {
+    const task = r.task
+    const setup = fixed ? 0 : switchSeconds(p.lastContext, contextOf(task), policy.switchMatrix)
+    const s = fixed ? t : t + setup
+    const unitsHere = units ?? task.units
+    let active = task.active || 0
+    if (units !== null && task.units > 0 && task.timeModel === 'per-unit') active = (task.perUnit || 0) * units
+    else if (units !== null && task.units > 0) active = active * (units / task.units)
+    const a = active / p.speed
+    let activeEnd = s + a
+    let end = activeEnd + (task.passive || 0)
+    // stream finish-to-finish lag
+    for (const e of pred.get(r.id) || []) {
+      if (e.kind === 'stream') {
+        const pr = rt.get(e.from)
+        if (pr && pr.end !== null) {
+          const minEnd = streamEndAt(e, pr)
+          if (activeEnd < minEnd) { activeEnd = minEnd; end = activeEnd + (task.passive || 0) }
+        }
+      }
+    }
+    const toolRefs = bindTools(r, requiredToolBindings(r, t).bindings, s, activeEnd, end)
     const an = applianceNeed(task)
     if (an) {
       const held = heldForUs(r, an)
@@ -911,8 +940,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     return r._siblings
   }
 
-  function finish(r, t) {
-    // release resources at the task's end (called when the clock passes r.end)
+  /** Release a step's tools at its end; a container stays with the result while a later step needs it. */
+  function releaseTools(r) {
     const task = r.task
     const returns = new Set(task.returnsTools || [])
     const hasSuccessors = (succ.get(r.id) || []).some((e) => { const s = rt.get(e.to); return s && s.task.kind !== 'sink' })
@@ -932,6 +961,11 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
       tools.release(inst, b.reserved ? r.end : r.activeEnd, b.soil, { unbind: true })
     }
+  }
+
+  function finish(r, t) {
+    // release resources at the task's end (called when the clock passes r.end)
+    releaseTools(r)
     if (r.setsMode) appliances.setMode(r.setsMode.type, r.setsMode.mode)
     if (r.isCleaning && r.cleans) tools.markCleaned(r.cleans, r.activeEnd)
     r.status = 'done'
@@ -947,11 +981,53 @@ export function dispatch(graph, session, windows, opts = {}) {
   function releaseDueTasks(t) {
     for (const r of rt.values()) {
       if (r.status === 'placed' && r.end <= t + 1e-9) finish(r, t)
-      else if (r.status === 'placed' && r.activeEnd <= t + 1e-9 && !r.activeReleased) {
-        r.activeReleased = true
-        for (const b of r.boundTools) if (!b.reserved) tools.release(b.instance, r.activeEnd, b.soil, { unbind: true })
-      }
+      else if (r.status === 'placed' && r.activeEnd <= t + 1e-9 && !r.activeReleased) releaseActive(r)
     }
+  }
+  /** The hands-on part is over: the tools that do not stay with the result are free (and dirty). */
+  function releaseActive(r) {
+    r.activeReleased = true
+    for (const b of r.boundTools) if (!b.reserved) tools.release(b.instance, r.activeEnd, b.soil, { unbind: true })
+  }
+
+  /**
+   * Tools of the past and the present (spec §6.2): the steps already done or under way are replayed in the order they
+   * happened, with the instances they really took (`tools` of the frozen entries; chosen afresh when a caller gives
+   * none), through the same rules as a planned step. The re-plan then starts from the kitchen as it is: which bowl
+   * holds what, what is dirty, what is being washed.
+   */
+  function replayFrozenTools() {
+    const steps = [...rt.values()].filter((r) => r.frozenItem)
+    const real = new Map(steps.map((r) => [r, r.status]))
+    for (const r of steps) r.status = 'pending' // as it was when the steps before it took their tools
+    const events = [] // releases before takes at the same moment, except a step's own
+    for (const r of steps) {
+      events.push({ at: r.start, order: 2, run: () => {
+        r.status = real.get(r)
+        const used = r.frozenItem.tools
+        bindTools(r, used ? recordedBindings(r, used) : requiredToolBindings(r, r.start).bindings, r.start, r.activeEnd, r.end)
+      } })
+      if (r.activeEnd <= now0 + 1e-9) events.push({ at: r.activeEnd, order: r.activeEnd > r.start ? 0 : 3, run: () => releaseActive(r) })
+      if (r.end <= now0 + 1e-9) events.push({ at: r.end, order: r.end > r.start ? 1 : 4, run: () => releaseTools(r) })
+    }
+    for (const d of frozenCleaning) {
+      const m = /^clean:(.+):(\d+)$/.exec(d.taskId || d.uuid || '')
+      if (!m) continue
+      seq = Math.max(seq, Number(m[2])) // new washing-up never takes the id of one that happened
+      const inst = tools.all(m[1].split('#')[0]).find((i) => i.id === m[1])
+      if (!inst) continue
+      if (d.done) { events.push({ at: d.end, order: 1, run: () => tools.markCleaned(inst, d.end) }); continue }
+      events.push({ at: d.start, order: 2, run: () => {
+        // somebody is washing it: they are busy and it is not free until they are done
+        const r = makeCleaningTask(inst, null, d.start, m[0])
+        const p = pById.get(d.participantId)
+        r.status = 'placed'; r.start = d.start; r.activeEnd = r.end = now0 + Math.max(0, d.remainingActive || 0); r.participant = d.participantId
+        tools.acquire(inst, { until: r.end })
+        if (p) { p.freeAt = Math.max(p.freeAt, r.activeEnd); p.lastContext = contextOf(r.task) }
+      } })
+    }
+    events.sort((a, b) => a.at - b.at || a.order - b.order)
+    for (const e of events) e.run()
   }
 
   /**
@@ -977,6 +1053,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     return out
   }
 
+  replayFrozenTools()
   // frozen tasks whose passive phase is still running need their completion appointment (take-out) pinned
   for (const r of frozenStillEnding) if (r.task.passive > 0) placeAppointment(r)
 
