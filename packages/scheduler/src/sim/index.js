@@ -195,6 +195,20 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         if (hasItem(uuid)) apply({ type: 'taskDone', at: now, participantId: pid, uuid })
       }
     }
+    // One cook per work place at a time (the planner's rule, planner/dispatch.js stationNeed): someone who would be one
+    // too many at the counter or the oven door waits for a place to free, a timed take-out included; trips that only
+    // drop things off do not wait.
+    const placesOf = new Map(((state.session?.inventory ?? session.inventory ?? defaultInventory()).stations ?? []).map((x) => [x.type, Math.max(1, Number(x.count) || 1)]))
+    const workPlace = (it) => {
+      const task = state.graph?.tasks?.[it.taskId]
+      if (!task || task.gather || task.setUp || task.putBack) return null
+      const st = it.context?.station
+      return st && placesOf.has(st) ? st : null
+    }
+    const busyAt = (st, except) => [...sims].filter(([id, x]) => id !== except && x.current && x.current.place === st).length
+    // and one cook per tool: a step waits while someone else works with a tool it takes (the scale, a knife)
+    const streamPairs = new Set([...streams].flatMap(([to, m]) => [...m.keys()].map((from) => `${from}>${to}`)))
+    const toolInUse = (it, except) => [...sims].some(([id, x]) => id !== except && x.current && x.current.item && !sharedByDesign(x.current.item, it, streamPairs) && (x.current.tools || []).some((t) => (it.tools || []).some((u) => u.instanceId === t.instanceId)))
     // 2. interrupts: ask again after every handled one, since its events may have re-planned (moved, replaced or
     // dropped the other due items, or changed who is free to take them)
     const handled = new Set()
@@ -216,30 +230,19 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         // the holder keeps their item; the target takes the appointment. The pause above may have re-planned:
         // only act on the appointment while the plan still has it.
         if (!hasItem(due.item.uuid)) continue
+        const place = workPlace(due.item)
+        if (place && busyAt(place, target.participantId) >= placesOf.get(place)) continue // next tick
         apply({ type: 'appointmentAcknowledged', at: now, participantId: target.participantId, uuid: due.item.uuid })
         if (!hasItem(due.item.uuid)) continue
         // the interrupt comes a lead time ahead: they walk up now and start when the timer has ended
         const startsAt = Math.max(now, due.opensAt)
         if (startsAt <= now) apply({ type: 'taskStarted', at: now, participantId: target.participantId, uuid: due.item.uuid })
         const dur = Math.max(5000, (due.item.end - due.item.start))
-        s.current = { uuid: due.item.uuid, title: due.item.title, startsAt: startsAt > now ? startsAt : null, finishAt: startsAt + dur, tools: due.item.tools || [], item: due.item, unitsDone: () => null }
+        s.current = { uuid: due.item.uuid, title: due.item.title, startsAt: startsAt > now ? startsAt : null, finishAt: startsAt + dur, place, tools: due.item.tools || [], item: due.item, unitsDone: () => null }
         say(now, `${nameOf(target.participantId)} handles appointment: ${due.item.title}`)
       }
     }
-    // 3. starts (re-read the lane after every event: an apply() may have re-planned). One cook per work place at a
-    // time (the planner's rule, planner/dispatch.js stationNeed): someone who would be one too many at the counter
-    // waits for a place to free; trips that only drop things off and timed take-outs do not wait.
-    const placesOf = new Map(((state.session?.inventory ?? session.inventory ?? defaultInventory()).stations ?? []).map((x) => [x.type, Math.max(1, Number(x.count) || 1)]))
-    const workPlace = (it) => {
-      const task = state.graph?.tasks?.[it.taskId]
-      if (!task || task.gather || task.setUp || task.putBack || it.kind === 'appointment') return null
-      const st = it.context?.station
-      return st && placesOf.has(st) ? st : null
-    }
-    const busyAt = (st, except) => [...sims].filter(([id, x]) => id !== except && x.current && x.current.place === st).length
-    // and one cook per tool: a step waits while someone else works with a tool it takes (the scale, a knife)
-    const streamPairs = new Set([...streams].flatMap(([to, m]) => [...m.keys()].map((from) => `${from}>${to}`)))
-    const toolInUse = (it, except) => [...sims].some(([id, x]) => id !== except && x.current && x.current.item && !sharedByDesign(x.current.item, it, streamPairs) && (x.current.tools || []).some((t) => (it.tools || []).some((u) => u.instanceId === t.instanceId)))
+    // 3. starts (re-read the lane after every event: an apply() may have re-planned)
     for (const laneId of state.plan.lanes.map((l) => l.participantId)) {
       const lane = state.plan.lanes.find((l) => l.participantId === laneId)
       if (!lane) continue

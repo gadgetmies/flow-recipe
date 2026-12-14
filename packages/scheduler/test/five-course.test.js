@@ -136,7 +136,8 @@ test('the whole menu plans for three cooks, every course on time', () => {
 //   INVARIANT lane Bea: 'coq-au-vin:soften-onions' and 'scallops-beurre-blanc:build-reduction' overlap;
 //             lane Bea: 'coq-au-vin:lift-out-chicken' and 'coq-au-vin:fry-mushrooms@check…' overlap
 // (an appointment pinned to the end of a passive phase lands on a cook who is already busy).
-test('the whole menu plans for three cooks with mise en place', { todo: 'INVARIANT: an appointment overlaps other work in one lane' }, () => {
+// (was a todo: a timed follow-up that missed its booked time was placed on top of its holder's other work)
+test('the whole menu plans for three cooks with mise en place', () => {
   const res = run(MENU, { cooks: 3, mise: true })
   for (const d of res.plan.dishes) assert.equal(d.late, 0, `${d.title} is late`)
   assert.deepEqual(broken(res), [])

@@ -727,6 +727,7 @@ check('DIAG_OTHER', (x, out) => {
 check('BLOCKED_FREE', (x, out) => {
   for (const b of x.items) {
     if (b.kind !== 'blocked' || b.waitedFor?.resource !== 'tool' || x.E(b) - x.S(b) < 30000) continue
+    if (/^Waiting for a clean /.test(b.instructions || '')) continue // the tool is there but dirty: a wait for the washing-up
     const type = b.waitedFor.type
     const count = x.inv.get(type)?.count ?? 1
     const busy = new Set()

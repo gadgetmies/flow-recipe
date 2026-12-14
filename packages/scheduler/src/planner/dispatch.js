@@ -1146,7 +1146,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       // waited for somebody to be free.
       r.waited = r.waitedFor
       r.waitedFor = null
-      const waitFor = (type, resource) => { r.waitedFor = { type, resource, since: r.waited && r.waited.type === type ? r.waited.since : t } }
+      const waitFor = (type, resource) => { r.waitedFor = { type, resource, since: r.waited && r.waited.type === type ? r.waited.since : t, beingCleaned: resource === 'tool' && tools.all(type).some((i) => i.cleaningScheduled) } }
       if (task.kind === 'sink') {
         // served when its last steps are over, which in a re-plan after the meal was before now
         const earliest = task.serveWindow ? (task.serveWindow.earliest - session.t0) / 1000 : r.inputsAt
@@ -1173,6 +1173,13 @@ export function dispatch(graph, session, windows, opts = {}) {
         const bind = requiredToolBindings(r, t)
         if (!bind.ok && bind.needsCleaning) { makeCleaningTask(bind.needsCleaning, task, t); continue }
         if (!bind.ok) { waitFor(bind.missingType, 'tool'); continue }
+        // at its booked time the holder's lane is kept free for it; a follow-up that missed that time (it waited for
+        // a tool) goes when its holder is free again, never on top of their other work
+        if (t > r.fixedStart + 1e-9) {
+          const other = laneBlockOverlap(p, t, t + (task.active || 0) / p.speed, { soft: task.preemptible === 'anywhere' })
+          const freeAt = Math.max(p.freeAt, other && other.uuid !== r.id ? other.end : -INF)
+          if (freeAt > t + 1e-9) { waitingTimes.push(freeAt); continue }
+        }
         place(r, p, Math.max(t, r.fixedStart), { fixed: true })
         placedAny = true
         continue
@@ -1427,7 +1434,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         // the wait ends when the step is given out; walking over and setting up after that is not waiting
         const gapEnd = r.item.start - (r.item.setupSeconds || 0)
         if (gapEnd - gapStart >= 60) {
-          items.push(itemFor({ uuid: `${r.id}@blocked`, taskId: r.id, kind: 'blocked', participantId: p.id, start: gapStart, end: gapEnd, title: `Waiting for ${waited.type}`, instructions: `Waiting for a free ${waited.type} before: ${r.task.title}`, task: r.task, waitedFor: { type: waited.type, resource: waited.resource || 'tool' } }))
+          items.push(itemFor({ uuid: `${r.id}@blocked`, taskId: r.id, kind: 'blocked', participantId: p.id, start: gapStart, end: gapEnd, title: `Waiting for ${waited.type}`, instructions: `Waiting for a ${waited.beingCleaned ? 'clean' : 'free'} ${waited.type} before: ${r.task.title}`, task: r.task, waitedFor: { type: waited.type, resource: waited.resource || 'tool' } }))
         }
       }
     }
