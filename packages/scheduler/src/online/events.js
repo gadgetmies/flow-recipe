@@ -139,6 +139,11 @@ function onTaskStarted(state, event, threshold) {
     return out
   }
   plan = updateItem(plan, orig.uuid, patch)
+  // whoever starts the step that follows a timer has seen that the time is up: its "time is up" item is done with
+  for (const dep of orig.dependencies || []) {
+    const note = findItem(plan, `${dep}@done`)
+    if (note && note.item.uuid === `${dep}@done` && note.item.status === 'planned') plan = updateItem(plan, note.item.uuid, (it) => ({ ...it, status: 'done', start: event.at, end: event.at, actualStart: event.at, actualEnd: event.at, acknowledgedAt: event.at, acknowledgedBy: pid, plannedStart: it.plannedStart ?? it.start, plannedEnd: it.plannedEnd ?? it.end }))
+  }
   const beforeShift = plan
   plan = shiftLinkedAppointment(plan, orig, delta)
   if (moved) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started by ${pid} instead of ${orig.participantId}`)

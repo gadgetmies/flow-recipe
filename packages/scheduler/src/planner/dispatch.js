@@ -518,7 +518,7 @@ export function dispatch(graph, session, windows, opts = {}) {
           }
         } else {
           const busy = holding.find((i) => i.busyUntil > t + 1e-9)
-          if (busy) return { ok: false, bindings: [], missingType: need.type, needsCleaning: null, waitUntil: busy.busyUntil }
+          if (busy) return { ok: false, bindings: [], missingType: need.type, needsCleaning: null, waitUntil: busy.busyUntil, own: true }
         }
         for (const i of holding) bindings.push({ instance: i, type: need.type, mode: need.mode || 'active', soil, reserved: true, inherited: true })
         continue
@@ -1249,7 +1249,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       // waited for somebody to be free.
       r.waited = r.waitedFor
       r.waitedFor = null
-      const waitFor = (type, resource) => { r.waitedFor = { type, resource, since: r.waited && r.waited.type === type ? r.waited.since : t, beingCleaned: resource === 'tool' && tools.all(type).some((i) => i.cleaningScheduled) } }
+      // (`own`: the very container its input is in, in another step's hands; no other one will do)
+      const waitFor = (type, resource, own = false) => { r.waitedFor = { type, resource, own, since: r.waited && r.waited.type === type ? r.waited.since : t, beingCleaned: !own && resource === 'tool' && tools.all(type).some((i) => i.cleaningScheduled) } }
       if (task.kind === 'sink') {
         // served when its last steps are over, which in a re-plan after the meal was before now
         const earliest = task.serveWindow ? (task.serveWindow.earliest - session.t0) / 1000 : r.inputsAt
@@ -1308,12 +1309,12 @@ export function dispatch(graph, session, windows, opts = {}) {
       const bind = requiredToolBindings(r, t)
       if (!bind.ok) {
         if (bind.needsCleaning && policy.cleaning !== 'never') { makeCleaningTask(bind.needsCleaning, task, t); placedAny = true }
-        waitFor(bind.missingType, 'tool')
+        waitFor(bind.missingType, 'tool', !!bind.own)
         if (Number.isFinite(bind.waitUntil)) waitingTimes.push(bind.waitUntil)
         continue
       }
       const held = inputContainerBusy(r, t)
-      if (held) { waitFor(held.type, 'tool'); waitingTimes.push(held.busyUntil); continue }
+      if (held) { waitFor(held.type, 'tool', true); waitingTimes.push(held.busyUntil); continue }
       // candidates
       refreshExpected()
       let cands = []
@@ -1551,7 +1552,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         // the wait ends when the step is given out; walking over and setting up after that is not waiting
         const gapEnd = r.item.start - (r.item.setupSeconds || 0)
         if (gapEnd - gapStart >= 60) {
-          items.push(itemFor({ uuid: `${r.id}@blocked`, taskId: r.id, kind: 'blocked', participantId: p.id, start: gapStart, end: gapEnd, title: `Waiting for ${waited.type}`, instructions: `Waiting for a ${waited.beingCleaned ? 'clean' : 'free'} ${waited.type} before: ${r.task.title}`, task: r.task, waitedFor: { type: waited.type, resource: waited.resource || 'tool' } }))
+          items.push(itemFor({ uuid: `${r.id}@blocked`, taskId: r.id, kind: 'blocked', participantId: p.id, start: gapStart, end: gapEnd, title: `Waiting for ${waited.type}`, instructions: waited.own ? `Waiting for the ${waited.type} it is taken from, which is in use, before: ${r.task.title}` : `Waiting for a ${waited.beingCleaned ? 'clean' : 'free'} ${waited.type} before: ${r.task.title}`, task: r.task, waitedFor: { type: waited.type, resource: waited.resource || 'tool', ...(waited.own ? { own: true } : {}) } }))
         }
       }
     }

@@ -14,8 +14,10 @@ export function checkPlan(plan, graph, { minPassive = 180 } = {}) {
   for (const lane of plan.lanes) {
     const list = lane.items.filter((it) => it.kind !== 'idle' && it.kind !== 'blocked').slice().sort((a, b) => a.start - b.start)
     byLane.set(lane.participantId, list)
-    for (let i = 1; i < list.length; i++) {
-      const a = list[i - 1], b = list[i]
+    // (an item of no length is a note in the lane, e.g. a timer seen to by starting the next step: it overlaps nothing)
+    const spans = list.filter((it) => it.end > it.start)
+    for (let i = 1; i < spans.length; i++) {
+      const a = spans[i - 1], b = spans[i]
       if (b.start < a.end - 1 && !((a.kind === 'check' && b.preemptible === 'anywhere') || (b.kind === 'check' && a.preemptible === 'anywhere'))) errors.push(`lane ${lane.participantId}: '${a.uuid}' and '${b.uuid}' overlap`)
     }
     for (const it of list) {
