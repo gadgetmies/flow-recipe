@@ -292,7 +292,9 @@ test('food is picked up where it was made, with what holds it; check-ins make no
   const cook = scene.cooks.find((c) => c.id === drain.participantId)
   const before = cook.segments.filter((g) => g.itemUuid === drain.uuid && g.t1 <= drain.end)
   assert.ok(before.some((g) => g.carry && g.carry.some((m) => m.name === 'cooked leeks')))
-  const pot = Object.keys(scene.tools).find((id) => scene.tools[id].track.some((e) => e.state === 'carried' && e.cook === cook.id && e.t >= drain.start - 120_000 && e.t <= drain.start) && /^pot#/.test(id))
+  // (the walk to fetch the colander and then the pot may run a few seconds past the planned start when the cook comes
+  // straight from somewhere else instead of waiting beside the pot)
+  const pot = Object.keys(scene.tools).find((id) => scene.tools[id].track.some((e) => e.state === 'carried' && e.cook === cook.id && e.t >= drain.start - 120_000 && e.t <= drain.start + 15_000) && /^pot#/.test(id))
   assert.ok(pot, 'a pot is carried to the drain')
   const sink = scene.layout.fixtures.find((f) => f.kind === 'sink').id
   assert.ok(scene.tools[pot].track.some((e) => e.at === sink && e.t >= drain.start - 60_000 && e.t <= drain.end))
