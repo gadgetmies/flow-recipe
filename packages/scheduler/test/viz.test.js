@@ -262,3 +262,20 @@ test('stagesAt shows a stage while a cook works on it, heads to it, or a dish ti
   assert.deepEqual(at(500_000), ['cooking:+timer'])
   assert.deepEqual(at(2_000_000), [])
 })
+
+test('an idle cook steps aside to their own spot and walks back in time; short gaps keep them in place', () => {
+  const scene = buildScene({ plan: tinyPlan(), participants: [{ id: 'a', name: 'Ada' }, { id: 'b', name: 'Bea' }], inventory: defaultInventory() })
+  const ada = scene.cooks.find((c) => c.id === 'a')
+  const home = ada.segments[0].from
+  const asides = ada.segments.filter((s) => s.resting)
+  // the 12 min gap before Serve, and the end of the session; not the 1 min gap between Chop and Boil
+  assert.equal(asides.length, 2)
+  assert.ok(asides.every((s) => s.to.x === home.x && s.to.y === home.y))
+  assert.ok(asides[0].t0 >= min(9) && asides[0].t1 < min(10))
+  const mid = cookAt(ada, min(15))
+  assert.deepEqual([mid.x, mid.y], [home.x, home.y])
+  // back at the hob for Serve
+  const serving = cookAt(ada, min(21) + 30_000)
+  assert.ok(serving.x !== home.x || serving.y !== home.y)
+  assert.ok(!ada.segments.some((s) => s.resting && s.t0 > min(5) && s.t1 < min(6)))
+})

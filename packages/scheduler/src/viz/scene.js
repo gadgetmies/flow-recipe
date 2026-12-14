@@ -16,6 +16,9 @@ import { baseTaskId, distance, fixturesFor, kitchenLayout, kitchenNeeds, KEPT_TO
 
 export const WALK_SECONDS_PER_TILE = 0.8
 export const LEG_OVERHEAD_SECONDS = 1
+// idle long enough to step aside: at least this long, and long enough to stay a while between the walks there and back
+const REST_MIN_MS = 120_000
+const REST_STAY_MS = 30_000
 export const FETCH_SECONDS = 3
 export const COOK_COLOURS = ['#e4572e', '#2e86ab', '#7a9e1f', '#a14ebf', '#f0a202', '#1b998b']
 
@@ -54,7 +57,20 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
   const nameOf = (id) => (participants.find((p) => p.id === id) || {}).name || id
   const door = (i) => ({ x: layout.width / 2 - (cookIds.length - 1) / 2 + i, y: layout.depth - 0.6 })
   const cooks = cookIds.map((id, i) => ({ id, name: nameOf(id), speed: (participants.find((p) => p.id === id) || {}).speed || 1, color: COOK_COLOURS[i % COOK_COLOURS.length], segments: [] }))
-  const cookState = new Map(cooks.map((c, i) => [c.id, { cook: c, pos: door(i), fixtureId: null, spotKey: null, free: start, lastSpot: {} }]))
+  const cookState = new Map(cooks.map((c, i) => [c.id, { cook: c, pos: door(i), rest: door(i), fixtureId: null, spotKey: null, free: start, lastSpot: {} }]))
+  // A cook with nothing to do for a while steps away from the counters to their own spot by the door (where they
+  // started) instead of standing at the last station, and walks back in time for the next step. Short gaps, and
+  // waiting for a turn at a storage place, keep them where they are.
+  const stepAside = (cs, until, label) => {
+    const there = legSeconds(cs.pos, cs.rest) * 1000
+    if (there <= 0 || until - cs.free < Math.max(REST_MIN_MS, 2 * there + REST_STAY_MS)) return false
+    cs.cook.segments.push({ t0: cs.free, t1: cs.free + there, type: 'walk', from: cs.pos, to: cs.rest, fixtureId: null, label, resting: true, holding: [] })
+    cs.free += there
+    cs.pos = cs.rest
+    cs.fixtureId = null
+    cs.spotKey = null
+    return true
+  }
 
   // ---- tools ----
   const tools = {} // instanceId → { type, track: [{ t, at, state, cook? }] }
@@ -186,6 +202,12 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       segs.push({ t0: from, t1: Math.max(from, it.end), type: 'wait', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label, itemUuid: it.uuid, holding: [], ...(w && w.resource === 'storage' ? { place: w.type } : {}) })
       cs.free = Math.max(from, it.end)
       continue
+    }
+
+    // a long gap before this step: wait at the cook's own spot rather than at the station
+    if (it.start - cs.free >= REST_MIN_MS) {
+      const g = gapLabel(it, cs.free, it.start)
+      if (!g.place) stepAside(cs, it.start, g.type === 'wait' ? g.label : 'free: stepping aside')
     }
 
     const kind = STATION_TO_FIXTURE[(it.context && it.context.station) || 'counter'] || 'counter'
@@ -361,6 +383,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       const first = segs.length ? segs[0].t0 : end
       segs.unshift({ t0: start, t1: first, type: 'idle', from: segs.length ? segs[0].from : cs.pos, to: segs.length ? segs[0].from : cs.pos, fixtureId: null, label: 'not started', holding: [] })
     }
+    if (cs.free < end && truncatedAt === null) stepAside(cs, end, 'all done')
     if (cs.free < end) segs.push({ t0: cs.free, t1: end, type: 'done', from: cs.pos, to: cs.pos, fixtureId: cs.fixtureId, label: truncatedAt !== null ? 'stopped' : 'all done', holding: [] })
   }
 
