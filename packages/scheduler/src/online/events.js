@@ -120,6 +120,8 @@ function onTaskStarted(state, event, threshold) {
   const found = eventItem(state, event)
   if (!found) return ignored(state, event)
   const { item: orig } = found
+  // a step that is done cannot be started again (a phone racing a re-plan, a timer acknowledged twice)
+  if (orig.status === 'done') return finish(state, event, state.plan, state.session, state.graph, false, `'${orig.title}' is already done`)
   let plan = state.plan
   const pid = event.participantId || orig.participantId
   const moved = pid !== orig.participantId
@@ -234,6 +236,11 @@ function onAppointmentAcknowledged(state, event) {
   const { item: orig } = found
   const pid = event.participantId || orig.participantId
   let plan = state.plan
+  // the timer of a step with no follow-up item of its own: it is attended to now; the step stays whose it was
+  if (orig.kind !== 'appointment') {
+    plan = orig.timer ? updateItem(plan, orig.uuid, (it) => ({ ...it, timer: { ...it.timer, handledAt: event.at, handledBy: pid } })) : plan
+    return finish(state, event, plan, state.session, state.graph, false, `timer of '${orig.title}' attended to`)
+  }
   const moved = pid !== orig.participantId
   if (moved) plan = moveItem(plan, orig.uuid, pid)
   plan = updateItem(plan, orig.uuid, { acknowledgedAt: event.at, acknowledgedBy: pid, participantId: pid })

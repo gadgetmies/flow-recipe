@@ -228,13 +228,14 @@ export function replan(state, now) {
   // carry the frozen items over (the planner only emits new work)
   const laneById = new Map(next.lanes.map((l) => [l.participantId, l]))
   const nextUuids = new Set(allItems(next).map((it) => it.uuid))
-  const appointmentHolder = new Map(allItems(next).filter((it) => it.kind === 'appointment').map((it) => [it.uuid, it.participantId]))
+  // the timer of a carried step points at the item that follows it in the new plan: the re-plan may have pinned
+  // another follow-up than the plan before it (a stale link made the timer look unattended for ever)
+  const followUpOf = new Map(allItems(next).filter((it) => it.kind === 'appointment').map((it) => [it.appointmentFor || it.taskId, it]))
   for (const it of carried) {
     if (nextUuids.has(it.uuid)) continue
     let item = it
-    if (item.timer && item.timer.appointmentUuid && appointmentHolder.has(item.timer.appointmentUuid)) {
-      item = { ...item, timer: { ...item.timer, holder: appointmentHolder.get(item.timer.appointmentUuid) } }
-    }
+    const followUp = item.timer && (item.kind === 'work' || item.kind === 'resume') ? followUpOf.get(item.taskId) : null
+    if (followUp) item = { ...item, timer: { ...item.timer, appointmentUuid: followUp.uuid, holder: followUp.participantId } }
     let lane = laneById.get(item.participantId)
     if (!lane) { lane = { participantId: item.participantId, items: [], report: { load: 0, expectedLoad: 0, switches: 0, longestLopsidedIdle: 0, timersHeld: 0 } }; next.lanes.push(lane); laneById.set(item.participantId, lane) }
     lane.items.push(item)

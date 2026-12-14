@@ -54,7 +54,9 @@ export function checkPlan(plan, graph, { minPassive = 180 } = {}) {
       if (e.kind !== 'fs' && e.kind !== 'maxlag') continue
       const a = itemByTask.get(e.from), b = itemByTask.get(e.to)
       if (!a || !b) continue
-      if (b.start < a.end - 1000) errors.push(`precedence: '${e.to}' starts before '${e.from}' ends`)
+      // (a timer may be attended to a little before it ends when its step says so: completion.early)
+      const early = (graph.tasks[e.from]?.completion?.early || 0) * 1000
+      if (b.start < a.end - early - 1000) errors.push(`precedence: '${e.to}' starts before '${e.from}' ends`)
     }
   }
   // every critical/timed completion has exactly one appointment item

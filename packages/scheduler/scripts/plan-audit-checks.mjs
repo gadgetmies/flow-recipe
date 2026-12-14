@@ -759,7 +759,8 @@ check('ORDER', (x, out) => {
     if (e.kind !== 'fs') continue
     const a = x.span(e.from), b = x.span(e.to)
     if (!a || !b) continue
-    if (b.start < a.passiveEnd - 5000 && !seen.has(`${e.from}>${e.to}`)) { seen.add(`${e.from}>${e.to}`); out(`${e.to} starts ${clock(b.start)} before ${e.from} ends ${clock(a.passiveEnd)}`, { from: e.from, to: e.to, mise: !x.graph.tasks[e.from]?.dishId }) }
+    const early = (x.graph.tasks[e.from]?.completion?.early || 0) * 1000 // a timer that may be attended to early
+    if (b.start < a.passiveEnd - early - 5000 && !seen.has(`${e.from}>${e.to}`)) { seen.add(`${e.from}>${e.to}`); out(`${e.to} starts ${clock(b.start)} before ${e.from} ends ${clock(a.passiveEnd)}`, { from: e.from, to: e.to, mise: !x.graph.tasks[e.from]?.dishId }) }
   }
 })
 

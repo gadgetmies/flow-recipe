@@ -955,6 +955,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     })
     if (setup > 0) item.setupSeconds = setup
     item.preemptible = task.preemptible || 'never'
+    if (fixed && r.appointmentFor) item.appointmentFor = r.appointmentFor // the timed task this step follows
     // Hand-over at a storage place: nobody marks "done at the drawer", so a step that follows someone else there says
     // to go when they have finished (spec §3.10). `after.until` is when they are expected to leave.
     const after = handOverFor(task, p.id, s, activeEnd - s)

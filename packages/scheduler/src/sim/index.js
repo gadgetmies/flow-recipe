@@ -101,7 +101,8 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     }
     return true
   }
-  const depsDone = (item) => {
+  // `at`: the moment the step would start (a follow-up taken through an interrupt starts when its timer has ended)
+  const depsDone = (item, at = now) => {
     const streamed = streams.get(item.taskId)
     return (item.dependencies || []).every((taskId) => {
       const dep = itemsOf(taskId)
@@ -112,7 +113,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         return dep.some((d) => d.status === 'started' || d.status === 'done') && madeUpTo(taskId, e.units.from + 1)
       }
       // a predecessor with a passive phase is "done" for us only when its passive phase has elapsed
-      return dep.every((d) => d.status === 'done' && (!d.passiveUntil || (d.actualEnd || d.end) + ((d.passiveUntil - d.end) || 0) <= now))
+      return dep.every((d) => d.status === 'done' && (!d.passiveUntil || (d.actualEnd || d.end) + ((d.passiveUntil - d.end) || 0) <= at))
     })
   }
   // a streaming consumer cannot finish before its producers have made the units it needs (plus the lag)
@@ -232,6 +233,8 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         if (!hasItem(due.item.uuid)) continue
         const place = workPlace(due.item)
         if (place && busyAt(place, target.participantId) >= placesOf.get(place)) continue // next tick
+        // a follow-up that also needs something else (the soaked gelatin for the hot glogg) waits for that too
+        if (!depsDone(due.item, Math.max(now, due.opensAt))) continue
         apply({ type: 'appointmentAcknowledged', at: now, participantId: target.participantId, uuid: due.item.uuid })
         if (!hasItem(due.item.uuid)) continue
         // the interrupt comes a lead time ahead: they walk up now and start when the timer has ended
