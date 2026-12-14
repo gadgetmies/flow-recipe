@@ -463,6 +463,8 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     }
   }
 
+  // with mise en place on, measuring belongs to the preparation before cooking
+  const miseOn = Object.values(graphTasks).some((g) => g.operation === 'gather' || g.operation === 'set-up')
   const slimItems = items.map((it) => ({
     uuid: it.uuid,
     participantId: it.participantId,
@@ -494,6 +496,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     estimate: it.plannedStart && it.plannedEnd ? it.plannedEnd - it.plannedStart : it.end - it.start,
     // for the estimate breakdown (estimateParts): the task, planned switching before it, and the plan's own span
     taskId: it.taskId,
+    stage: stageOf(it, graphTasks[baseTaskId(it.taskId)], miseOn),
     ...(it.setupSeconds > 0 ? { setupSeconds: it.setupSeconds } : {}),
     ...(it.plannedStart && it.plannedEnd ? { plannedStart: it.plannedStart, plannedEnd: it.plannedEnd } : {}),
     units: it.units || null,
@@ -526,6 +529,52 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
     truncatedAt,
     reason,
   }
+}
+
+/** The stages of a session, in the order they usually begin (stageOf, stagesAt). */
+export const STAGES = [
+  { id: 'setup', label: 'Station setup', hint: 'getting tools out to the stations' },
+  { id: 'mise', label: 'Mise en place', hint: 'gathering and measuring ingredients' },
+  { id: 'cooking', label: 'Cooking', hint: 'working on the dishes' },
+  { id: 'cleaning', label: 'Cleaning', hint: 'washing and rinsing tools' },
+  { id: 'putaway', label: 'Putting away', hint: 'putting ingredients back' },
+]
+
+/** Which stage an item belongs to: by the operation of its task (generated steps) or its kind. */
+export function stageOf(it, task, miseOn = false) {
+  if (it.kind === 'cleaning' || /^clean:/.test(it.taskId || '')) return 'cleaning'
+  const op = task && task.operation
+  if (op === 'set-up') return 'setup'
+  if (op === 'gather') return 'mise'
+  if (op === 'put-back') return 'putaway'
+  if (op === 'measure' && miseOn) return 'mise'
+  return 'cooking'
+}
+
+/**
+ * The stages in progress at `t`, in STAGES order. A cook is on a stage while doing hands-on work of it, and also while
+ * walking or switching to their next step of it (that step starts within `leadMs`). A dish step whose timer is
+ * running (dough rising, buns in the oven) keeps Cooking in progress even when nobody is at it.
+ * @returns {[{ id, label, hint, cooks: [{ id, name, color, title, heading }], timers: [title] }]}
+ */
+export function stagesAt(scene, t, { leadMs = 120_000 } = {}) {
+  const by = new Map()
+  const entry = (stage) => {
+    if (!by.has(stage)) by.set(stage, { cooks: [], timers: [] })
+    return by.get(stage)
+  }
+  const work = scene.items.filter((x) => x.stage && x.kind !== 'blocked')
+  for (const cook of scene.cooks) {
+    const mine = work.filter((x) => x.participantId === cook.id)
+    const now = mine.find((x) => x.start <= t && t < x.end)
+    const next = now ? null : mine.filter((x) => x.start > t).sort((a, b) => a.start - b.start)[0]
+    const x = now || (next && next.start - t <= leadMs ? next : null)
+    if (x) entry(x.stage).cooks.push({ id: cook.id, name: cook.name, color: cook.color, title: x.title, heading: !now })
+  }
+  for (const x of work) {
+    if (x.stage === 'cooking' && x.passiveUntil && x.end <= t && t < x.passiveUntil && !entry('cooking').timers.includes(x.title)) entry('cooking').timers.push(x.title)
+  }
+  return STAGES.filter((s) => by.has(s.id)).map((s) => ({ ...s, ...by.get(s.id) }))
 }
 
 /**

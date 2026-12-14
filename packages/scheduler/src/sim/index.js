@@ -6,6 +6,7 @@
 
 import { createState, applyEvent, replan, dueInterrupts } from '../online/index.js'
 import { fmt } from './render.js'
+import { defaultInventory } from '../inventory.js'
 
 /** Deterministic PRNG (mulberry32). */
 export function rng(seed) {
@@ -214,7 +215,17 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         say(now, `${nameOf(target.participantId)} handles appointment: ${due.item.title}`)
       }
     }
-    // 3. starts (re-read the lane after every event: an apply() may have re-planned)
+    // 3. starts (re-read the lane after every event: an apply() may have re-planned). One cook per work place at a
+    // time (the planner's rule, planner/dispatch.js stationNeed): someone who would be one too many at the counter
+    // waits for a place to free; trips that only drop things off and timed take-outs do not wait.
+    const placesOf = new Map(((state.session?.inventory ?? session.inventory ?? defaultInventory()).stations ?? []).map((x) => [x.type, Math.max(1, Number(x.count) || 1)]))
+    const workPlace = (it) => {
+      const task = state.graph?.tasks?.[it.taskId]
+      if (!task || task.gather || task.setUp || task.putBack || it.kind === 'appointment') return null
+      const st = it.context?.station
+      return st && placesOf.has(st) ? st : null
+    }
+    const busyAt = (st, except) => [...sims].filter(([id, x]) => id !== except && x.current && x.current.place === st).length
     for (const laneId of state.plan.lanes.map((l) => l.participantId)) {
       const lane = state.plan.lanes.find((l) => l.participantId === laneId)
       if (!lane) continue
@@ -230,6 +241,8 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
       if (next.after) { if (leftPlaceAt(next) > now) continue } else if (next.start > now) continue
       if (!depsDone(next)) continue
       if (next.kind === 'appointment' && next.window && next.window.earliest > now) continue
+      const place = workPlace(next)
+      if (place && busyAt(place, lane.participantId) >= placesOf.get(place)) continue
       if (r() < lateStartProbability) { s.delayUntil = now + (60 + Math.floor(r() * 120)) * 1000; say(now, `${nameOf(lane.participantId)} dawdles before: ${next.title}`); continue }
       const plannedActive = ownActive(next)
       const noise = Math.max(0.4, 1 + speedNoise * gauss(r))
@@ -237,7 +250,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
       apply({ type: 'taskStarted', at: now, participantId: lane.participantId, uuid: next.uuid })
       const units = next.units ? next.units.to - next.units.from + 1 : null
       const startedAt = now
-      s.current = { uuid: next.uuid, taskId: next.taskId, title: next.title, finishAt: now + dur, startedAt, dur, unitsDone: (t) => (units ? Math.min(units, Math.floor(units * (t - startedAt) / dur)) : null) }
+      s.current = { uuid: next.uuid, taskId: next.taskId, place, title: next.title, finishAt: now + dur, startedAt, dur, unitsDone: (t) => (units ? Math.min(units, Math.floor(units * (t - startedAt) / dur)) : null) }
       say(now, `${nameOf(lane.participantId)} starts: ${next.title} (${Math.round(dur / 60000)} min)`)
     }
   }
