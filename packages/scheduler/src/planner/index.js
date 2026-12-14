@@ -39,6 +39,7 @@ function slackSeconds(graph, policy) {
  *     (epoch ms; `end` of a done task = after its passive phase; remainingActive in seconds; `appointments` are due
  *     take-outs of done tasks that stay in the plan outside the planner: their holder's time is blocked)
  *   preferAssignments: { [uuid|taskId]: participantId } the previous plan had within the stability horizon
+ *   searchState: the search state of the plan this one replaces (its `report.search.state`): where the search starts
  */
 export function plan(graph, session, options = {}) {
   // servings served fresh (spec §3.8): when a dish may finish its other batches after the serve, plan both ways of
@@ -119,10 +120,13 @@ function planOne(graph, session, options = {}) {
   const budgetMs = options.budgetMs ?? (mode === 'online' ? policy.replanBudgetMs : policy.searchBudgetMs) ?? 0
   const maxIterations = options.maxIterations ?? (mode === 'online' ? policy.replanIterations : policy.searchIterations) ?? Infinity
   let search = { iterations: 0, improved: false, budgetMs, ms: 0 }
+  let searchState = null
   if (budgetMs > 0 && maxIterations > 0 && cooks.length) {
-    const r = improve(graph, s, win.windows, { dispatchOpts: dispatchOpts0, balances, participantIds, state: initialState(useHints) }, policy, { budgetMs, maxIterations, seed: policy.seed, previousPlan: options.previousPlan, now: 0 })
+    // a re-plan starts from what the search found for the plan it replaces (`searchState`), not from scratch: the
+    // order the cooks are following is the first candidate, and the search only has to mend what the event changed
+    const r = improve(graph, s, win.windows, { dispatchOpts: dispatchOpts0, balances, participantIds, state: options.searchState || initialState(useHints) }, policy, { budgetMs, maxIterations, seed: policy.seed, previousPlan: options.previousPlan, now: 0 })
     search = { iterations: r.iterations, improved: r.objective.total < obj.total - 1e-9, budgetMs }
-    if (search.improved) { d = r.result; obj = r.objective; dispatchOpts = r.opts }
+    if (search.improved) { d = r.result; obj = r.objective; dispatchOpts = r.opts; searchState = r.state }
   }
 
   // ---- Phase G: repair ladder, only when a dish is still late or the critical path does not fit -------------
@@ -211,7 +215,7 @@ function planOne(graph, session, options = {}) {
       makespan: Math.round((endTime - t0) / 1000),
       planningMs: Date.now() - t0wall,
       objective: { total: obj.total, terms: obj.terms, weighted: obj.weighted },
-      search: { ...search, hintsApplied: useHints },
+      search: { ...search, hintsApplied: useHints, ...(searchState ? { state: searchState } : {}) },
       chains: balances.map((b) => ({ chainId: b.chainId, dishId: b.dishId, stream: b.stream, units: b.units, organisation: b.organisation, groups: b.groups, replicas: b.replicas, workforce: b.workforce, cycle: b.cycle, sink: { binding: b.sink.binding, rate: Number.isFinite(b.sink.rate) ? b.sink.rate : null, bufferUnits: Number.isFinite(b.sink.bufferUnits) ? b.sink.bufferUnits : null, bindsChain: b.sink.bindsChain }, perBurst: b.perBurst.map((x) => ({ units: x.units, workforce: x.workforce, organisation: x.organisation, slack: Math.round(x.slack) })) })),
     },
     shoppingList: shoppingList(s),

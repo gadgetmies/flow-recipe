@@ -18,7 +18,9 @@ const SESSIONS = [
     name: 'buns + negroni, 2 cooks',
     dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 2, mise: true, simSeed: 1,
     draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', PUT_BACK_USED: 'N6', STATION_TEXT: 'N15', DURATION: 'N15', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', PING_PONG: 'N18' },
-    sim: { NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9' },
+    // SIM_DIAG: one re-plan forecasts the sheets 11 min apart (hold 10) and a later one mends it; how far apart portions
+    // may finish is part of decision B (N3)
+    sim: { NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', SIM_DIAG: 'N3' },
   },
   {
     name: 'five-course menu, 3 cooks, no mise en place',
