@@ -2,7 +2,7 @@
 
 Plans and simulated runs of `packages/scheduler`, read step by step as a cook and checked mechanically.
 The hunt changed no scheduler code or recipe (branch `claude/sim-issue-hunt`, from `claude/five-course-recipes`,
-`21b6db1`). The fixes are on `claude/sim-issue-fixes`: see "Status after the fixes" first; the rest of this file
+`21b6db1`). The fixes are on `claude/sim-issue-fixes` and `claude/sim-issue-fixes-2`: see the two status sections first; the rest of this file
 is the hunt as it was written.
 
 - Audit script: [`packages/scheduler/scripts/plan-audit.mjs`](../packages/scheduler/scripts/plan-audit.mjs)
@@ -10,7 +10,63 @@ is the hunt as it was written.
 - Tests: `packages/scheduler/test/audit.test.js` (one `todo` per open check and session: 68 at the hunt, 52 now).
 - Sessions × all checks: [`sim-findings-sessions.tsv`](sim-findings-sessions.tsv).
 
-## Status after the fixes
+## Status after the second fix session
+
+Branch `claude/sim-issue-fixes-2` (from `claude/sim-issue-fixes`). Full sweep (291 drafts, 618 runs) at `7b0f507`;
+the two commits after it (N7 containers, N3 hold reports) are measured on single sessions only.
+
+| Headline | Hunt start | After session 1 | Now |
+|---|---|---|---|
+| Runs over 5 min late | 83 | 148 | 29 (default noise: 110 → 3 of 564; the other 26 are the high-noise runs) |
+| Runs with `INVARIANT` or `DEADLOCK` | 353 | 42 | 8 |
+| Runs that never finish | 12 | 4 | 0 |
+| Runs with a wrong tool instance | 330 | 23 | 1 |
+| Drafts: full container washed or reused | 174 | 75 | 79 |
+| Drafts: hot dish older than its hold | 175 | 177 | 178 |
+
+Tests: 316 pass, 0 fail, 45 todo (was 291 pass, 52 todo). The server suite passes (19 of 19); one of its tests
+waits 10 s for a plan that takes about 5 s and can time out on a loaded machine.
+
+**The lateness (N17).** Bisect over session 1's commits, 36 sessions × 6 seeds, runs over 5 min late:
+
+| Commit | Late of 216 | Median of the worst dish (s) |
+|---|---|---|
+| `cc0c0d1` before | 29 | −162 |
+| `b438224` N1 tool replay | 55 | −88 |
+| `aff2daa`, `6179772`, `2328932`, `43d4ac8`, `1e119be`, `9449612`, `c6bc522` | 54 each | −77 to −57 |
+| `8c93a37`, `9bbd108`, `6b02de5`, `fd6b3be`, `53b2779` | 51, 49, 49, 51, 54 | −47 to −101 |
+| now | 0 | −392 |
+
+- The whole jump is N1. Before it every re-plan forgot which tools were dirty or occupied, so runs skipped the
+  washing-up. N1 is correct; the earlier numbers were too good. Waiting for a tool, a place or the oven door, take-outs
+  at the timer's end and `settle` cost nothing measurable.
+- With honest tools, noise alone made 0 of 216 runs late; the simulated late starts made 42 late. Three causes, fixed:
+  a re-plan threw away the draft's search result (it now starts from the previous plan's search state); simulated
+  cooks waited for the planned minute although free (a free cook now goes on; the plan marks the steps it held back
+  on purpose with `notBefore`); the search's cooling followed the wall clock (plans were not deterministic per seed).
+- Worse, and open: with cooks going on, a dish is ready more than 1 min past its hold in 23 of 216 runs (was 12), at
+  most 3.5 min over. Release times allow the hold plus the slack buffer. Belongs to decision B.
+
+**Also fixed in step 1:** two cooks at the one sink in the simulator; a `settle` cycle on a shared pot; a step waiting
+for a "check the pot" or for the "time is up" note of its own timer (three hangs); washing-up that named no tool (a
+tool washed while in use); two cooks taking from one sieve; overdue timer notes stacked on each other; a timer that
+had ended reported as lacking an appointment. The simulated oven-wait limit is back at 300 s for 2 and 3 cooks (now
+110 s and 25 s; the 340 s came from the late starts that never healed).
+
+| Item | Status | What |
+|---|---|---|
+| 1 Lateness | done | above |
+| 2 Decision E, single units (N6) | done | `counted="single"` on the ingredient; trip says how many; no put-back. `PUT_BACK_USED` 83 → 0 by construction (check is exact now) |
+| 2 Decision E, by-products | partly | each output names its container (`in=`): wrong bowl in the birthday cake 12 of 12 runs → 0. What happens to an unused output (store, discard, serve): asked, no answer yet |
+| 3 Decision A rest (N2, N7) | partly | `food` flag in the inventory, glogg in a saucepan: `NO_CONTAINER` gone in the three test sessions (not swept). Not done: the 79 drafts with a washed or reused container, "measuring waits when no container is free", the container check in `checkPlan`, an input's container that goes on with the food (the egg bowl listed on the last sheet into the oven) |
+| 4 Decision D (N11, N9) | not started | only: a timed follow-up now waits for a free work place |
+| 5 Decision B (N3) | partly | every hold that is not kept is reported (`HOLD`). Holds from the last heat step to the serve: tried, taken back (12 tests failed; clashes with the fresh-servings choice, one cook late with buns) |
+| 6 Decision C2 (N5) | not started | |
+| 7 N13–N16, N18, review items | not started | |
+
+Not investigated: the 8 runs that still show `INVARIANT`, the 1 wrong-instance run, the 26 late high-noise runs.
+
+## Status after the first fix session
 
 Branch `claude/sim-issue-fixes` (from this branch, `spec/scheduling-algorithm` merged in). Same sweep as below,
 run again on the fixed code. "Before" is this branch's starting point after the first merge (one cook per work
