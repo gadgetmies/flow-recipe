@@ -104,8 +104,10 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
   // `at`: the moment the step would start (a follow-up taken through an interrupt starts when its timer has ended)
   const depsDone = (item, at = now) => {
     const streamed = streams.get(item.taskId)
-    return (item.dependencies || []).every((taskId) => {
-      const dep = itemsOf(taskId)
+    // ("the dough has risen" follows the timer of its own step)
+    const needs = /@done$/.test(item.uuid) ? [item.taskId] : item.dependencies || []
+    return needs.every((taskId) => {
+      const dep = itemsOf(taskId).filter((d) => d.uuid !== item.uuid)
       if (dep.length === 0) return true
       if (streamed?.has(taskId)) {
         const e = streamed.get(taskId)
@@ -257,9 +259,11 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         .filter((it) => WORK_KINDS.has(it.kind) && it.status !== 'done' && it.status !== 'started')
         .sort((a, b) => a.start - b.start)[0]
       if (!next) continue
-      // a step that follows someone at a storage place goes when they have left it (nobody marks that in the app),
-      // otherwise at its planned start
-      if (next.after) { if (leftPlaceAt(next) > now) continue } else if (next.start > now) continue
+      // A cook who is free goes on to their next step when what it needs is there: nobody waits for the planned minute.
+      // A step the planner held back on purpose waits for its time (`notBefore`: food kept fresh, a busy oven), and so
+      // does a glance at the pot. A step that follows someone at a storage place goes when they have left it (nobody
+      // marks that in the app).
+      if (next.after) { if (leftPlaceAt(next) > now) continue } else if (now < Math.min(next.start, next.kind === 'check' ? next.start : next.notBefore ?? -Infinity)) continue
       if (!depsDone(next)) continue
       if (next.kind === 'appointment' && next.window && next.window.earliest > now) continue
       const place = workPlace(next)

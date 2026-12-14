@@ -31,7 +31,8 @@ function shiftLinkedAppointment(plan, item, deltaMs) {
   if (!deltaMs || !item.timer || !item.timer.appointmentUuid) return plan
   const found = findItem(plan, item.timer.appointmentUuid)
   if (!found || found.item.status !== 'planned') return plan
-  return updateItem(plan, found.item.uuid, (it) => shiftItem(it, deltaMs))
+  // (it is held to its timer: the time it may not start before moves too)
+  return updateItem(plan, found.item.uuid, (it) => ({ ...shiftItem(it, deltaMs), ...(it.notBefore !== undefined ? { notBefore: it.notBefore + deltaMs } : {}) }))
 }
 
 /**

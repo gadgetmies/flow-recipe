@@ -706,7 +706,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     const needW = needingTask ? rt.get(needingTask.id).window : null
     const r = {
       id, task, status: 'pending', start: null, activeEnd: null, end: null, participant: null, chunks: null,
-      fixedStart: null, fixedParticipant: null, waitedFor: null, readySince: t, isCleaning: true, cleans: instance,
+      fixedStart: null, fixedParticipant: null, waitedFor: null, readySince: t, isCleaning: true, cleans: instance, heldUntil: t,
       window: { ES: t, LS: needW && Number.isFinite(needW.LS) ? needW.LS - active : t + 3600, LF: INF, r: -INF, anchored: false, duration: active, slack: INF },
       boundTools: [],
     }
@@ -931,6 +931,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
     }
     const toolRefs = bindTools(r, requiredToolBindings(r, t).bindings, s, activeEnd, end)
+    // washing-up takes the tool it washes: it comes after the step that dirtied it, whoever runs late
+    if (r.isCleaning && r.cleans) { tools.acquire(r.cleans, { until: activeEnd }); r.cleans.cleaningScheduled = true; toolRefs.push({ type: r.cleans.type, instanceId: r.cleans.id }) }
     const an = applianceNeed(task)
     if (an) {
       const held = heldForUs(r, an)
@@ -971,6 +973,11 @@ export function dispatch(graph, session, windows, opts = {}) {
     })
     if (setup > 0) item.setupSeconds = setup
     item.preemptible = task.preemptible || 'never'
+    // Held back on purpose until `notBefore`: by its release time (food kept fresh, a just-in-time trip), by the float
+    // window, by a timer, or by an oven, a place or a tool it waited for. Any other step may start as soon as its cook
+    // is free and its inputs are there: its planned start is an estimate, not an appointment.
+    const held = Math.max(r.heldUntil ?? -INF, fixed || r.waited ? t : -INF)
+    if (Number.isFinite(held)) item.notBefore = Math.min(held, s)
     if (fixed && r.appointmentFor) item.appointmentFor = r.appointmentFor // the timed task this step follows
     // Hand-over at a storage place: nobody marks "done at the drawer", so a step that follows someone else there says
     // to go when they have finished (spec §3.10). `after.until` is when they are expected to leave.
@@ -1136,11 +1143,11 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (r.task.putBack && Number.isFinite(r.task.backWithin) && !Number.isFinite(r.window.LS)) r.window = { ...r.window, LS: pr + r.task.backWithin, LF: pr + r.task.backWithin + r.window.duration }
       if (r.fixedStart !== null) {
         if (r.fixedStart > t + 1e-9) { waitingTimes.push(r.fixedStart); continue }
-      } else if (Number.isFinite(r.window.r) && r.window.r > t + 1e-9 && !tripNeededNow(r, t)) { waitingTimes.push(r.window.r); continue }
+      } else if (Number.isFinite(r.window.r) && r.window.r > t + 1e-9 && !tripNeededNow(r, t)) { r.heldUntil = r.window.r; waitingTimes.push(r.window.r); continue }
       else if (!r.window.anchored && !r.isCleaning && !(policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task) || r.task.putBack)) && Number.isFinite(r.window.LS)) {
         // floating work may not start more than a float window before its latest start (spec §5.3)
         const earliest = r.window.LS - (policy.floatWindowSeconds ?? 3600)
-        if (earliest > t + 1e-9) { waitingTimes.push(earliest); continue }
+        if (earliest > t + 1e-9) { r.heldUntil = earliest; waitingTimes.push(earliest); continue }
       }
       ready.push(r)
     }
@@ -1208,6 +1215,13 @@ export function dispatch(graph, session, windows, opts = {}) {
         place(r, p, Math.max(t, r.fixedStart), { fixed: true })
         placedAny = true
         continue
+      }
+      // washing-up: not while the tool is in a step again (one last used on the same food is taken up dirty), and not
+      // at all when it has been washed meanwhile
+      if (r.isCleaning && r.cleans) {
+        const inst = r.cleans
+        if (inst.state === 'clean') { r.status = 'done'; inst.cleaningScheduled = false; placedAny = true; continue }
+        if (inst.binding !== null || inst.busyUntil > t + 1e-9) { if (inst.busyUntil > t + 1e-9) waitingTimes.push(inst.busyUntil); continue }
       }
       // resources other than people
       const an = applianceNeed(task)
