@@ -204,7 +204,9 @@ export function improve(graph, session, windows, initial, policy, opts = {}) {
     const elapsed = performance.now() - t0
     if (budgetMs <= 0 || elapsed >= budgetMs) break
     iterations++
-    const frac = Math.min(1, elapsed / budgetMs)
+    // cooling follows the move count when there is a cap (the plan then depends on the seed alone, not on how fast the
+    // machine is), else the clock
+    const frac = Number.isFinite(maxIterations) ? Math.min(1, iterations / maxIterations) : Math.min(1, elapsed / budgetMs)
     const T = T0 * Math.pow(0.01, frac)
     const next = neighbour(cur.state, { r, graph, result: cur.result, windows, cooks, balances: base.balances, descendants })
     if (!next) continue
