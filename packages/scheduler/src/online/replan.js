@@ -140,12 +140,16 @@ function pendingAppointments(state, frozen, now) {
   const lookahead = (policy.leadSeconds + policy.reactionSeconds) * 1000
   const pending = allItems(state.plan).filter((it) => it.kind === 'appointment' && it.status === 'planned' && (it.acknowledgedAt || appointmentOpensAt(it) <= now + lookahead))
   const held = []
-  for (const it of pending) {
+  // overdue ones go one after the other, after what their holder is doing now: one cook, one thing at a time
+  const freeAt = new Map()
+  for (const d of frozen.running) freeAt.set(d.participantId, Math.max(freeAt.get(d.participantId) ?? now, now + Math.max(0, d.remainingActive || 0) * 1000))
+  for (const it of pending.slice().sort((a, b) => a.start - b.start || (a.uuid < b.uuid ? -1 : 1))) {
     if (state.graph.tasks[it.uuid]) continue // a take-out task of the graph: the planner places it again
     const done = frozen.done.find((d) => d.taskId === it.taskId)
     if (!done || done.end > now) continue // passive phase still running (or task not done): the planner re-places it
-    const late = Math.max(0, now - it.start)
-    held.push(late > 0 ? { ...it, start: it.start + late, end: it.end + late } : it)
+    const at = Math.max(it.start, freeAt.get(it.participantId) ?? now)
+    freeAt.set(it.participantId, at + (it.end - it.start))
+    held.push(at > it.start ? { ...it, start: at, end: at + (it.end - it.start) } : it)
   }
   return { pending, held }
 }
