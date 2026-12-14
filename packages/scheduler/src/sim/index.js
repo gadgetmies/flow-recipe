@@ -107,7 +107,8 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     // ("the dough has risen" follows the timer of its own step)
     const needs = /@done$/.test(item.uuid) ? [item.taskId] : item.dependencies || []
     return needs.every((taskId) => {
-      const dep = itemsOf(taskId).filter((d) => d.uuid !== item.uuid)
+      // (a glance at the pot is not something the next step waits for)
+      const dep = itemsOf(taskId).filter((d) => d.uuid !== item.uuid && d.kind !== 'check')
       if (dep.length === 0) return true
       if (streamed?.has(taskId)) {
         const e = streamed.get(taskId)

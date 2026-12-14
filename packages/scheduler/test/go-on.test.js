@@ -33,3 +33,11 @@ test('one cook, layer cake: late starts no longer add up to a late cake, and no 
     for (const it of items(run.final)) if (it.notBefore && it.actualStart) assert.ok(it.actualStart >= it.notBefore - 5000, `${it.uuid} started before the time it was held to`)
   }
 })
+
+test('a step does not wait for a glance at the pot that was planned after its timer', () => {
+  // the leeks went into the water early, the last "check on the leeks" then lay 3 s after the timer: the draining
+  // waited for it, and it stood behind the draining in the cook's lane: the run never finished
+  const built = buildSession({ dishes: [['leeks-vinaigrette', '18:00']], cooks: 2, seed: 1, mise: true })
+  const { draft } = planAndSimulate(built)
+  assert.ok(simulateFrom(built, draft, { simSeed: 6 }).simFinished)
+})
