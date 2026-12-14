@@ -23,7 +23,7 @@ const SESSIONS = [
   {
     name: 'five-course menu, 3 cooks, no mise en place',
     dishes: FIVE_COURSE, cooks: 3, mise: false,
-    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', TEXT_TITLE: 'N13', NO_SWITCH_OFF: 'N11', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', CONTAINER: 'N2', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', READY_EARLY: 'N3', HOLD_EXCEEDED: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', CHUNKS: 'N10', TIMER: 'N5', DIAG_FALSE_ALARM: 'N12', DIAG_OTHER: 'N16', BLOCKED_FREE: 'N8' },
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', TEXT_TITLE: 'N13', NO_SWITCH_OFF: 'N11', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', CONTAINER: 'N2', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', READY_EARLY: 'N3', HOLD_EXCEEDED: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', CHUNKS: 'N10', TIMER: 'N5', DIAG_FALSE_ALARM: 'N12', DIAG_OTHER: 'N16' },
   },
 ]
 
@@ -66,6 +66,16 @@ test('buns + negroni, simulated: after the re-plans every step takes the contain
 test('buns + negroni, simulated: no re-plan breaks an invariant or leaves a step unscheduled', () => {
   const found = SESSIONS[1].run().sim
   assert.deepEqual(found.filter((v) => v.check === 'SIM_DIAG' && ['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(v.code)).map((v) => v.detail), [])
+})
+
+// N8: "waiting for a free kitchen scale" was the reason a step once had, shown for a gap in which the cook stood by
+// the microwave; a wait is named after what holds the step back when it is given out, and ends there
+test('buns + negroni, 1 cook: nobody is told to wait for a tool that is free', () => {
+  const built = buildSession({ dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 1, seed: 2, mise: true })
+  const { draft } = planAndSimulate(built)
+  assert.deepEqual(audit({ ...built, plan: draft, phase: 'draft' }).filter((v) => v.check === 'BLOCKED_FREE').map((v) => v.detail), [])
+  const waits = draft.lanes.flatMap((l) => l.items).filter((it) => it.kind === 'blocked')
+  for (const b of waits) assert.ok(b.end - b.start >= 60_000 && b.waitedFor?.type, `${b.uuid} is a real wait`)
 })
 
 test('the audit ran every check without an internal error', () => {

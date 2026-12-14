@@ -922,7 +922,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       // measured from the timer, not from a take-out that follows another one
       window: fixed && r.appointmentFor ? { earliest: rt.get(r.appointmentFor).end - (rt.get(r.appointmentFor).task.completion.early || 0), latest: rt.get(r.appointmentFor).end + (rt.get(r.appointmentFor).task.completion.late || 60) } : null,
       timer: null,
-      setupSeconds: setup, waitedFor: r.waitedFor,
+      setupSeconds: setup, waitedFor: r.waited || null,
     })
     if (setup > 0) item.setupSeconds = setup
     item.preemptible = task.preemptible || 'never'
@@ -1043,7 +1043,7 @@ export function dispatch(graph, session, windows, opts = {}) {
    */
   function containerShortages(stuckRt) {
     const out = []
-    const types = [...new Set(stuckRt.map((r) => r.blockedOn).filter((type) => type && tools.all(type).length))].sort(byId)
+    const types = [...new Set(stuckRt.map((r) => r.waitedFor?.type).filter((type) => type && tools.all(type).length))].sort(byId)
     for (const type of types) {
       const list = tools.all(type)
       if (!list.every((i) => i.binding !== null)) continue
@@ -1051,7 +1051,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         const filler = [...rt.values()].find((x) => x.boundTools.some((b) => b.instance === i && b.binding === i.binding))
         return `${i.id} from ${filler ? filler.id : i.binding}`
       })
-      const waiting = stuckRt.filter((r) => r.blockedOn === type).map((r) => r.id)
+      const waiting = stuckRt.filter((r) => r.waitedFor?.type === type).map((r) => r.id)
       out.push({
         code: 'TOOL_SHORTAGE', tool: type, count: list.length, tasks: waiting,
         message: `Not enough ${type}: the kitchen has ${list.length} and every one holds food that is waiting for a later step (${holders.join('; ')}), while ${waiting.join(', ')} still need${waiting.length === 1 ? 's' : ''} one. Add a ${type}${graph.dishes.length > 1 ? ', or plan fewer dishes at the same time' : ''}.`,
@@ -1119,6 +1119,12 @@ export function dispatch(graph, session, windows, opts = {}) {
     for (const r of ready) {
       const task = r.task
       if (r.status !== 'pending') continue // placed earlier in this round as a filler
+      // What a step waits for is what holds it back in this round. `waited` is the wait that ends if it is placed now:
+      // only that one is shown to the cook ("waiting for a free sieve"), not a tool it once waited for before it
+      // waited for somebody to be free.
+      r.waited = r.waitedFor
+      r.waitedFor = null
+      const waitFor = (type, resource) => { r.waitedFor = { type, resource, since: r.waited && r.waited.type === type ? r.waited.since : t } }
       if (task.kind === 'sink') {
         const earliest = task.serveWindow ? (task.serveWindow.earliest - session.t0) / 1000 : t
         const st = Math.max(t, earliest)
@@ -1143,25 +1149,24 @@ export function dispatch(graph, session, windows, opts = {}) {
         if (!p) continue
         const bind = requiredToolBindings(r, t)
         if (!bind.ok && bind.needsCleaning) { makeCleaningTask(bind.needsCleaning, task, t); continue }
-        if (!bind.ok) { r.waitedFor = { type: bind.missingType, resource: 'tool', since: r.readySince }; r.blockedOn = bind.missingType; continue }
+        if (!bind.ok) { waitFor(bind.missingType, 'tool'); continue }
         place(r, p, Math.max(t, r.fixedStart), { fixed: true })
         placedAny = true
         continue
       }
       // resources other than people
       const an = applianceNeed(task)
-      if (an && !applianceSlotsFor(r, an, t)) { r.waitedFor = r.waitedFor || { type: an.type, resource: 'appliance', since: r.readySince }; r.blockedOn = an.type; waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
+      if (an && !applianceSlotsFor(r, an, t)) { waitFor(an.type, 'appliance'); waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
       const hn = holdingNeed(task)
-      if (hn && !stations.freeSlot(hn, t)) { r.waitedFor = { type: hn, resource: 'holding', since: r.readySince }; r.blockedOn = hn; waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
+      if (hn && !stations.freeSlot(hn, t)) { waitFor(hn, 'holding'); waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
       const sn = stationNeed(task)
-      if (sn && freeStationPlaces(task, t, r) < 1) { r.waitedFor = { type: sn, resource: 'station', since: r.readySince }; r.blockedOn = sn; waitingTimes.push(stationRetryAt(task, t)); continue }
+      if (sn && freeStationPlaces(task, t, r) < 1) { waitFor(sn, 'station'); waitingTimes.push(stationRetryAt(task, t)); continue }
       const pc = task.access ? placeConflict(task, t) : null
-      if (pc) { r.waitedFor = { type: pc.place, resource: 'storage', since: r.readySince }; r.blockedOn = pc.place; waitingTimes.push(pc.retry); continue }
+      if (pc) { waitFor(pc.place, 'storage'); waitingTimes.push(pc.retry); continue }
       const bind = requiredToolBindings(r, t)
       if (!bind.ok) {
         if (bind.needsCleaning && policy.cleaning !== 'never') { makeCleaningTask(bind.needsCleaning, task, t); placedAny = true }
-        r.waitedFor = r.waitedFor || { type: bind.missingType, resource: 'tool', since: r.readySince }
-        r.blockedOn = bind.missingType
+        waitFor(bind.missingType, 'tool')
         if (Number.isFinite(bind.waitUntil)) waitingTimes.push(bind.waitUntil)
         continue
       }
@@ -1369,7 +1374,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       const stuck = stuckRt.map((r) => r.id)
       const why = stuckRt.slice(0, 20).map((r) => {
         const unmet = (pred.get(r.id) || []).map((e) => rt.get(e.from)).filter((p) => p && p.status !== 'done').map((p) => p.id)
-        const on = r.blockedOn || r.waitedFor?.type
+        const on = r.waitedFor?.type
         return `${r.id}: ${unmet.length ? 'waits for ' + unmet.join(', ') : on ? 'no free ' + on : 'ready but unassignable'}`
       })
       diagnostics.push(...containerShortages(stuckRt))
@@ -1388,12 +1393,15 @@ export function dispatch(graph, session, windows, opts = {}) {
   // ---- blocked items --------------------------------------------------------------------------------------
   for (const r of rt.values()) {
     if (r.status === 'done' || r.status === 'placed') {
-      if (r.waitedFor && r.item && r.participant) {
+      const waited = r.item?.waitedFor
+      if (waited && r.participant) {
         const p = pById.get(r.participant)
-        const since = r.waitedFor.since
+        const since = waited.since
         const gapStart = Math.max(since, laneEndBefore(p, r.item.start))
-        if (r.item.start - gapStart >= 60) {
-          items.push(itemFor({ uuid: `${r.id}@blocked`, taskId: r.id, kind: 'blocked', participantId: p.id, start: gapStart, end: r.item.start, title: `Waiting for ${r.waitedFor.type}`, instructions: `Waiting for a free ${r.waitedFor.type} before: ${r.task.title}`, task: r.task, waitedFor: { type: r.waitedFor.type, resource: r.waitedFor.resource || 'tool' } }))
+        // the wait ends when the step is given out; walking over and setting up after that is not waiting
+        const gapEnd = r.item.start - (r.item.setupSeconds || 0)
+        if (gapEnd - gapStart >= 60) {
+          items.push(itemFor({ uuid: `${r.id}@blocked`, taskId: r.id, kind: 'blocked', participantId: p.id, start: gapStart, end: gapEnd, title: `Waiting for ${waited.type}`, instructions: `Waiting for a free ${waited.type} before: ${r.task.title}`, task: r.task, waitedFor: { type: waited.type, resource: waited.resource || 'tool' } }))
         }
       }
     }
