@@ -82,11 +82,8 @@ for (const cooks of [2, 3]) {
     else assert.ok(ins[0] - Math.min(...ins) <= 60_000, 'sheet 1 goes in with the first round')
     assert.ok(Math.max(ins[0], ins[1]) < Math.min(ins[2], ins[3]), 'sheets 1–2 go in before sheets 3–4')
     const w = ovenWait(p, graph).list[0]
-    // (3 cooks: in this run the rolling starts 140 s late and a cook dawdles 85 s before putting sheet 1 in, both after
-    // the preheat has started; the oven staying hot longer after a slip is accepted, so the bound is 90 s wider)
-    // (2 cooks: 340 s in this run since containers stay occupied until they are emptied; the same kind of slip)
-    const tolerance = OVEN_LATE_TOLERANCE + (cooks === 3 ? 90 : cooks === 2 ? 60 : 0)
-    assert.ok(w.wait <= tolerance, `oven waits ${w.wait} s`)
+    // (it was 340 and 390 s here while a late start stayed in the run to its end; a free cook now goes on: 110 and 25 s)
+    assert.ok(w.wait <= OVEN_LATE_TOLERANCE, `oven waits ${w.wait} s`)
     for (const [dish, late] of Object.entries(sim.metrics.lateness)) assert.ok(late <= 300, `${dish} is ${late} s late`)
   })
 }
