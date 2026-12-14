@@ -29,7 +29,16 @@ const parseTools = (str) => {
   }
   return out
 }
-const keyOf = (c) => `${c.recipes.join(',')}|${c.cooks}|${c.mise ? 1 : 0}|${c.seed}|${toolsKey(c.tools)}`
+const keyOf = (c) => `${c.recipes.join(',')}|${c.cooks}|${c.mise ? 1 : 0}|${c.seed}|${toolsKey(c.tools)}|${(c.serve || []).join(',')}`
+// serve times (UTC 'HH:MM' per dish): a preset may set them (the five-course menu serves course by course); the same
+// recipes chosen again keep them, otherwise the simulation's default applies (18:00, then 10 min apart)
+const SERVE_RE = /^\d{1,2}:\d{2}$/
+function serveFor(recipes, prev) {
+  const same = (c) => c && c.serve && c.recipes.join(',') === recipes.join(',')
+  if (same(prev)) return prev.serve
+  const p = data.presets.find((x) => same(x.config))
+  return p ? p.config.serve : undefined
+}
 
 const app = {
   result: null,
@@ -54,7 +63,8 @@ function parseHash() {
   if (!recipes.length) return null
   const cooks = Math.min(4, Math.max(1, Number(h.get('cooks')) || 2))
   const seed = Math.max(1, Math.floor(Number(h.get('seed')) || 1))
-  return { config: { recipes, cooks, mise: h.get('mise') === '1', seed, tools: parseTools(h.get('tools')) }, t: Number(h.get('t')) || 0, speed: Number(h.get('speed')) || null }
+  const serve = (h.get('serve') || '').split(',').filter((x) => SERVE_RE.test(x))
+  return { config: { recipes, cooks, mise: h.get('mise') === '1', seed, tools: parseTools(h.get('tools')), serve: serve.length ? serve : serveFor(recipes) }, t: Number(h.get('t')) || 0, speed: Number(h.get('speed')) || null }
 }
 
 function writeHash(force = false) {
@@ -62,7 +72,7 @@ function writeHash(force = false) {
   if (!force && now - app.lastHash < 1000) return
   app.lastHash = now
   const c = app.result.config
-  const params = new URLSearchParams({ recipes: c.recipes.join(','), cooks: c.cooks, mise: c.mise ? 1 : 0, seed: c.seed, ...(toolsKey(c.tools) ? { tools: toolsKey(c.tools) } : {}), t: Math.round((app.t - app.scene.start) / 1000), speed: app.speed })
+  const params = new URLSearchParams({ recipes: c.recipes.join(','), cooks: c.cooks, mise: c.mise ? 1 : 0, seed: c.seed, ...(toolsKey(c.tools) ? { tools: toolsKey(c.tools) } : {}), ...(c.serve && c.serve.length ? { serve: c.serve.join(',') } : {}), t: Math.round((app.t - app.scene.start) / 1000), speed: app.speed })
   history.replaceState(null, '', `#${params.toString()}`)
 }
 
@@ -141,7 +151,7 @@ function readForm() {
     const n = Math.max(0, Math.min(20, Math.floor(Number(el.value) || 0)))
     if (n !== DEFAULT_COUNT[el.dataset.type]) tools[el.dataset.type] = n
   }
-  return { recipes, cooks, mise: $('mise').checked, seed: Math.max(1, Math.floor(Number($('seed').value) || 1)), tools }
+  return { recipes, cooks, mise: $('mise').checked, seed: Math.max(1, Math.floor(Number($('seed').value) || 1)), tools, serve: serveFor(recipes, app.result && app.result.config) }
 }
 
 function updateToolSummary() {
