@@ -508,10 +508,17 @@ export function createKitchen(container, scene) {
   }
 
   const VERBS = { walk: 'walking', fetch: 'fetching', work: 'working', clean: 'washing up', appointment: 'timer!', wait: 'waiting', idle: 'free', done: 'done' }
+  const hhmm = (t) => { const d = new Date(t); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}` }
   function bubbleHtml(st, it, cook) {
-    const dish = it && it.dishId ? scene.dishes.find((d) => d.id === it.dishId) : null
+    // free, or stepping aside to wait: the item is the step coming up, so no dish tag and no instructions for it
+    const free = st.type === 'idle' || st.resting
+    const dish = !free && it && it.dishId ? scene.dishes.find((d) => d.id === it.dishId) : null
     let text
-    switch (st.type) {
+    let verb = VERBS[st.type] || st.type
+    if (st.resting) {
+      verb = /^waiting/.test(st.label || '') ? 'waiting' : st.label === 'all done' ? 'done' : 'free'
+      text = verb === 'waiting' ? st.label : 'stepping aside'
+    } else switch (st.type) {
       case 'walk':
         text = `→ ${st.label}`
         break
@@ -519,7 +526,7 @@ export function createKitchen(container, scene) {
         text = `⏰ ${st.label.replace(/^Finish: /, '')} is ready`
         break
       case 'idle':
-        text = st.label && st.label !== 'free' ? st.label : ''
+        text = st.label && st.label !== 'free' ? st.label : it && it.start ? `until ${hhmm(it.start)}` : ''
         break
       default:
         text = st.label || ''
@@ -529,7 +536,7 @@ export function createKitchen(container, scene) {
     const mats = (active ? st.uses : st.carry || []).map((m) => materialIcon(m))
     const makes = active && st.makes && st.makes.length ? [`<span class="arrow">→</span>`, ...st.makes.map((m) => materialIcon(m))] : []
     const icons = [...tools, ...mats, ...makes]
-    return `<div class="bh"><b>${esc(cook.name)}</b><span class="verb">${VERBS[st.type] || st.type}</span>${dish ? `<span class="dish">${esc(dish.short)}</span>` : ''}</div>${text ? `<div class="bt">${esc(text)}</div>` : ''}${active && it && it.instructions && it.instructions !== it.title ? `<div class="bx">${esc(it.instructions)}</div>` : ''}${it && it.handover && (st.type === 'wait' || st.type === 'idle' || st.type === 'walk') ? `<div class="bh2">after ${esc(it.handover.map((h) => `${h.cook} at the ${h.label}`).join(', '))}</div>` : ''}${icons.length ? `<div class="bi">${icons.join('')}</div>` : ''}`
+    return `<div class="bh"><b>${esc(cook.name)}</b><span class="verb">${verb}</span>${dish ? `<span class="dish">${esc(dish.short)}</span>` : ''}</div>${text ? `<div class="bt">${esc(text)}</div>` : ''}${active && it && it.instructions && it.instructions !== it.title ? `<div class="bx">${esc(it.instructions)}</div>` : ''}${it && it.handover && !free && (st.type === 'wait' || st.type === 'walk') ? `<div class="bh2">after ${esc(it.handover.map((h) => `${h.cook} at the ${h.label}`).join(', '))}</div>` : ''}${icons.length ? `<div class="bi">${icons.join('')}</div>` : ''}`
   }
 
   return { render, viewBox: vb, dishColour, fixtureById }

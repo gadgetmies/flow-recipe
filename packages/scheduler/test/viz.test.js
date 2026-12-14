@@ -279,3 +279,21 @@ test('an idle cook steps aside to their own spot and walks back in time; short g
   assert.ok(serving.x !== home.x || serving.y !== home.y)
   assert.ok(!ada.segments.some((s) => s.resting && s.t0 > min(5) && s.t1 < min(6)))
 })
+
+test('food is picked up where it was made, with what holds it; check-ins make nothing', () => {
+  const ids = ['gougeres', 'leeks-vinaigrette', 'scallops-beurre-blanc', 'coq-au-vin', 'pommes-puree', 'chocolate-fondant']
+  const recipes = Object.fromEntries(ids.map((id) => [id, read(id)]))
+  const { scene } = runSession({ recipes, operationsXml: read('operations'), DOMParser, config: { recipes: ids, cooks: 3, mise: false, seed: 1, serve: ['18:00', '18:20', '18:45', '19:10', '19:10', '19:35'] } })
+  for (const s of scene.stationItems) assert.ok(s.t1 >= s.t0, s.name)
+  // the simmer's check-ins do not leave copies of the leeks on the hob
+  assert.ok(scene.stationItems.filter((s) => s.name === 'cooked leeks').length <= 1)
+  // whoever drains the leeks takes the pot from the hob to the sink with them
+  const drain = scene.items.find((x) => /drain-leeks/.test(x.taskId))
+  const cook = scene.cooks.find((c) => c.id === drain.participantId)
+  const before = cook.segments.filter((g) => g.itemUuid === drain.uuid && g.t1 <= drain.end)
+  assert.ok(before.some((g) => g.carry && g.carry.some((m) => m.name === 'cooked leeks')))
+  const pot = Object.keys(scene.tools).find((id) => scene.tools[id].track.some((e) => e.state === 'carried' && e.cook === cook.id && e.t >= drain.start - 120_000 && e.t <= drain.start) && /^pot#/.test(id))
+  assert.ok(pot, 'a pot is carried to the drain')
+  const sink = scene.layout.fixtures.find((f) => f.kind === 'sink').id
+  assert.ok(scene.tools[pot].track.some((e) => e.at === sink && e.t >= drain.start - 60_000 && e.t <= drain.end))
+})
