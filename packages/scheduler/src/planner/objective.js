@@ -199,8 +199,9 @@ export function objectiveOf(d, graph, session, policy, opts = {}) {
   }
 
   let violations = 0
-  if (d.runtime) for (const r of d.runtime.values()) if (r.status === 'pending' && !r.isCleaning) violations++
-  else if (d.done === false) violations++
+  if (d.runtime) {
+    for (const r of d.runtime.values()) if (r.status === 'pending' && !r.isCleaning) violations++
+  } else if (d.done === false) violations++
   violations += (d.diagnostics || []).filter((x) => x.code === 'DEADLOCK').length
   violations += opts.extraViolations || 0
 

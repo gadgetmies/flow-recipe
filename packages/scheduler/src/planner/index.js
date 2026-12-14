@@ -159,9 +159,7 @@ function planOne(graph, session, options = {}) {
     if (it.kind === 'work' && it.passiveUntil) {
       const r = d.runtime.get(it.taskId)
       if (r && r.appointment) {
-        const holder = laneById.get(r.appointment.holder)
         it.timer = { title: it.title, durationSeconds: r.task.passive, firesAt: ms(r.end), holder: r.appointment.holder, appointmentUuid: r.appointment.uuid }
-        void holder
       }
     }
   }

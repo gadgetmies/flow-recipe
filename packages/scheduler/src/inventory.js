@@ -22,6 +22,15 @@ export const TOOL_TYPES = [
   { type: 'cooling-rack', count: 2, capacity: { number: 32, unit: 'bun' }, kept: 'bakeware' },
   { type: 'pot', count: 2, capacity: { number: 4, unit: 'l' }, kept: 'pots' },
   { type: 'pan', count: 2, capacity: null, kept: 'pots' },
+  // a heavy lidded casserole for braises, and small saucepans for sauces
+  { type: 'casserole', count: 1, capacity: null, kept: 'pots' },
+  { type: 'saucepan', count: 2, capacity: { number: 2, unit: 'l' }, kept: 'pots' },
+  { type: 'tray', count: 3, capacity: null, kept: 'cupboard' },
+  { type: 'ramekin', count: 6, capacity: null, kept: 'bakeware' },
+  // plates by size: a course that is on the table keeps its plates, so the courses of a menu use different ones
+  { type: 'side-plate', count: 6, capacity: null, kept: 'cupboard' },
+  { type: 'dinner-plate', count: 6, capacity: null, kept: 'cupboard' },
+  { type: 'dessert-plate', count: 6, capacity: null, kept: 'cupboard' },
   { type: 'mixing-glass', count: 1, capacity: { number: 2, unit: 'drink' }, kept: 'glassware' },
   { type: 'rocks-glass', count: 6, capacity: { number: 1, unit: 'drink' }, kept: 'glassware' },
   // hand tools
@@ -43,6 +52,9 @@ export const TOOL_TYPES = [
   { type: 'fruit-baller', count: 1, capacity: null, kept: 'drawer' },
   { type: 'blender', count: 1, capacity: null, kept: 'appliances' },
   { type: 'ladle', count: 1, capacity: null, kept: 'drawer' },
+  { type: 'colander', count: 1, capacity: null, kept: 'cupboard' },
+  { type: 'food-mill', count: 1, capacity: null, kept: 'appliances' },
+  { type: 'tongs', count: 1, capacity: null, kept: 'drawer' },
   { type: 'kitchen-scale', count: 1, capacity: null, kept: 'appliances', measures: { kind: 'mass', min: 2, max: 5000, soil: 'none' } },
   { type: 'precision-scale', count: 1, capacity: null, kept: 'appliances', measures: { kind: 'mass', min: 0.1, max: 20, soil: 'none' } },
   { type: 'towel', count: 3, capacity: null, kept: 'linen' },
@@ -50,6 +62,7 @@ export const TOOL_TYPES = [
   { type: 'parchment-paper', count: 20, capacity: null, consumable: true, kept: 'bakeware' },
   { type: 'cling-film', count: 20, capacity: null, consumable: true, kept: 'wrap-drawer' },
   { type: 'cover', count: 3, capacity: null, kept: 'wrap-drawer' },
+  { type: 'kitchen-paper', count: 20, capacity: null, consumable: true, kept: 'wrap-drawer' },
 ]
 
 export function defaultInventory() {

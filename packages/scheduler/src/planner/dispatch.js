@@ -515,7 +515,7 @@ export function dispatch(graph, session, windows, opts = {}) {
             const consumer = [...rt.values()].find((x) => x.status === 'pending' && predKeys(x).has(cand.binding))
             // the consumer must take OUR output (this batch's), not the same output of a sibling batch: sheet 3 must
             // not take the sheet that holds sheet 2's buns
-            if (consumer && [...myOuts].some((o) => predKeys(consumer).has(bindKey(task, o))) && consumer.task.dishId === task.dishId) {
+            if (consumer && consumer.task.kind !== 'sink' && [...myOuts].some((o) => predKeys(consumer).has(bindKey(task, o))) && consumer.task.dishId === task.dishId) {
               if (cand.busyUntil > t + 1e-9) return { ok: false, bindings: [], missingType: need.type, needsCleaning: null, waitUntil: cand.busyUntil }
               inst = cand; break
             }
@@ -530,6 +530,18 @@ export function dispatch(graph, session, windows, opts = {}) {
           const rank = (i) => (compatibleDirty(i, task) ? 0 : i.state !== 'clean' ? 9 : !i.lastUse ? 2 : i.lastUse.station === here ? 1 : 3)
           inst = free.filter((i) => rank(i) < 9).sort((a, b) => rank(a) - rank(b) || byId(a.id, b.id))[0] || null
           if (inst && inst.state !== 'clean') inst.cleaningScheduled = false
+        }
+        // 3b. a container holding another batch's finished food for the same serve, when no unit is free to take
+        if (!inst) {
+          const myOuts = new Set((task.outputs || []).map((o) => o.id))
+          for (const cand of tools.all(need.type)) {
+            if (!cand.binding || bindings.some((b) => b.instance === cand)) continue
+            const consumer = [...rt.values()].find((x) => x.status === 'pending' && predKeys(x).has(cand.binding))
+            if (consumer && consumer.task.kind === 'sink' && [...myOuts].some((o) => predKeys(consumer).has(bindKey(task, o))) && consumer.task.dishId === task.dishId) {
+              if (cand.busyUntil > t + 1e-9) return { ok: false, bindings: [], missingType: need.type, needsCleaning: null, waitUntil: cand.busyUntil }
+              inst = cand; break
+            }
+          }
         }
         if (!inst) {
           const dirty = tools.dirtyCandidate(need.type, t)
@@ -810,7 +822,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     const listed = new Set((task.tools || []).map((x) => x.type))
     const carriedCount = {}
     for (const list of tools.instances.values()) for (const inst of list) {
-      if (!inst.binding || !keys.has(inst.binding) || listed.has(inst.type) || r.boundTools.some((b) => b.instance === inst)) continue
+      if (r.task.putBack || !inst.binding || !keys.has(inst.binding) || listed.has(inst.type) || r.boundTools.some((b) => b.instance === inst)) continue
       if (returns.has(inst.type)) {
         // the bowl the dough was split from goes back only with the last batch that takes from it: a later batch of
         // the same step still needs it (and what is in it)
@@ -824,9 +836,13 @@ export function dispatch(graph, session, windows, opts = {}) {
         const lastEnd = Math.max(end, ...siblings.filter((x) => x.status !== 'pending' && x.end !== null).map((x) => x.end))
         tools.release(inst, lastEnd, 'none', { unbind: true }); r.boundTools.push({ instance: inst, soil: 'none', binding: null, reserved: false, type: inst.type, returned: true, released: true }); toolRefs.push({ type: inst.type, instanceId: inst.id }); continue
       }
-      if (carrierTypes.has(inst.type)) {
-        carriedCount[inst.type] = (carriedCount[inst.type] || 0) + 1
-        if (carriedCount[inst.type] > carriersNeeded(task, inst.type)) { carriedCount[inst.type]--; continue }
+      const lastStep = (succ.get(r.id) || []).some((e) => { const x = rt.get(e.to); return x && x.task.kind === 'sink' })
+      if (carrierTypes.has(inst.type) || lastStep) {
+        // the last step of a dish carries the container the food is in on to the serve
+        if (carrierTypes.has(inst.type)) {
+          carriedCount[inst.type] = (carriedCount[inst.type] || 0) + 1
+          if (carriedCount[inst.type] > carriersNeeded(task, inst.type)) { carriedCount[inst.type]--; continue }
+        }
         tools.acquire(inst, { until: end, binding: myKey })
         r.boundTools.push({ instance: inst, soil: 'none', binding: myKey, reserved: true, type: inst.type, carried: true })
         toolRefs.push({ type: inst.type, instanceId: inst.id })
@@ -869,7 +885,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       urgency: fixed && r.appointmentFor ? rt.get(r.appointmentFor).task.completion.urgency : null,
       // measured from the timer, not from a take-out that follows another one
       window: fixed && r.appointmentFor ? { earliest: rt.get(r.appointmentFor).end - (rt.get(r.appointmentFor).task.completion.early || 0), latest: rt.get(r.appointmentFor).end + (rt.get(r.appointmentFor).task.completion.late || 60) } : null,
-      timer: task.passive > 0 && task.completion && task.completion.urgency !== 'relaxed' ? null : null,
+      timer: null,
       setupSeconds: setup, waitedFor: r.waitedFor,
     })
     if (setup > 0) item.setupSeconds = setup
@@ -900,11 +916,13 @@ export function dispatch(graph, session, windows, opts = {}) {
     const task = r.task
     const returns = new Set(task.returnsTools || [])
     const hasSuccessors = (succ.get(r.id) || []).some((e) => { const s = rt.get(e.to); return s && s.task.kind !== 'sink' })
+    // the last step of a dish: its container holds the finished food until the serve (released when the sink is placed)
+    const feedsSink = (succ.get(r.id) || []).some((e) => { const s = rt.get(e.to); return s && s.task.kind === 'sink' })
     for (const b of r.boundTools) {
       const inst = b.instance
       if (b.released) continue
       if (!b.reserved && r.activeReleased) continue // already released at the end of the active phase; it may be in use again
-      if (b.reserved && !returns.has(inst.type) && hasSuccessors) {
+      if (b.reserved && !returns.has(inst.type) && (hasSuccessors || feedsSink)) {
         // the tool stays with the result until a consumer takes it (and either carries it on, returns it or frees it);
         // a streaming consumer may already have re-bound it, so never overwrite the binding here
         if (inst.binding === null) inst.binding = b.binding
@@ -987,7 +1005,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (r.fixedStart !== null) {
         if (r.fixedStart > t + 1e-9) { waitingTimes.push(r.fixedStart); continue }
       } else if (Number.isFinite(r.window.r) && r.window.r > t + 1e-9 && !tripNeededNow(r, t)) { waitingTimes.push(r.window.r); continue }
-      else if (!r.window.anchored && !r.isCleaning && !policy.miseEnPlace && Number.isFinite(r.window.LS)) {
+      else if (!r.window.anchored && !r.isCleaning && !(policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task) || r.task.putBack)) && Number.isFinite(r.window.LS)) {
         // floating work may not start more than a float window before its latest start (spec §5.3)
         const earliest = r.window.LS - (policy.floatWindowSeconds ?? 3600)
         if (earliest > t + 1e-9) { waitingTimes.push(earliest); continue }
@@ -1021,6 +1039,16 @@ export function dispatch(graph, session, windows, opts = {}) {
         const st = Math.max(t, earliest)
         r.status = 'placed'; r.start = st; r.activeEnd = st; r.end = st; r.participant = null
         dishServe[task.dishId] = st
+        // the dish is served: the containers that held its finished food are free (dirty) from the serve on
+        for (const e of pred.get(r.id) || []) {
+          const pr = rt.get(e.from)
+          if (!pr) continue
+          for (const b of pr.boundTools) {
+            if (b.released || !b.reserved || b.returned || b.instance.binding !== b.binding) continue
+            tools.release(b.instance, st, b.soil, { unbind: true })
+            b.released = true
+          }
+        }
         placedAny = true
         continue
       }
@@ -1292,8 +1320,6 @@ export function dispatch(graph, session, windows, opts = {}) {
   }
 
   // ---- hand-offs and dependencies -----------------------------------------------------------------------
-  const itemByTask = new Map()
-  for (const it of items) if (it.kind === 'work' || it.kind === 'appointment' || it.kind === 'resume') { if (!itemByTask.has(it.taskId)) itemByTask.set(it.taskId, it) }
   for (const r of rt.values()) {
     if (!r.item) continue
     for (const e of pred.get(r.id) || []) {
