@@ -22,7 +22,7 @@ function run(ids, cooks) {
     id: 't',
     dishes: ids.map((id, i) => ({ recipeId: id, serveTime: SERVE + i * 600_000 })),
     participants: ['Ada', 'Bea', 'Cal', 'Dee'].slice(0, cooks).map((name) => ({ id: name, name })),
-    policy: { miseEnPlace: true, searchIterations: 0 },
+    policy: { miseEnPlace: true, searchIterations: 0, replanBudgetMs: 600000 }, // the iteration cap ends a re-plan's search, never the clock
   }
   return { session, ...planSession({ recipes: Object.fromEntries(ids.map((id) => [id, read(id)])), operationsXml: read('operations'), session, DOMParser }) }
 }
@@ -64,4 +64,15 @@ test('the simulated cooks wait for a free place too', () => {
   // the simulation runs in 5 s ticks: a cook may start in the tick another one finishes
   const { most, at } = crowding(res.finalPlan, graph, 5000)
   for (const [st, n] of Object.entries(most)) assert.ok(n <= PLACES[st], `${n} at the ${st} (${at[st]})`)
+})
+
+test('one sink: two simulated cooks never wash up at the same time', () => {
+  // washing-up steps are made by the planner, not by the recipe: the simulator gave them no place, so a cook whose
+  // wash was pushed back by a late step stood at the sink with the one already there
+  const { session, plan, graph, catalogue } = run(['tomato-soup', 'sandwich'], 3)
+  for (const seed of [2, 3, 6]) {
+    const res = simulate({ session: { ...session, startTime: plan.startTime }, catalogue, graph, draft: plan, seed })
+    const { most, at } = crowding(res.finalPlan, graph, 5000)
+    assert.ok((most.sink || 0) <= PLACES.sink, `seed ${seed}: ${most.sink} at the sink (${at.sink})`)
+  }
 })

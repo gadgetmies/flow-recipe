@@ -201,8 +201,9 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     // drop things off do not wait.
     const placesOf = new Map(((state.session?.inventory ?? session.inventory ?? defaultInventory()).stations ?? []).map((x) => [x.type, Math.max(1, Number(x.count) || 1)]))
     const workPlace = (it) => {
+      // (washing-up is no task of the graph, and it does stand at the sink)
       const task = state.graph?.tasks?.[it.taskId]
-      if (!task || task.gather || task.setUp || task.putBack) return null
+      if (task && (task.gather || task.setUp || task.putBack)) return null
       const st = it.context?.station
       return st && placesOf.has(st) ? st : null
     }
