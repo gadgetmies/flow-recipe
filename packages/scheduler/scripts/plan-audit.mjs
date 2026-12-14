@@ -41,7 +41,7 @@ export function buildSession({ dishes, cooks = 2, seed = 1, mise = true }) {
     participants: Array.from({ length: cooks }, (_, i) => ({ id: `p${i + 1}`, name: NAMES[i], speed: 1, role: 'cook' })),
     inventory: defaultInventory(),
     // generous wall-clock budgets: the iteration caps end the searches, so a plan depends only on the seed
-    policy: { seed, cleaning: 'shared', miseEnPlace: mise, searchBudgetMs: 60000, replanBudgetMs: 60000 },
+    policy: { seed, cleaning: 'shared', miseEnPlace: mise, searchBudgetMs: 600000, replanBudgetMs: 600000 },
   }
   const graph = buildGraph(session, catalogue)
   return { session, graph, catalogue }

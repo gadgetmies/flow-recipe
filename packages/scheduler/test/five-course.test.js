@@ -40,7 +40,7 @@ function run(dishes, { cooks, mise }) {
     dishes: dishes.map(([id, time]) => ({ id, recipeId: id, serveTime: at(time) })),
     participants: ['Ada', 'Bea', 'Cal'].slice(0, cooks).map((name) => ({ id: name, name })),
     // generous wall-clock budgets: the iteration caps end the searches, so the result depends only on the seed
-    policy: { seed: 1, miseEnPlace: mise, searchBudgetMs: 60_000, replanBudgetMs: 60_000 },
+    policy: { seed: 1, miseEnPlace: mise, searchBudgetMs: 600_000, replanBudgetMs: 600_000 },
   }
   return planSession({ recipes: Object.fromEntries(dishes.map(([id]) => [id, read(id)])), operationsXml, session, DOMParser })
 }
