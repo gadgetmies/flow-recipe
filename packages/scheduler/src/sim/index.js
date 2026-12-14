@@ -79,8 +79,10 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
   // on the sheet while the rest are still being rolled) and finishes no earlier than the producer has made the last
   // unit it needs (a sheet of 16 waits for 16 buns, not for all 64), plus the lag when that is the producer's last unit.
   const streams = new Map() // consumer taskId → Map(producer taskId → stream edge)
+  // (an output with a hold is handed over whole, as the planner does: its consumer starts when the producer is done)
+  const heldPairs = new Set((state.graph?.edges || []).filter((e) => e.kind === 'maxlag').map((e) => `${e.from}>${e.to}`))
   for (const e of state.graph?.edges || []) {
-    if (e.kind !== 'stream') continue
+    if (e.kind !== 'stream' || heldPairs.has(`${e.from}>${e.to}`)) continue
     if (!streams.has(e.to)) streams.set(e.to, new Map())
     streams.get(e.to).set(e.from, e)
   }
@@ -213,7 +215,14 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     const busyAt = (st, except) => [...sims].filter(([id, x]) => id !== except && x.current && x.current.place === st).length
     // and one cook per tool: a step waits while someone else works with a tool it takes (the scale, a knife)
     const streamPairs = new Set([...streams].flatMap(([to, m]) => [...m.keys()].map((from) => `${from}>${to}`)))
-    const toolInUse = (it, except) => [...sims].some(([id, x]) => id !== except && x.current && x.current.item && !sharedByDesign(x.current.item, it, streamPairs) && (x.current.tools || []).some((t) => (it.tools || []).some((u) => u.instanceId === t.instanceId)))
+    // ... in the plan's order: it also waits for another cook's step that has the tool before it in the plan and is
+    // not done yet (the bowl is washed after the step that empties it, however late that one runs)
+    const sharesTool = (a, b) => (a.tools || []).some((t) => (b.tools || []).some((u) => u.instanceId === t.instanceId)) && !sharedByDesign(a, b, streamPairs)
+    const toolInUse = (it, except) => {
+      if (!(it.tools || []).length) return false
+      if ([...sims].some(([id, x]) => id !== except && x.current && x.current.item && sharesTool(x.current.item, it))) return true
+      return state.plan.lanes.some((l) => l.participantId !== except && l.items.some((o) => WORK_KINDS.has(o.kind) && o.status === 'planned' && o.start < it.start && sharesTool(o, it)))
+    }
     // 2. interrupts: ask again after every handled one, since its events may have re-planned (moved, replaced or
     // dropped the other due items, or changed who is free to take them)
     const handled = new Set()
@@ -237,6 +246,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         if (!hasItem(due.item.uuid)) continue
         const place = workPlace(due.item)
         if (place && busyAt(place, target.participantId) >= placesOf.get(place)) continue // next tick
+        if (toolInUse(due.item, target.participantId)) continue
         // a follow-up that also needs something else (the soaked gelatin for the hot glogg) waits for that too
         if (!depsDone(due.item, Math.max(now, due.opensAt))) continue
         apply({ type: 'appointmentAcknowledged', at: now, participantId: target.participantId, uuid: due.item.uuid })
