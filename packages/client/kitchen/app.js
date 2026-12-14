@@ -29,7 +29,16 @@ const parseTools = (str) => {
   }
   return out
 }
-const keyOf = (c) => `${c.recipes.join(',')}|${c.cooks}|${c.mise ? 1 : 0}|${c.seed}|${toolsKey(c.tools)}`
+const keyOf = (c) => `${c.recipes.join(',')}|${c.cooks}|${c.mise ? 1 : 0}|${c.seed}|${toolsKey(c.tools)}|${(c.serve || []).join(',')}`
+// serve times (UTC 'HH:MM' per dish): a preset may set them (the five-course menu serves course by course); the same
+// recipes chosen again keep them, otherwise the simulation's default applies (18:00, then 10 min apart)
+const SERVE_RE = /^\d{1,2}:\d{2}$/
+function serveFor(recipes, prev) {
+  const same = (c) => c && c.serve && c.recipes.join(',') === recipes.join(',')
+  if (same(prev)) return prev.serve
+  const p = data.presets.find((x) => same(x.config))
+  return p ? p.config.serve : undefined
+}
 
 const app = {
   result: null,
@@ -54,7 +63,8 @@ function parseHash() {
   if (!recipes.length) return null
   const cooks = Math.min(4, Math.max(1, Number(h.get('cooks')) || 2))
   const seed = Math.max(1, Math.floor(Number(h.get('seed')) || 1))
-  return { config: { recipes, cooks, mise: h.get('mise') === '1', seed, tools: parseTools(h.get('tools')) }, t: Number(h.get('t')) || 0, speed: Number(h.get('speed')) || null }
+  const serve = (h.get('serve') || '').split(',').filter((x) => SERVE_RE.test(x))
+  return { config: { recipes, cooks, mise: h.get('mise') === '1', seed, tools: parseTools(h.get('tools')), serve: serve.length ? serve : serveFor(recipes) }, t: Number(h.get('t')) || 0, speed: Number(h.get('speed')) || null }
 }
 
 function writeHash(force = false) {
@@ -62,7 +72,7 @@ function writeHash(force = false) {
   if (!force && now - app.lastHash < 1000) return
   app.lastHash = now
   const c = app.result.config
-  const params = new URLSearchParams({ recipes: c.recipes.join(','), cooks: c.cooks, mise: c.mise ? 1 : 0, seed: c.seed, ...(toolsKey(c.tools) ? { tools: toolsKey(c.tools) } : {}), t: Math.round((app.t - app.scene.start) / 1000), speed: app.speed })
+  const params = new URLSearchParams({ recipes: c.recipes.join(','), cooks: c.cooks, mise: c.mise ? 1 : 0, seed: c.seed, ...(toolsKey(c.tools) ? { tools: toolsKey(c.tools) } : {}), ...(c.serve && c.serve.length ? { serve: c.serve.join(',') } : {}), t: Math.round((app.t - app.scene.start) / 1000), speed: app.speed })
   history.replaceState(null, '', `#${params.toString()}`)
 }
 
@@ -141,7 +151,7 @@ function readForm() {
     const n = Math.max(0, Math.min(20, Math.floor(Number(el.value) || 0)))
     if (n !== DEFAULT_COUNT[el.dataset.type]) tools[el.dataset.type] = n
   }
-  return { recipes, cooks, mise: $('mise').checked, seed: Math.max(1, Math.floor(Number($('seed').value) || 1)), tools }
+  return { recipes, cooks, mise: $('mise').checked, seed: Math.max(1, Math.floor(Number($('seed').value) || 1)), tools, serve: serveFor(recipes, app.result && app.result.config) }
 }
 
 function updateToolSummary() {
@@ -370,10 +380,20 @@ function updateUi(force = false) {
   $('cooks').innerHTML = scene.cooks
     .map((c) => {
       const st = cookAt(c, t)
-      const it = st.itemUuid ? scene.items.find((x) => x.uuid === st.itemUuid) : null
-      const next = scene.items.find((x) => x.participantId === c.id && x.start > t && x.uuid !== st.itemUuid && x.kind !== 'blocked')
-      const verb = { walk: 'Walking', fetch: 'Fetching', work: 'Working', clean: 'Washing up', appointment: 'Timer!', wait: 'Waiting', idle: 'Free', done: 'Done' }[st.type] || st.type
-      const doing = st.type === 'walk' ? `to: ${shortTitle(st.label)}` : st.type === 'idle' ? (st.label && st.label !== 'free' ? st.label : '') : st.label
+      const segItem = st.itemUuid ? scene.items.find((x) => x.uuid === st.itemUuid) : null
+      // free or waiting (also while stepping aside): the step the gap leads up to is what comes next, shown once in
+      // the next-step style, not as what they are doing; the step after it is left out
+      const free = st.type === 'idle' || st.type === 'wait' || st.resting
+      const it = free ? null : segItem
+      const next = free
+        ? (segItem && segItem.kind !== 'blocked' ? segItem : scene.items.find((x) => x.participantId === c.id && x.start > t && x.kind !== 'blocked'))
+        : scene.items.find((x) => x.participantId === c.id && x.start > t && x.uuid !== st.itemUuid && x.kind !== 'blocked')
+      const restVerb = /^waiting/.test(st.label || '') ? 'Waiting' : st.label === 'all done' ? 'Done' : 'Free'
+      const verb = st.resting ? restVerb : { walk: 'Walking', fetch: 'Fetching', work: 'Working', clean: 'Washing up', appointment: 'Timer!', wait: 'Waiting', idle: 'Free', done: 'Done' }[st.type] || st.type
+      const freeUntil = next ? `free until ${clock(next.start, false)}` : 'free'
+      const doing = st.resting
+        ? (restVerb === 'Free' ? `${freeUntil} · stepping aside` : restVerb === 'Done' ? 'all done · stepping aside' : st.label)
+        : st.type === 'walk' ? `to: ${shortTitle(st.label)}` : st.type === 'idle' ? (st.label && st.label !== 'free' && st.label !== '' ? st.label : freeUntil) : st.label
       const dish = it && it.dishId ? scene.dishes.find((d) => d.id === it.dishId) : null
       const active = ['work', 'clean', 'appointment'].includes(st.type)
       // everything the task involves: tools (instances), ingredients and products in, products out
@@ -417,7 +437,7 @@ function updateUi(force = false) {
         return `<div class="cc-next muted">last: ${esc(shortTitle(last.title))} took ${dur(took)} (${estTag(last, `est. ${dur(last.estimate || took)}`)}${cls ? `, <span class="${cls}">${diff > 0 ? '+' : '−'}${dur(Math.abs(diff))}</span>` : ''})</div>`
       })() : ''
       return `<div class="cook-card ${st.type}" style="--c:${c.color}"><div class="cc-head"><i></i><b>${esc(c.name)}</b><span class="share" title="Share of the hands-on work done so far (plan for the whole session: ${pctOf(shareOf[c.id].plannedShare)})">${started ? pctOf(shareOf[c.id].share) : '0%'}</span><span class="verb">${verb}</span>${dish ? `<span class="dishtag">${esc(dish.title)}</span>` : ''}</div>
-        <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
+        <div class="cc-doing">${esc(doing || '')}${st.type !== 'idle' && st.type !== 'done' && !st.resting && st.until ? ` <span class="muted">until ${clock(st.until, false)}</span>` : ''}</div>
         ${timeRow}
         ${it ? `${!active ? `<div class="cc-next muted">for: ${esc(it.title)}</div>` : ''}${handoverNote(it)}${it.instructions ? `<div class="cc-instr">${esc(it.instructions)}</div>` : ''}${taskChips(it)}` : ''}
         ${carrying}
