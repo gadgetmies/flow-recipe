@@ -156,7 +156,7 @@
             <options><option name="temperature"><numeric-value number="200" unit="celsius"/></option><option name="duration"><numeric-value number="28" unit="minutes"/></option></options>
             <tools><tool ref="baking-sheet" reserved="true" soil="none"/></tools>
             <inputs><input ref="topped-gougere"/></inputs>
-            <outputs><output id="baked-gougere" amount="32" unit="bun" hold="5" hold-unit="minutes">baked gougère</output></outputs>
+            <outputs><output id="baked-gougere" amount="32" unit="bun" hold="10" hold-unit="minutes">baked gougère</output></outputs>
             <instructions>
                 Bake the <input ref="topped-gougere"/> at <option name="temperature"/> for <option name="duration"/>
                 without opening the door, until puffed and deep golden.

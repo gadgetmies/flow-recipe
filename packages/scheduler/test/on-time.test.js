@@ -39,7 +39,11 @@ const sound = (plan) => !codes(plan).some((c) => c === 'INVARIANT' || c === 'DEA
 // staleness of the old late plans (s past the holds): being on time must not come from leaving food waiting longer
 // (bday-cake +68 s: the one cook now also puts the cold ingredients back right after measuring them, which delays the
 // filling, whose yoghurt has been out since the opening walk, a little more)
-const OLD_STALENESS = { buns: 729, 'bday-cake': 1280, 'buns+negroni': 627 }
+// A hold now runs to the serve while the food stays the same (decision B), so the measure also counts what cannot be
+// helped: sheets 1 and 2 leave the oven a whole bake before sheets 3 and 4, and the negroni is stirred before it is
+// strained and garnished. These are the old plans measured that way (buns 729 and buns + negroni 627 by the old
+// measure, which restarted the clock at every step).
+const OLD_STALENESS = { buns: 1608, 'bday-cake': 1280, 'buns+negroni': 3344 }
 
 for (const ids of [['buns'], ['bday-cake'], ['buns', 'negroni']]) {
   test(`one cook with mise en place: ${ids.join(' + ')} is on time from a derived start`, () => {

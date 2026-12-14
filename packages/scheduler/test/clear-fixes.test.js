@@ -44,7 +44,7 @@ function containerViolations(res) {
   const out = []
   for (const gd of graph.dishes) {
     const serve = plan.dishes.find((d) => d.dishId === gd.id).plannedServe
-    const finals = graph.edges.filter((e) => e.to === gd.sinkId).map((e) => graph.tasks[e.from])
+    const finals = graph.edges.filter((e) => e.to === gd.sinkId && e.kind === 'fs').map((e) => graph.tasks[e.from])
     for (const f of finals) {
       const chain = new Set([f.id, ...graph.edges.filter((e) => e.to === f.id).map((e) => e.from)])
       const returned = new Set(f.returnsTools || [])
@@ -90,5 +90,7 @@ test('with mise en place, floating work still starts at most the float window be
   const peel = items.find((it) => it.taskId === 'negroni-2:peel-orange' && it.kind === 'work')
   const express = items.find((it) => it.taskId === 'negroni-2:express-peel' && it.kind === 'work')
   assert.ok(peel && express)
-  assert.ok(express.start - peel.start <= 3600_000 + 5 * 60_000, `peel-orange runs ${Math.round((express.start - peel.start) / 60000)} min before express-peel`)
+  // (the peel is expressed over the stirred drink, which is timed to the real serve with no buffer after it; the
+  // orange is peeled one buffer and one step ahead of that)
+  assert.ok(express.start - peel.start <= 3600_000 + 8 * 60_000, `peel-orange runs ${Math.round((express.start - peel.start) / 60000)} min before express-peel`)
 })

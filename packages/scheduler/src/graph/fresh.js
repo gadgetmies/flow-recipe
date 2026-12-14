@@ -8,6 +8,41 @@
 const CHOICES = ['last', 'first']
 
 /**
+ * Freshness to the serve (decision B). A hold says how long a result keeps. While no later step on the way to the
+ * serve makes the food keep longer, it is the same food getting older: the hold then runs through those steps, from
+ * the end of its step to the serve (seared scallops, plated, sauced: one clock, started at the pan). Where a later
+ * step's result keeps longer than the one before it, or has no hold at all, something new was made (risen dough is
+ * baked): a hold before that only says when its next step starts. A hold is a maximum-lag edge either way: to the
+ * next step always, and to the serve as well while the food stays the same. Mutates the graph.
+ */
+export function holdsToServe(graph, dishId, sinkId) {
+  const flow = graph.edges.filter((e) => e.kind !== 'maxlag' && graph.tasks[e.from]?.dishId === dishId)
+  // only the steps the food passes on its way to the serve count
+  const reach = new Set([sinkId])
+  for (let grew = true; grew;) { grew = false; for (const e of flow) if (reach.has(e.to) && !reach.has(e.from)) { reach.add(e.from); grew = true } }
+  const next = new Map()
+  for (const e of flow) { if (!reach.has(e.to)) continue; if (!next.has(e.from)) next.set(e.from, []); next.get(e.from).push(e.to) }
+  const finalHold = new Map(graph.edges.filter((e) => e.kind === 'maxlag' && e.to === sinkId).map((e) => [e.from, e.hold]))
+  // same food all the way: from here to the serve no step's result keeps longer than the one before it
+  const memo = new Map()
+  const holdOf = (id) => (finalHold.has(id) ? finalHold.get(id) : Number.isFinite(graph.tasks[id]?.hold) ? graph.tasks[id].hold : Infinity)
+  const ages = (id, hold) => {
+    const key = `${id}|${hold}`
+    if (!memo.has(key)) {
+      memo.set(key, false)
+      memo.set(key, reach.has(id) && (next.get(id) || []).every((c) => c === sinkId || (holdOf(c) <= hold && ages(c, holdOf(c)))))
+    }
+    return memo.get(key)
+  }
+  const toServe = new Map()
+  for (const e of graph.edges) {
+    if (e.kind === 'maxlag' && e.to !== sinkId && graph.tasks[e.from]?.dishId === dishId && ages(e.from, e.hold)) toServe.set(e.from, Math.min(toServe.get(e.from) ?? Infinity, e.hold))
+  }
+  for (const [from, hold] of toServe) graph.edges.push({ from, to: sinkId, kind: 'maxlag', lag: 0, ffLag: 0, hold, unitStream: null })
+  return graph
+}
+
+/**
  * The batches of the dish's last steps that carry its fresh servings under `choice`: as few as cover
  * `fresh.servings`, from the end ('last') or from the start ('first') of each final step.
  * @param {object} fresh the dish's `fresh` record (see buildDish)
@@ -49,7 +84,16 @@ export function applyFreshChoice(graph, dishId, choice) {
     if (isFresh || choice !== 'first' || !fresh.afterServing) graph.edges.push({ from: f.id, to: dish.sinkId, kind: 'fs', lag: 0, ffLag: 0, hold: null, unitStream: null })
     if (isFresh && Number.isFinite(f.outputHold)) graph.edges.push({ from: f.id, to: dish.sinkId, kind: 'maxlag', lag: 0, ffLag: 0, hold: f.outputHold, unitStream: null })
   }
-  dish.fresh = { ...fresh, choice, freshTasks: [...keep] }
+  // a hold that runs into the serve from an earlier step (the bake before the rack) follows the batches it feeds
+  const upstream = fresh.upstream || graph.edges.filter((e) => e.to === dish.sinkId && e.kind === 'maxlag' && !ids.has(e.from)).map((e) => ({ id: e.from, hold: e.hold, taskHold: graph.tasks[e.from].hold }))
+  const feeds = (id, seen = new Set()) => keep.has(id) || graph.edges.some((e) => e.from === id && e.kind !== 'maxlag' && !seen.has(e.to) && (seen.add(e.to), feeds(e.to, seen)))
+  graph.edges = graph.edges.filter((e) => !(e.to === dish.sinkId && e.kind === 'maxlag' && upstream.some((u) => u.id === e.from)))
+  for (const u of upstream) {
+    const isFresh = feeds(u.id)
+    graph.tasks[u.id] = { ...graph.tasks[u.id], hold: isFresh ? u.taskHold : Infinity }
+    if (isFresh) graph.edges.push({ from: u.id, to: dish.sinkId, kind: 'maxlag', lag: 0, ffLag: 0, hold: u.hold, unitStream: null })
+  }
+  dish.fresh = { ...fresh, upstream, choice, freshTasks: [...keep] }
   return graph
 }
 

@@ -1,7 +1,7 @@
 // Planner entry: Phases C–H (spec §5). plan(graph, session, options) → Plan (README §6).
 
 import { mergePolicy, normaliseParticipant } from './policy.js'
-import { computeWindows } from './windows.js'
+import { computeWindows, takesAgeingFood } from './windows.js'
 import { dispatch } from './dispatch.js'
 import { laneReports, fairnessIndex, shoppingList } from './report.js'
 import { checkPlan } from './check.js'
@@ -223,12 +223,28 @@ function planOne(graph, session, options = {}) {
     },
     shoppingList: shoppingList(s),
   }
-  // every hold the plan does not keep is said (decision B): what waits, how long, and how long it keeps
-  for (const x of freshness(result, planGraph)) {
-    if (x.gap - x.hold < HOLD_TOLERANCE) continue
+  // every hold the plan does not keep is said (decision B): what waits, how long, how long it keeps. For a hold that
+  // runs to the serve also why, and what would help: the steps after it take longer than it keeps (nothing would), the
+  // dish is ready early because the cooks are needed elsewhere later, or its last steps wait for a free cook.
+  const overHolds = freshness(result, planGraph).filter((x) => x.gap - x.hold >= HOLD_TOLERANCE)
+  const shortest = overHolds.length ? computeWindows(planGraph, t0, { slackBuffer: 0 }).windows : {}
+  const flows = (a, b, seen = new Set()) => planGraph.edges.some((e) => e.from === a && e.kind !== 'maxlag' && !seen.has(e.to) && (e.to === b || (seen.add(e.to), flows(e.to, b, seen))))
+  for (const x of overHolds) {
     const from = planGraph.tasks[x.from], to = planGraph.tasks[x.to]
-    const until = to?.kind === 'sink' ? 'it is served' : `'${to?.title ?? x.to}' starts`
-    diagnostics.push({ code: 'HOLD', message: `'${from?.title ?? x.from}' is over ${wholeMinutes(x.gap)} min before ${until}; it keeps ${wholeMinutes(x.hold)} min.`, task: x.from, to: x.to, dish: from?.dishId ?? to?.dishId ?? null, delta: Math.round(x.gap - x.hold) })
+    const base = { code: 'HOLD', task: x.from, to: x.to, dish: from?.dishId ?? to?.dishId ?? null, delta: Math.round(x.gap - x.hold) }
+    const what = `'${from?.title ?? x.from}' is over ${wholeMinutes(x.gap)} min before`
+    if (to?.kind !== 'sink') { diagnostics.push({ ...base, message: `${what} '${to?.title ?? x.to}' starts; it keeps ${wholeMinutes(x.hold)} min.` }); continue }
+    // one clock, said once, for the state of the food that keeps shortest (seared, not patted dry); of two that keep
+    // the same, the earlier step
+    if (overHolds.some((y) => y !== x && y.to === x.to && (y.hold < x.hold ? flows(x.from, y.from) || flows(y.from, x.from) : y.hold === x.hold && flows(y.from, x.from)))) continue
+    const dish = dishes.find((d) => d.dishId === to.dishId)
+    const least = Number.isFinite(shortest[x.to]?.LS) && Number.isFinite(shortest[x.from]?.LF) ? shortest[x.to].LS - shortest[x.from].LF : 0
+    const early = dish && dish.plannedServe !== null ? (dish.plannedServe - Math.max(...itemsMs.filter((it) => it.dishId === to.dishId).map((it) => it.passiveUntil || it.end))) / 1000 : 0
+    const reason = least - x.hold >= HOLD_TOLERANCE ? 'steps' : early >= HOLD_TOLERANCE && early >= x.gap - x.hold - HOLD_TOLERANCE ? 'early' : 'cooks'
+    const why = reason === 'steps' ? `what follows before the serve takes ${wholeMinutes(least)} min, so it cannot be served fresher`
+      : reason === 'early' ? `the dish is ready ${wholeMinutes(early)} min early because the cooks are needed elsewhere before the serve. Serving it ${wholeMinutes(early)} min earlier, or one more cook, would keep it fresh`
+        : 'its last steps wait for a free cook. One more cook would help'
+    diagnostics.push({ ...base, reason, message: `${dish?.title ?? to.dishId}: ${what} it is served and keeps ${wholeMinutes(x.hold)} min; ${why}.` })
   }
   const violations = diagnostics.some((x) => x.code === 'NO_PARTICIPANTS') ? [] : checkPlan(result, planGraph, { minPassive: policy.minAppointmentPassiveSeconds })
   if (violations.length) {
@@ -268,7 +284,14 @@ function planOne(graph, session, options = {}) {
       for (let i = 0; i < (online ? 3 : 6) && wasLate && worst(best) > 0; i++) {
         // step by the lateness that is left: lateness does not fall steadily (the dispatch is greedy), so a try that
         // did not help steps on from the last try rather than starting over
-        for (const x of last.dishes) if (behindOf(x) > 0) lead[x.dishId] = (lead[x.dishId] || 0) + Math.ceil(behindOf(x) / 60) * 60 + 60
+        // (an earlier target moves the work before the last steps of a dish; those stay timed to the real serve, so
+        // the food is not made early with it. Where the dish is behind all the same, the food itself is made earlier,
+        // by just as much: on time comes first, and the plan then says how old the food is at the serve.)
+        for (const x of last.dishes) {
+          if (!(behindOf(x) > 0)) continue
+          if (lead[x.dishId]) lead[`${x.dishId}@food`] = (lead[`${x.dishId}@food`] || 0) + Math.ceil(behindOf(x))
+          lead[x.dishId] = (lead[x.dishId] || 0) + Math.ceil(behindOf(x) / 60) * 60 + 60
+        }
         if (!Object.keys(lead).length) break
         shift = Math.max(shift + (worst(last) > 0 ? 0 : 300), ...Object.values(lead))
         const sess = derivedStart ? { ...session, startTime: t0 - shift * 1000 } : session
@@ -279,6 +302,23 @@ function planOne(graph, session, options = {}) {
           for (const x of last.dishes) if (lead[x.dishId]) lead[x.dishId] = Math.max(0, lead[x.dishId] - 120)
         }
         if (better(last, best)) { best = last; bestArgs = { sess, lead: { ...lead } } }
+      }
+      // where the work before was what made a dish late, its food need not be earlier after all; where both tries
+      // together overshot, it need not be as early (ready early is food waiting)
+      const foodKeys = Object.keys(bestArgs.lead).filter((k) => k.endsWith('@food') && bestArgs.lead[k] > 0)
+      if (best !== result && foodKeys.length) {
+        const earlyOf = (p, dishId) => {
+          const ends = p.lanes.flatMap((l) => l.items).filter((it) => it.dishId === dishId && it.kind !== 'blocked' && it.kind !== 'idle').map((it) => it.passiveUntil || it.end)
+          return ends.length ? Math.floor((p.dishes.find((x) => x.dishId === dishId).serveTarget - Math.max(...ends)) / 1000) : 0
+        }
+        const without = Object.fromEntries(Object.entries(bestArgs.lead).filter(([k]) => !k.endsWith('@food')))
+        const trimmed = { ...bestArgs.lead }
+        for (const k of foodKeys) trimmed[k] = Math.max(0, trimmed[k] - Math.max(0, earlyOf(best, k.slice(0, -5))))
+        for (const tryLead of [without, trimmed]) {
+          if (foodKeys.every((k) => (tryLead[k] || 0) === bestArgs.lead[k])) continue
+          const tried = plan(graph, bestArgs.sess, { ...options, ...(online ? { budgetMs: 0, maxIterations: 0 } : {}), _startRetry: true, _targetLead: tryLead })
+          if (better(tried, best)) { best = tried; bestArgs = { ...bestArgs, lead: tryLead }; break }
+        }
       }
       // then let fresh producers (a preheated oven, warm milk) go just in time for their real use in that plan: all
       // at once, else one at a time (moving one can make another's move pointless), kept only when nothing gets later
@@ -427,7 +467,9 @@ function freshness(planResult, graph) {
  */
 function justInTimeReleases(planResult, graph, prev = {}, part = 1) {
   const by = new Map()
+  const aged = takesAgeingFood(graph) // never held back: waiting only makes their food older
   for (const x of freshness(planResult, graph)) {
+    if (aged.has(x.from)) continue
     const cur = by.get(x.from) ?? { start: x.start, over: 0, minGap: Infinity }
     cur.over = Math.max(cur.over, x.gap - x.hold)
     cur.minGap = Math.min(cur.minGap, x.gap)

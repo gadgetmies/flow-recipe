@@ -463,7 +463,9 @@ check('AGE_AT_SERVE', (x, out) => {
     }
     const main = [...groups.values()].sort((a, b) => b.last - a.last)[0]
     const worst = main ? { age: d.serveTarget - main.first, task: main.task, at: main.first } : null
-    const hold = gd.hold ?? 600
+    // against what the recipe says that step's result keeps until the serve, when it says so; else the dish's hold
+    const own = worst && x.graph.edges.find((e) => e.from === worst.task && e.to === gd.sinkId && e.kind === 'maxlag')
+    const hold = own?.hold ?? gd.hold ?? 600
     if (worst && worst.age > (hold + LIMITS.holdToleranceSeconds) * 1000) out(`${d.dishId}: off the heat at ${clock(worst.at)} (${worst.task}), served ${clock(d.serveTarget)}: ${mins(worst.age)} old, hold ${hold / 60} min`, { dish: d.dishId, ageSeconds: worst.age / 1000, hold })
   }
 })
@@ -478,6 +480,22 @@ check('READY_EARLY', (x, out) => {
     const early = d.serveTarget - last
     const limit = Math.max(LIMITS.readyEarlySeconds, gd?.hold ?? 0)
     if (early > limit * 1000) out(`${d.dishId}: last step ends ${clock(last)}, serve ${clock(d.serveTarget)}: ${mins(early)} early (hold ${gd?.hold ? gd.hold / 60 + ' min' : 'none'})`, { dish: d.dishId, earlySeconds: early / 1000 })
+  }
+})
+
+// A dish whose last step is over more than its hold before the serve: ready, and waiting past what it keeps.
+check('READY_PAST_HOLD', (x, out) => {
+  for (const d of x.plan.dishes) {
+    const gd = x.graphDish.get(d.dishId)
+    if (!gd) continue
+    const fs = new Set(x.graph.edges.filter((e) => e.to === gd.sinkId && e.kind === 'fs').map((e) => e.from))
+    const held = x.graph.edges.filter((e) => e.to === gd.sinkId && e.kind === 'maxlag' && fs.has(e.from) && Number.isFinite(e.hold) && x.span(e.from))
+    if (!held.length) continue
+    // the dish is ready when the last of its last steps is over (earlier sheets are AGE_AT_SERVE's business)
+    const last = held.map((e) => ({ e, end: x.span(e.from).passiveEnd })).sort((a, b) => b.end - a.end)[0]
+    const over = (d.serveTarget - last.end) / 1000 - last.e.hold
+    const reported = (x.plan.diagnostics || []).some((q) => q.code === 'HOLD' && q.dish === d.dishId)
+    if (over > LIMITS.holdToleranceSeconds) out(`${d.dishId}: ready at ${clock(last.end)} (${last.e.from}), served ${clock(d.serveTarget)}: ${mins(over * 1000)} past its ${last.e.hold / 60} min hold${reported ? '' : '; no diagnostic'}`, { dish: d.dishId, overSeconds: over, reported })
   }
 })
 
@@ -622,6 +640,8 @@ check('TRIPS', (x, out) => {
     const kindA = a.t.putBack ? 'back' : a.t.gather ? 'take' : 'tools', kindB = b.t.putBack ? 'back' : b.t.gather ? 'take' : 'tools'
     const shared = a.t.access.map((p) => p.place).filter((p) => b.t.access.some((q) => q.place === p))
     if (!shared.length || kindA === 'tools' || kindB === 'tools') continue
+    // a trip's own way back is not a second trip: taking the vermouth out, measuring it and putting it back is one
+    if (kindA === 'take' && kindB === 'back' && b.it.taskId === `mise:put-back:${a.it.taskId.replace('mise:gather-', '')}`) continue
     out(`${shared[0]}: ${a.it.who} ${a.it.taskId} ${clock(x.S(a.it))}–${clock(x.E(a.it))} and ${b.it.who} ${b.it.taskId} ${clock(x.S(b.it))} (${kindA}/${kindB}, ${mins(x.S(b.it) - x.E(a.it))} apart)`, { place: shared[0], kinds: `${kindA}/${kindB}` })
   }
 })

@@ -309,6 +309,26 @@ of the model: the spread between the first and last portion is bounded by `hold`
 batches whose spread exceeds `hold`, the scheduler first tries a holding resource (warming drawer, oven on low after
 the last batch), then reports a soft violation with the actual spread so the host can decide (§5.7).
 
+**Freshness to the serve.** A hold says how long a result keeps. Its consumer starts within it (a maximum-lag edge
+to the consumer). While no later step's result keeps longer, it is the same food getting older, and the hold also
+runs to `serve_d`, through the steps in between (a second maximum-lag edge, to the sink): seared scallops keep 3 min
+whether or not they have been plated and sauced since. Where a later result keeps longer, or has no hold, that step
+made something new (risen dough is baked) and the earlier hold ends at its consumer. Three rules follow:
+
+- The step that starts such a clock is released so that it ends `hold` before the serve, and so that each later step
+  of the same food ends within its own hold of the serve; never after its latest start (on time comes first).
+- The steps that take the food after that are never held back, and there is no slack buffer between them: waiting
+  only makes the food older. One buffer sits before the clock starts and one before the serve, as for any dish.
+- When a dish must aim earlier to be on time (`targetLead`, §5.7), the work before the clock moves earlier and the
+  food does not. Only when the dish is still behind is the food made earlier too (`<dish>@food`), by as much as it
+  was behind.
+
+A hold the plan does not keep is reported (`HOLD`): what is over, how long before its next step or the serve, how
+long it keeps, and for a hold to the serve the reason (`reason`): `steps` (what follows takes longer than it keeps:
+sheets 1 and 2 of four in an oven for two), `early` (the dish is ready early because the cooks are needed elsewhere
+before the serve; serving it earlier or one more cook would keep it fresh) or `cooks` (its last steps wait for a
+free cook).
+
 **Servings served fresh.** A dish may say how many of its servings are served fresh (`freshServings`, in the units
 of its final output, default all). When its last steps run in batches (sheets, oven rounds) and fewer servings than
 the whole dish are served fresh, only the batches that carry them keep the hold into `serve_d`: as few as cover

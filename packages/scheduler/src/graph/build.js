@@ -1,6 +1,6 @@
 // Phases A and B (spec §5.1, §5.2): Session + Catalogue → Graph (README §5).
 
-import { applyFreshChoice } from './fresh.js'
+import { applyFreshChoice, holdsToServe } from './fresh.js'
 import { defaultInventory, toolCapacity, toolCount } from '../inventory.js'
 import { expandTasks, inputName } from './expand.js'
 import { propagateQuantities, streamUnit } from './quantities.js'
@@ -457,6 +457,7 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
       if (Number.isFinite(outputHold)) addEdge({ from: instance.id, to: sinkId, kind: 'maxlag', lag: 0, ffLag: 0, hold: outputHold, unitStream: null })
     }
   }
+  holdsToServe(graph, dishId, sinkId)
   // servings served fresh (spec §3.8): only the batches of the last steps that carry them keep the hold into the serve
   const finals = []
   for (const outputId of q.finalOutputs) {

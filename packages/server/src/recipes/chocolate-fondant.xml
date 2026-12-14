@@ -201,7 +201,7 @@
             <options><option name="temperature"><numeric-value number="200" unit="celsius"/></option><option name="duration"><numeric-value number="12" unit="minutes"/></option></options>
             <inputs><input ref="chilled-fondants"/></inputs>
             <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/><tool ref="baking-sheet" reserved="true" soil="none"/></tools>
-            <outputs><output id="baked-fondants" hold="1" hold-unit="minutes">baked fondants</output></outputs>
+            <outputs><output id="baked-fondants" hold="10" hold-unit="minutes">baked fondants</output></outputs>
             <instructions>
                 Bake the <input ref="chilled-fondants"/> at <option name="temperature"/> for
                 <option name="duration"/>, until the tops have set to a crust and the edges begin to shrink from the ramekins.
@@ -211,14 +211,14 @@
             <options><option name="duration"><numeric-value number="1" unit="minutes"/></option></options>
             <inputs><input ref="baked-fondants"/></inputs>
             <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/><tool ref="baking-sheet" reserved="true" soil="none"/></tools>
-            <outputs><output id="rested-fondants" hold="2" hold-unit="minutes">rested fondants</output></outputs>
+            <outputs><output id="rested-fondants" hold="8" hold-unit="minutes">rested fondants</output></outputs>
             <instructions>Let the <input ref="baked-fondants"/> stand for <option name="duration"/>.</instructions>
         </task>
         <task operation="unmould" id="turn-out-fondants">
             <inputs><input ref="rested-fondants"/></inputs>
             <tools><tool ref="dessert-plate" reserved="true" qty="6" soil="none"/></tools>
             <outputs>
-                <output id="fondant-on-plate" amount="6" unit="fondant" hold="3" hold-unit="minutes">fondant on a plate</output>
+                <output id="fondant-on-plate" amount="6" unit="fondant" hold="5" hold-unit="minutes">fondant on a plate</output>
                 <tool ref="ramekin"/>
                 <tool ref="baking-sheet"/>
             </outputs>

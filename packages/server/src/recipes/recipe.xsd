@@ -160,7 +160,10 @@
         <!-- Number of units produced (per scale 1). With `unit` it names the unit stream for per-unit tasks. -->
         <xs:attribute name="amount" type="xs:decimal"/>
         <xs:attribute name="unit" type="xs:string"/>
-        <!-- How long this result stays good before its consumer must start. Omit for stable results. -->
+        <!-- How long this result keeps. Omit for stable results. The next step starts within it; and while no later
+             step's result keeps longer (the food is the same food, only older: seared, plated, sauced), the dish is
+             served within it too, so give the later results the time that is left, never more. A later result that
+             keeps longer, or has no hold, says that step made something new (risen dough, then baked buns). -->
         <xs:attribute name="hold" type="xs:decimal"/>
         <xs:attribute name="hold-unit" type="time-unit" default="minutes"/>
         <!-- Volume of the result, so a bowl that fits can be chosen (a dough that doubles needs room). -->

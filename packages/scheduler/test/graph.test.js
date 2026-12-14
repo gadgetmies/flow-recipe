@@ -166,7 +166,9 @@ test('buns at scale 1 with the default inventory reproduces spec §8', () => {
   assert.deepEqual(sink.inputs.map((i) => i.ref), ['buns-on-rack'])
   const toSink = edges(graph, (e) => e.to === 'buns:sink')
   assert.deepEqual(toSink.filter((e) => e.kind === 'fs').map((e) => e.from).sort(), ['buns:transfer#b1', 'buns:transfer#b2'])
-  assert.deepEqual(toSink.filter((e) => e.kind === 'maxlag').map((e) => e.hold), [600, 600])
+  // the two racks, and the four take-outs before them: the buns are the same buns from the oven on, so the bake's
+  // 10 min run to the serve (decision B), not only to the rack
+  assert.deepEqual(toSink.filter((e) => e.kind === 'maxlag').map((e) => [e.from, e.hold]), [['buns:transfer#b1', 600], ['buns:transfer#b2', 600], ...[1, 2, 3, 4].map((i) => [`buns:bake.out#b${i}`, 600])])
   assert.deepEqual(graph.dishes, [{ id: 'buns', recipeId: 'buns', title: 'Buns', serveTime: SERVE, earlyTolerance: 0, lateTolerance: 300_000, temperature: 'hot', hold: 600, sinkId: 'buns:sink' }])
 
   // context, tools and appliance mapping
@@ -221,7 +223,7 @@ test('policy hold applies when the recipe gives none; ambient is unbounded', () 
   recipe.serving = null
   const ambient = buildGraph(session([bunsDish({ recipe })]), catalogue)
   assert.equal(ambient.tasks['buns:sink'].hold, Infinity)
-  assert.deepEqual(ambient.edges.filter((e) => e.to === 'buns:sink' && e.kind === 'maxlag').map((e) => e.hold), [600, 600], 'the output hold still bounds the lag')
+  assert.deepEqual(ambient.edges.filter((e) => e.to === 'buns:sink' && e.kind === 'maxlag').map((e) => e.hold), [600, 600, 600, 600, 600, 600], 'the output holds still bound the lag: two racks, four take-outs')
 })
 
 test('diagnostics: unknown tool, carrier never returned, cycle', () => {

@@ -90,12 +90,17 @@ test('the bowl a batched step takes from goes back with the last batch, not the 
   }
 })
 
+// A chunk goes to its owner only when they are free as the dough is ready. This bare dispatch (no search) would switch
+// the oven on at that very minute, so the preheat is released at the start here: the test is about the chunks.
+const freeBothForTheDough = (win) => { win.windows['buns:bake-buns.preheat'] = { ...win.windows['buns:bake-buns.preheat'], r: 0 } }
+
 test('a chunked split names the pieces each cook splits and returns the bowl after the last chunk', () => {
   const { graph, session } = run(['buns'], { cooks: 2 })
   const s = normaliseSession(session)
   s.t0 = session.startTime ?? SERVE - 4 * 3600_000
   for (const p of s.participants) p.availabilityRel = null
   const win = computeWindows(graph, s.t0, { slackBuffer: 120 })
+  freeBothForTheDough(win)
   const d = dispatch(graph, s, win.windows, { now: 0, chunkPlan: { 'buns:split-dough': [{ from: 1, to: 16, participantId: 'Ada' }, { from: 17, to: 64, participantId: 'Bea' }] } })
   const chunks = d.items.filter((it) => it.taskId === 'buns:split-dough').sort((a, b) => a.units.from - b.units.from)
   assert.deepEqual(chunks.map((it) => [it.participantId, it.units.from, it.units.to]), [['Ada', 1, 16], ['Bea', 17, 64]])
@@ -119,6 +124,7 @@ test('a chunk plan that gives one cook two parts is kept: each cook does their p
   s.t0 = session.startTime ?? SERVE - 4 * 3600_000
   for (const p of s.participants) p.availabilityRel = null
   const win = computeWindows(graph, s.t0, { slackBuffer: 120 })
+  freeBothForTheDough(win)
   const plan = [[1, 16, 'Ada'], [17, 32, 'Bea'], [33, 48, 'Ada'], [49, 64, 'Bea']]
   const d = dispatch(graph, s, win.windows, { now: 0, chunkPlan: { 'buns:split-dough': plan.map(([from, to, participantId]) => ({ from, to, participantId })) } })
   const chunks = d.items.filter((it) => it.taskId === 'buns:split-dough').sort((a, b) => a.units.from - b.units.from)
@@ -167,7 +173,9 @@ test('online: each chunk of a task keeps its cook and its units; a done chunk un
 test('fresh servings: only the batches that carry them keep the hold into the serve; the default keeps every batch', () => {
   const sinkEdges = (graph) => graph.edges.filter((e) => e.to === 'buns:sink')
   const finals = (graph) => [...new Set(sinkEdges(graph).filter((e) => e.kind === 'fs').map((e) => e.from))].sort()
-  const held = (graph) => sinkEdges(graph).filter((e) => e.kind === 'maxlag').map((e) => e.from).sort()
+  // (of the last steps: the take-outs before them carry the same hold into the serve and follow their batch)
+  const held = (graph) => sinkEdges(graph).filter((e) => e.kind === 'maxlag' && finals(graph).includes(e.from)).map((e) => e.from).sort()
+  const heldBakes = (graph) => sinkEdges(graph).filter((e) => e.kind === 'maxlag' && !finals(graph).includes(e.from)).map((e) => e.from).sort()
   const all = run(['buns'], { cooks: 1 }).graph
   assert.ok(finals(all).length >= 2, 'the buns finish in batches')
   assert.deepEqual(held(all), finals(all), 'default: every batch is served fresh, as before')
@@ -178,6 +186,9 @@ test('fresh servings: only the batches that carry them keep the hold into the se
   const g = some.graph
   assert.deepEqual(finals(g), finals(all), 'every batch is still ready by the serve')
   assert.deepEqual(held(g), [finals(all)[finals(all).length - 1]])
+  assert.deepEqual(heldBakes(all), [1, 2, 3, 4].map((i) => `buns:bake-buns.out#b${i}`), 'default: every sheet is timed to the serve from the oven on')
+  assert.deepEqual(heldBakes(g), ['buns:bake-buns.out#b3', 'buns:bake-buns.out#b4'], 'only the sheets of the fresh batch stay timed to the serve')
+  for (const id of ['buns:bake-buns.out#b1', 'buns:bake-buns.out#b2']) assert.equal(g.tasks[id].hold, Infinity, `${id} may wait`)
   for (const id of finals(g).slice(0, -1)) assert.equal(g.tasks[id].hold, Infinity, `${id} may wait`)
   const d = some.plan.dishes[0]
   assert.equal(d.late, 0)

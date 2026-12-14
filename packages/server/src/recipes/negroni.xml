@@ -147,7 +147,7 @@
                 <tool ref="strainer"/>
             </instructions>
             <outputs>
-                <output id="strained-negroni" amount="1" unit="drink">negroni in glass</output>
+                <output id="strained-negroni" amount="1" unit="drink" hold="5" hold-unit="minutes">negroni in glass</output>
                 <tool ref="mixing-glass"/>
             </outputs>
         </task>
@@ -159,7 +159,7 @@
                 <input ref="strained-negroni"/>
             </instructions>
             <outputs>
-                <output id="expressed-negroni" amount="1" unit="drink">negroni with expressed oils</output>
+                <output id="expressed-negroni" amount="1" unit="drink" hold="5" hold-unit="minutes">negroni with expressed oils</output>
             </outputs>
         </task>
         <task operation="decorate" id="garnish">

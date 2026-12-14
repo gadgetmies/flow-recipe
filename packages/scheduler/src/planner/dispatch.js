@@ -1592,7 +1592,7 @@ export function dispatch(graph, session, windows, opts = {}) {
   const dishes = graph.dishes.map((d) => {
     // the spread that matters is between the batches served fresh (those with a hold into the serve, spec §3.8)
     const into = pred.get(d.sinkId) || []
-    const held = into.filter((e) => e.kind === 'maxlag')
+    const held = into.filter((e) => e.kind === 'maxlag' && into.some((f) => f.kind === 'fs' && f.from === e.from))
     const finals = (held.length ? held : into).map((e) => rt.get(e.from)).filter(Boolean)
     const ends = finals.map((f) => f.end).filter((x) => x !== null)
     return { dishId: d.id, plannedServeRel: dishServe[d.id] ?? null, spread: ends.length ? Math.max(...ends) - Math.min(...ends) : 0, lastFinishRel: ends.length ? Math.max(...ends) : null }

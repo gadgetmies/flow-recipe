@@ -28,6 +28,12 @@ export function completionFollowUps(graph) {
   return out
 }
 
+/** The steps that take food whose hold already runs to the serve (graph/fresh.js): they continue its clock. */
+export function takesAgeingFood(graph) {
+  const ageing = new Set(graph.edges.filter((e) => e.kind === 'maxlag' && graph.tasks[e.to]?.kind === 'sink').map((e) => e.from))
+  return new Set(graph.edges.filter((e) => e.kind !== 'maxlag' && ageing.has(e.from)).map((e) => e.to))
+}
+
 /** Topological order over the edges plus the appliance sequences (Kahn; ties keep the graph's order). */
 function orderWith(graph, sequences) {
   const ids = graph.order
@@ -95,43 +101,58 @@ export function computeWindows(graph, t0, opts = {}) {
   const seqSucc = new Map()
   for (const q of sequences) { if (!seqSucc.has(q.from)) seqSucc.set(q.from, []); seqSucc.get(q.from).push(q) }
 
-  // Backward pass
-  const LF = {}
-  const LS = {}
-  for (let i = order.length - 1; i >= 0; i--) {
-    const id = order[i]
-    const t = tasks[id]
-    let lf = INF
-    if (t.kind === 'sink' && t.serveWindow) {
-      // aim at the serve time itself (spec §1.1: ready at the time asked for); the late tolerance only decides when a
-      // plan is reported late. `targetLead` plans a dish as if it had to be ready that much earlier: latest starts and
-      // the release times derived from them move with it, while the serve window (and so lateness) stays where it is
-      lf = toRel(t.serveWindow.target ?? t.serveWindow.latest, t0) - (opts.targetLead?.[t.dishId] || 0)
-    }
-    for (const e of succ.get(id)) {
-      if (e.kind === 'fs' || e.kind === 'maxlag') lf = Math.min(lf, LS[e.to])
-      else if (e.kind === 'stream') lf = Math.min(lf, LF[e.to] - (e.ffLag || 0))
-    }
-    if (lf !== INF && t.kind !== 'sink') lf -= slack
-    LF[id] = lf
-    let ls = lf === INF ? INF : lf - dur(id)
-    for (const e of succ.get(id)) {
-      if (e.kind === 'stream') ls = Math.min(ls, LS[e.to] - (e.lag || 0))
-    }
-    for (const q of seqSucc.get(id) || []) ls = Math.min(ls, LS[q.to] - q.lag)
-    if (seqSucc.has(id) && Number.isFinite(ls)) lf = Math.min(lf, ls + dur(id))
-    LF[id] = lf
-    LS[id] = ls
-  }
+  // Food that is getting older on its way to the serve (a hold that runs to the serve, graph/fresh.js). A step that
+  // takes it is never held back, since waiting only makes it older: the release time belongs to the step that starts
+  // the clock. From that step on there is no buffer between the steps either (a buffer is time the food waits): one
+  // sits before the clock starts and one before the serve, as for any dish, so the serve time survives a slow step.
+  const agedTasks = takesAgeingFood(graph)
+  const sinkHeld = new Set(graph.edges.filter((e) => e.kind === 'maxlag' && tasks[e.to]?.kind === 'sink').map((e) => e.from))
+  const servedNext = new Set(graph.edges.filter((e) => e.kind === 'fs' && tasks[e.to]?.kind === 'sink').map((e) => e.from))
+  const timedToServe = (id) => agedTasks.has(id) || sinkHeld.has(id)
 
-  // A passive task and its completion follow-up are one rigid piece: the follow-up happens when the timer fires, so its
-  // latest start is the passive task's latest finish (appliance sequences make that earlier than its own successors do)
+  // Backward pass. `targetLead` plans a dish as if it had to be ready that much earlier: its latest starts move, so
+  // the work goes earlier, while the serve window (and so lateness) stays where it is.
   const followUps = completionFollowUps(graph)
-  for (const [id, f] of followUps) {
-    if (!Number.isFinite(LS[id]) || frozen[f]) continue
-    const ls = LS[id] + dur(id)
-    if (ls < LS[f]) { LS[f] = ls; LF[f] = Math.min(LF[f], ls + dur(f)) }
+  const backward = (targetLead) => {
+    const LF = {}
+    const LS = {}
+    for (let i = order.length - 1; i >= 0; i--) {
+      const id = order[i]
+      const t = tasks[id]
+      let lf = INF
+      // aim at the serve time itself (spec §1.1: ready at the time asked for); the late tolerance only decides when a
+      // plan is reported late
+      if (t.kind === 'sink' && t.serveWindow) lf = toRel(t.serveWindow.target ?? t.serveWindow.latest, t0) - (targetLead?.[t.dishId] || 0)
+      for (const e of succ.get(id)) {
+        if (e.kind === 'fs' || e.kind === 'maxlag') lf = Math.min(lf, LS[e.to])
+        else if (e.kind === 'stream') lf = Math.min(lf, LF[e.to] - (e.ffLag || 0))
+      }
+      if (lf !== INF && t.kind !== 'sink' && (!timedToServe(id) || servedNext.has(id))) lf -= slack
+      LF[id] = lf
+      let ls = lf === INF ? INF : lf - dur(id)
+      for (const e of succ.get(id)) {
+        if (e.kind === 'stream') ls = Math.min(ls, LS[e.to] - (e.lag || 0))
+      }
+      for (const q of seqSucc.get(id) || []) ls = Math.min(ls, LS[q.to] - q.lag)
+      if (seqSucc.has(id) && Number.isFinite(ls)) lf = Math.min(lf, ls + dur(id))
+      LF[id] = lf
+      LS[id] = ls
+    }
+    // A passive task and its completion follow-up are one rigid piece: the follow-up happens when the timer fires, so
+    // its latest start is the passive task's latest finish (appliance sequences make that earlier than its own
+    // successors do)
+    for (const [id, f] of followUps) {
+      if (!Number.isFinite(LS[id]) || frozen[f]) continue
+      const ls = LS[id] + dur(id)
+      if (ls < LS[f]) { LS[f] = ls; LF[f] = Math.min(LF[f], ls + dur(f)) }
+    }
+    return { LF, LS }
   }
+  const { LF, LS } = backward(opts.targetLead)
+  // the latest starts against the real serve times: what the release times of the last steps are measured from
+  // (`<dish>@food` in targetLead: where moving the work before them was not enough, the food is made earlier too)
+  const foodLead = Object.fromEntries(graph.dishes.map((d) => [d.id, opts.targetLead?.[`${d.id}@food`] || 0]))
+  const realLS = opts.targetLead && Object.values(opts.targetLead).some((x) => x > 0) ? backward(foodLead).LS : LS
 
   // Forward pass (resource-free), origin = 0
   const ES = {}
@@ -148,18 +169,26 @@ export function computeWindows(graph, t0, opts = {}) {
     ES[id] = es
   }
 
-  // Release times from freshness: a producer with finite hold may not start earlier than LS − hold.
+  // Release times from freshness. A hold is a maximum lag to the step that ends it (the next step, or the serve): the
+  // step is released so that it ends `hold` before that step's latest start, and never after its own latest start (on
+  // time comes first: a hold shorter than the work that follows cannot be kept, and is reported). A step that takes
+  // food which is already on its way to the serve is never held back (see above). The steps timed to the serve, and
+  // what they take (the ice for a drink stirred just before it), are released against the real serve time: an earlier
+  // internal target moves the work before them, not the food.
   const windows = {}
   let shortfall = 0 // seconds the worst dish is late with unlimited people
   let minLS = INF
   for (const id of order) {
     const t = tasks[id]
     let r = -INF
-    const hold = t.hold === undefined || t.hold === null ? INF : t.hold
-    // release: a producer with a finite hold may not start more than `hold` before its latest start; a task can ask to
-    // be released even later (`releaseLead`, e.g. taking things out of the fridge just in time)
-    const lead = Number.isFinite(t.releaseLead) ? Math.min(t.releaseLead, hold) : hold
-    if (Number.isFinite(lead) && Number.isFinite(LS[id])) r = LS[id] - lead
+    const L = timedToServe(id) || succ.get(id).some((e) => e.kind !== 'maxlag' && timedToServe(e.to)) ? realLS : LS
+    if (!agedTasks.has(id) && Number.isFinite(L[id])) {
+      // a task can ask to be released even later (`releaseLead`, e.g. taking things out of the fridge just in time)
+      const ahead = Number.isFinite(t.releaseLead) ? t.releaseLead : INF
+      const held = succ.get(id).filter((e) => e.kind === 'maxlag' && Number.isFinite(e.hold) && Number.isFinite(L[e.to]))
+      if (held.length) r = Math.min(L[id], Math.min(...held.map((e) => L[e.to] - Math.min(e.hold, ahead))) - dur(id))
+      else if (Number.isFinite(t.hold) || Number.isFinite(ahead)) r = L[id] - Math.min(t.hold ?? INF, ahead)
+    }
     if (opts.notBefore && Number.isFinite(opts.notBefore[id])) r = Math.max(r, toRel(opts.notBefore[id], t0))
     const anchored = Number.isFinite(r)
     const w = { ES: ES[id], LF: LF[id], LS: LS[id], r, anchored, duration: dur(id), slack: Number.isFinite(LS[id]) ? LS[id] - ES[id] : INF }
@@ -169,6 +198,24 @@ export function computeWindows(graph, t0, opts = {}) {
     // plan may use up and still be on time.)
     if (t.kind === 'sink' && t.serveWindow) shortfall = Math.max(shortfall, ES[id] - toRel(t.serveWindow.latest, t0))
     if (t.kind !== 'sink' && Number.isFinite(LS[id])) minLS = Math.min(minLS, LS[id])
+  }
+
+  // One clock, several holds: a later step of the same food may keep shorter than what is left of the first hold (the
+  // fondant keeps 10 min from the oven, 5 min once it is on its plate). Those steps follow at once, so it is the step
+  // that starts the clock that waits: it is released so that each of them ends within its own hold of the serve.
+  const need = {}
+  for (let i = order.length - 1; i >= 0; i--) {
+    const id = order[i]
+    if (!timedToServe(id) || frozen[id]) continue
+    let n = need[id] ?? -INF
+    for (const e of succ.get(id)) if (e.kind === 'maxlag' && tasks[e.to].kind === 'sink' && Number.isFinite(e.hold) && Number.isFinite(realLS[e.to])) n = Math.max(n, realLS[e.to] - e.hold - dur(id))
+    if (!Number.isFinite(n)) continue
+    if (!agedTasks.has(id)) { if (Number.isFinite(realLS[id])) { windows[id].r = Math.max(windows[id].r, Math.min(realLS[id], n)); windows[id].anchored = true } continue }
+    // the food itself comes from the steps before that are on the clock already; a step that only starts one here
+    // (chives for the garnish) is the head of the chain only when there is no other
+    const before = pred.get(id).filter((e) => e.kind !== 'maxlag' && timedToServe(e.from))
+    const food = before.some((e) => agedTasks.has(e.from)) ? before.filter((e) => agedTasks.has(e.from)) : before
+    for (const e of food) need[e.from] = Math.max(need[e.from] ?? -INF, n - dur(e.from))
   }
 
   // ... and so is its release: a follow-up that may not start before r (its output has a hold) means the passive task
