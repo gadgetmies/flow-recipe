@@ -94,3 +94,16 @@ test('browning and sautéing are hands-on for their whole duration', async () =>
     assert.equal(t.completion, null)
   }
 })
+
+// Decision B (N3), the reporting half: every hold the plan does not keep is said, with what waits and for how long
+test('a hold that is not kept is reported: what is over, how long before its use or the serve, and how long it keeps', async () => {
+  const { buildSession, planAndSimulate, FIVE_COURSE } = await import('../scripts/plan-audit.mjs')
+  const built = buildSession({ dishes: FIVE_COURSE, cooks: 2, seed: 1, mise: false })
+  const { draft } = planAndSimulate(built)
+  const holds = draft.diagnostics.filter((d) => d.code === 'HOLD')
+  // the seared scallops wait for their plates past their 3 min with two cooks: it used to go unsaid
+  // (the hold is still measured to the next step, not through to the serve: that half of decision B is open)
+  const scallops = holds.filter((d) => d.dish === 'scallops-beurre-blanc' && /^'Sear: seasoned scallop' is over \d+ min before .*; it keeps 3 min/.test(d.message))
+  assert.ok(scallops.length > 0, holds.map((d) => d.message).join(' | '))
+  for (const d of holds) assert.ok(d.delta >= 60 && d.task && d.to, d.message)
+})

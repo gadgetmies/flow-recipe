@@ -721,7 +721,7 @@ check('DIAG_FALSE_ALARM', (x, out) => {
   for (const d of x.plan.diagnostics || []) if (/^(CRITICAL_PATH|REPAIR_|START_EARLIER|LATE|NEEDS_HELPER)/.test(d.code)) out(`${d.code} on a plan with every dish on time: ${d.message}`, { code: d.code })
 })
 check('DIAG_OTHER', (x, out) => {
-  for (const d of [...(x.graph.diagnostics || []), ...(x.plan.diagnostics || [])]) if (!['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(d.code) && !/^(CRITICAL_PATH|REPAIR_|SPREAD|START_EARLIER)/.test(d.code)) out(`${d.code}: ${d.message}`, { code: d.code })
+  for (const d of [...(x.graph.diagnostics || []), ...(x.plan.diagnostics || [])]) if (!['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(d.code) && !/^(CRITICAL_PATH|REPAIR_|SPREAD|HOLD|START_EARLIER)/.test(d.code)) out(`${d.code}: ${d.message}`, { code: d.code })
   for (const it of x.items) if (it.kind === 'blocked' && x.E(it) - x.S(it) > 60000) out(`BLOCKED: ${it.who} ${clock(x.S(it))}–${clock(x.E(it))} ${it.instructions}`, { code: 'BLOCKED' })
 })
 // A cook waits for a tool while an instance of it is in no step and holds nothing.

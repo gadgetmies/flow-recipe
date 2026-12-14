@@ -14,6 +14,8 @@ import { withFreshChoice, freshVariants, fixFreshChoices } from '../graph/fresh.
 export { mergePolicy, normaliseParticipant, computeWindows, dispatch, checkPlan, shoppingList, objective, objectiveOf, detectChains, balanceChain, applyChainHints, sinkRate, improve, repair }
 
 const INF = Number.POSITIVE_INFINITY
+/** A hold is reported as not kept from this many seconds over it. */
+const HOLD_TOLERANCE = 60
 
 /** Normalise a Session (README §4): policy defaults, participant defaults, origin. */
 export function normaliseSession(session) {
@@ -220,6 +222,13 @@ function planOne(graph, session, options = {}) {
       chains: balances.map((b) => ({ chainId: b.chainId, dishId: b.dishId, stream: b.stream, units: b.units, organisation: b.organisation, groups: b.groups, replicas: b.replicas, workforce: b.workforce, cycle: b.cycle, sink: { binding: b.sink.binding, rate: Number.isFinite(b.sink.rate) ? b.sink.rate : null, bufferUnits: Number.isFinite(b.sink.bufferUnits) ? b.sink.bufferUnits : null, bindsChain: b.sink.bindsChain }, perBurst: b.perBurst.map((x) => ({ units: x.units, workforce: x.workforce, organisation: x.organisation, slack: Math.round(x.slack) })) })),
     },
     shoppingList: shoppingList(s),
+  }
+  // every hold the plan does not keep is said (decision B): what waits, how long, and how long it keeps
+  for (const x of freshness(result, planGraph)) {
+    if (x.gap - x.hold < HOLD_TOLERANCE) continue
+    const from = planGraph.tasks[x.from], to = planGraph.tasks[x.to]
+    const until = to?.kind === 'sink' ? 'it is served' : `'${to?.title ?? x.to}' starts`
+    diagnostics.push({ code: 'HOLD', message: `'${from?.title ?? x.from}' is over ${wholeMinutes(x.gap)} min before ${until}; it keeps ${wholeMinutes(x.hold)} min.`, task: x.from, to: x.to, dish: from?.dishId ?? to?.dishId ?? null, delta: Math.round(x.gap - x.hold) })
   }
   const violations = diagnostics.some((x) => x.code === 'NO_PARTICIPANTS') ? [] : checkPlan(result, planGraph, { minPassive: policy.minAppointmentPassiveSeconds })
   if (violations.length) {
