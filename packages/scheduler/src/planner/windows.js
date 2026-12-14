@@ -66,7 +66,9 @@ function toRel(ms, t0) {
  *   the people there are,
  *   notBefore: { [taskId]: epoch ms } release a fresh producer no earlier than this (its output was ready too long
  *   before it was actually used in an earlier try) }
- * @returns {{ windows: Object<string, Window>, criticalPathInfeasible: boolean, suggestedStart: number }}
+ * @returns {{ windows: Object<string, Window>, criticalPathInfeasible: boolean, criticalShortfall: number, suggestedStart: number }}
+ *  criticalPathInfeasible: a dish cannot be ready by the end of its serve window even with unlimited people, by
+ *  criticalShortfall seconds
  *  Window = { ES, LF, LS, r, anchored, duration, slack }
  */
 export function computeWindows(graph, t0, opts = {}) {
@@ -136,7 +138,9 @@ export function computeWindows(graph, t0, opts = {}) {
   const fwdDur = (id) => (frozen[id] ? Math.max(0, frozen[id].end - frozen[id].start) : dur(id))
   for (const id of order) {
     if (frozen[id]) { ES[id] = frozen[id].start; continue }
-    let es = 0
+    // work cannot start before now (0); a serve is no work: the dish is served when its last steps are over, which in a
+    // re-plan after the meal was before now
+    let es = tasks[id].kind === 'sink' && pred.get(id).length ? -INF : 0
     for (const e of pred.get(id)) {
       if (e.kind === 'fs' || e.kind === 'maxlag') es = Math.max(es, ES[e.from] + fwdDur(e.from))
       else if (e.kind === 'stream') es = Math.max(es, ES[e.from] + (e.lag || 0))
@@ -146,7 +150,7 @@ export function computeWindows(graph, t0, opts = {}) {
 
   // Release times from freshness: a producer with finite hold may not start earlier than LS − hold.
   const windows = {}
-  let infeasible = false
+  let shortfall = 0 // seconds the worst dish is late with unlimited people
   let minLS = INF
   for (const id of order) {
     const t = tasks[id]
@@ -160,7 +164,10 @@ export function computeWindows(graph, t0, opts = {}) {
     const anchored = Number.isFinite(r)
     const w = { ES: ES[id], LF: LF[id], LS: LS[id], r, anchored, duration: dur(id), slack: Number.isFinite(LS[id]) ? LS[id] - ES[id] : INF }
     windows[id] = w
-    if (!frozen[id] && Number.isFinite(LS[id]) && ES[id] > LS[id] + 1e-9) infeasible = true
+    // "even with unlimited people a dish cannot be ready in time": its earliest finish without any waiting is past its
+    // serve window. (Not ES > LS of some step: latest starts carry the slack and the earlier internal targets, which a
+    // plan may use up and still be on time.)
+    if (t.kind === 'sink' && t.serveWindow) shortfall = Math.max(shortfall, ES[id] - toRel(t.serveWindow.latest, t0))
     if (t.kind !== 'sink' && Number.isFinite(LS[id])) minLS = Math.min(minLS, LS[id])
   }
 
@@ -192,7 +199,7 @@ export function computeWindows(graph, t0, opts = {}) {
     }
   }
 
-  return { windows, criticalPathInfeasible: infeasible, suggestedStart: minLS === INF ? 0 : minLS }
+  return { windows, criticalPathInfeasible: shortfall > 1e-9, criticalShortfall: shortfall, suggestedStart: minLS === INF ? 0 : minLS }
 }
 
 /** Tighten a consumer's latest start once its producer is placed (spec §5.5 step 2). */

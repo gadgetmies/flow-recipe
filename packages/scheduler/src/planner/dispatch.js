@@ -1085,6 +1085,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (pr === null) continue
       if (pr > t + 1e-9) { waitingTimes.push(pr); continue }
       if (r.readySince === null) r.readySince = Math.max(pr, t)
+      r.inputsAt = pr
       // cold ingredients go back soon after their last use (graph/mise.js): due from the moment that use is over
       if (r.task.putBack && Number.isFinite(r.task.backWithin) && !Number.isFinite(r.window.LS)) r.window = { ...r.window, LS: pr + r.task.backWithin, LF: pr + r.task.backWithin + r.window.duration }
       if (r.fixedStart !== null) {
@@ -1126,8 +1127,9 @@ export function dispatch(graph, session, windows, opts = {}) {
       r.waitedFor = null
       const waitFor = (type, resource) => { r.waitedFor = { type, resource, since: r.waited && r.waited.type === type ? r.waited.since : t } }
       if (task.kind === 'sink') {
-        const earliest = task.serveWindow ? (task.serveWindow.earliest - session.t0) / 1000 : t
-        const st = Math.max(t, earliest)
+        // served when its last steps are over, which in a re-plan after the meal was before now
+        const earliest = task.serveWindow ? (task.serveWindow.earliest - session.t0) / 1000 : r.inputsAt
+        const st = Math.max(r.inputsAt, earliest)
         r.status = 'placed'; r.start = st; r.activeEnd = st; r.end = st; r.participant = null
         dishServe[task.dishId] = st
         // the dish is served: the containers that held its finished food are free (dirty) from the serve on

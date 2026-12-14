@@ -105,13 +105,19 @@ export function repairHolding(ctx) {
   return { result: alt, graph: graph2, windows: win.windows, late, diagnostic: { code: 'REPAIR_HOLDING', message: `A holding resource decouples portions from the serve time. ${notes}.`, delta: ctx.late - late, holding: targets.map((t) => ({ dish: t.dish.id, type: t.holding.type })) } }
 }
 
+/** A delay in whole minutes, rounded up: a dish 20 s late is "1 min" late, never "0 min". */
+export const wholeMinutes = (seconds) => Math.ceil(seconds / 60)
+
+/** Portions count as finishing further apart than the hold from half a minute over it: the messages speak in minutes. */
+export const SPREAD_TOLERANCE = 30
+
 /** Rung 5: report the serve-window spread of dishes whose sequential batches cannot all be hot (nothing to change). */
 export function repairSpread(ctx) {
   const { graph, result } = ctx
   const out = []
   for (const gd of graph.dishes) {
     const dd = (result.dishes || []).find((x) => x.dishId === gd.id)
-    if (!dd || !Number.isFinite(gd.hold) || !(dd.spread > gd.hold)) continue
+    if (!dd || !Number.isFinite(gd.hold) || !(dd.spread - gd.hold >= SPREAD_TOLERANCE)) continue
     out.push({ code: 'REPAIR_SPREAD', message: `${gd.title}: the batches finish ${minutes(dd.spread)} min apart, ${minutes(dd.spread - gd.hold)} min more than the ${minutes(gd.hold)} min hold; they are scheduled back-to-back so the spread is minimal.`, dish: gd.id, delta: dd.spread - gd.hold })
   }
   return out
@@ -129,7 +135,7 @@ export function repairDelay(ctx) {
     const gd = graph.dishes.find((x) => x.id === d.dishId)
     const shared = gd.serveTime === worstDish.serveTime
     const delta = shared ? worst.late : d.late
-    out.push({ code: 'REPAIR_DELAY', message: `${gd.title}: serve ${minutes(delta)} min later (${new Date(gd.serveTime + delta * 1000).toISOString().slice(11, 16)} UTC)${shared && late.length > 1 ? ', together with the dishes sharing its serve time' : ''}. Proposal, not applied.`, dish: gd.id, delta, proposedServeTime: gd.serveTime + Math.ceil(delta) * 1000 })
+    out.push({ code: 'REPAIR_DELAY', message: `${gd.title}: serve ${wholeMinutes(delta)} min later (${new Date(gd.serveTime + delta * 1000).toISOString().slice(11, 16)} UTC)${shared && late.length > 1 ? ', together with the dishes sharing its serve time' : ''}. Proposal, not applied.`, dish: gd.id, delta, proposedServeTime: gd.serveTime + Math.ceil(delta) * 1000 })
   }
   return out
 }
@@ -144,8 +150,8 @@ export function repairStart(ctx) {
   const cooks = session.participants.filter((p) => p.role !== 'spectator').length
   const given = session.startTime !== null && session.startTime !== undefined
   const msg = given
-    ? `Start ${minutes(shortfall)} min earlier${infeasible ? ' (the critical path does not fit from this start)' : ''}, or add a participant (${cooks} now).`
-    : `Add a participant (${cooks} now) or start ${minutes(shortfall)} min earlier; ${infeasible ? 'the critical path does not fit' : 'the people are the bottleneck'}.`
+    ? `Start ${wholeMinutes(shortfall)} min earlier${infeasible ? ' (the critical path does not fit from this start)' : ''}, or add a participant (${cooks} now).`
+    : `Add a participant (${cooks} now) or start ${wholeMinutes(shortfall)} min earlier; ${infeasible ? 'the critical path does not fit' : 'the people are the bottleneck'}.`
   return [{ code: 'REPAIR_START', message: `${msg} Proposal, not applied.`, delta: shortfall, participants: cooks }]
 }
 

@@ -779,6 +779,8 @@ check('SIM_DIAG', (x, out, ctx) => {
     if (['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(code)) out(`${code} first at ${clock(d.at)}: ${d.message}`, { code })
     else if (/^(CRITICAL_PATH|REPAIR_|SPREAD|START_EARLIER|NEEDS_HELPER|LATE)/.test(code)) {
       const worst = Math.max(0, ...Object.values(ctx.run.simMetrics?.lateness || {}).map((v) => v || 0))
+      // how far apart the batches finish is not about lateness: a false alarm only when the run ended without it
+      if (/SPREAD/.test(code) && (x.plan.diagnostics || []).some((f) => f.code === code)) continue
       if (worst <= LIMITS.lateSeconds) out(`false alarm: ${code} first at ${clock(d.at)} (${mins(d.at - ctx.run.simStart)} in); the run ends with every dish within ${LIMITS.lateSeconds} s: ${d.message}`, { code, falseAlarm: true })
     }
   }

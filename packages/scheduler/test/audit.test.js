@@ -37,6 +37,7 @@ for (const s of SESSIONS) {
     if (s.simSeed) {
       const sim = simulateFrom(built, draft, { simSeed: s.simSeed })
       cache.sim = audit({ ...built, plan: sim.final, phase: 'sim', run: sim })
+      cache.final = sim.final
     }
     return cache
   }
@@ -66,6 +67,18 @@ test('buns + negroni, simulated: after the re-plans every step takes the contain
 test('buns + negroni, simulated: no re-plan breaks an invariant or leaves a step unscheduled', () => {
   const found = SESSIONS[1].run().sim
   assert.deepEqual(found.filter((v) => v.check === 'SIM_DIAG' && ['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(v.code)).map((v) => v.detail), [])
+})
+
+// N12: the last re-plans of a run happen during the washing-up; a dish whose steps are all done was served when they
+// were over, not "now" (which made the final plan call it an hour late)
+test('buns + negroni, simulated: after the meal the plan still says when each dish was served', () => {
+  const { final } = SESSIONS[1].run()
+  const cooking = (dishId) => final.lanes.flatMap((l) => l.items).filter((it) => it.dishId === dishId && ['work', 'resume', 'appointment'].includes(it.kind))
+  for (const d of final.dishes) {
+    const last = Math.max(...cooking(d.dishId).map((it) => it.passiveUntil || it.actualEnd || it.end))
+    // (the last re-plan may have seen the last step still running: up to the re-plan threshold of 90 s apart)
+    assert.ok(d.plannedServe <= Math.max(d.serveTarget, last) + 90_000, `${d.dishId}: served ${new Date(d.plannedServe).toISOString().slice(11, 19)}, last step over ${new Date(last).toISOString().slice(11, 19)}`)
+  }
 })
 
 // N8: "waiting for a free kitchen scale" was the reason a step once had, shown for a gap in which the cook stood by
