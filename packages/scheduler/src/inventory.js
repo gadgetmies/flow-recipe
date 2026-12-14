@@ -10,7 +10,7 @@ export const TOOL_TYPES = [
   // carriers and containers
   { type: 'bowl', count: 4, capacity: { number: 4, unit: 'l' }, kept: 'cupboard', forMeasured: true },
   { type: 'large-bowl', count: 1, capacity: { number: 8, unit: 'l' }, kept: 'cupboard' },
-  { type: 'cup', count: 6, capacity: { number: 0.3, unit: 'l' }, kept: 'cupboard', forMeasured: true },
+  { type: 'cup', count: 12, capacity: { number: 0.3, unit: 'l' }, kept: 'cupboard', forMeasured: true },
   { type: 'jug', name: 'measuring jug', count: 1, capacity: { number: 1, unit: 'l' }, kept: 'cupboard', measures: { kind: 'volume', min: 50, max: 1000, holds: true, soil: 'rinse' } },
   { type: 'plate', count: 6, capacity: null, kept: 'cupboard' },
   { type: 'serving-plate', count: 2, capacity: null, kept: 'cupboard' },

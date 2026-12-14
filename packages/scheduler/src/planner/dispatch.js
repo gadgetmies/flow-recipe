@@ -851,6 +851,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if ((b.reserved || b.inherited || isCarrier) && !returns.has(b.type)) binding = myKey
       const until = binding ? end : activeEnd
       tools.acquire(inst, { until, binding })
+      if (binding) inst.filledBy = task
       // a tool this task returns (empties) is no longer bound to the input it held
       if (!binding) inst.binding = null
       inst.lastUse = { dishId: task.dishId, recipeTaskId: task.recipeTaskId, unitStream: task.unitStream || null, station: task.context?.station || null, feeds: (succ.get(r.id) || []).filter((e) => e.kind !== 'maxlag').map((e) => e.to) }
@@ -887,7 +888,22 @@ export function dispatch(graph, session, windows, opts = {}) {
         r.boundTools.push({ instance: inst, soil: 'none', binding: myKey, reserved: true, type: inst.type, carried: true })
         toolRefs.push({ type: inst.type, instanceId: inst.id })
       } else {
-        tools.release(inst, start, inst.state === 'clean' ? 'rinse' : 'none', { unbind: true })
+        // The scheduler follows the food (a container is occupied from the step that fills it until a step empties it
+        // or the dish is served). This step takes from a container it does not name:
+        // - other steps still take from it too: it stays as it is, whoever empties it is the last of them;
+        // - a measured amount is poured in, and a step that names a container of its own moves the food there: the
+        //   old one is empty (and dirty) when this step is over;
+        // - otherwise the step works on the food where it is, and its result is in that container.
+        const shared = [...rt.values()].some((x) => x !== r && x.status === 'pending' && x.task.kind !== 'sink' && predKeys(x).has(inst.binding))
+        const emptied = isMeasuringTask(inst.filledBy) || (task.tools || []).some((x) => x.mode === 'reserved')
+        toolRefs.push({ type: inst.type, instanceId: inst.id })
+        if (shared) tools.acquire(inst, { until: activeEnd })
+        else if (emptied) tools.release(inst, activeEnd, inst.state === 'clean' ? 'rinse' : 'none', { unbind: true })
+        else {
+          tools.acquire(inst, { until: end, binding: myKey })
+          inst.filledBy = task
+          r.boundTools.push({ instance: inst, soil: 'none', binding: myKey, reserved: true, type: inst.type, carried: true })
+        }
       }
     }
     return toolRefs
