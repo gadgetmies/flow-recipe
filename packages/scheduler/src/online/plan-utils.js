@@ -171,6 +171,10 @@ export function settle(plan, graph) {
   const ofTask = (it) => sequenced(it) && !/@done$/.test(it.uuid)
   const moved = new Map() // uuid → item with its new times
   const cur = (it) => moved.get(it.uuid) || it
+  // the sequence of the steps that use one tool is the plan's, whatever moves: a step pushed past a later user of
+  // its bowl still has the bowl first (else the two wait for each other when the later one needs its result)
+  const planned = new Map(plan.lanes.flatMap((l) => l.items).map((it) => [it.uuid, it.start]))
+  const before = (o, it) => planned.get(o.uuid) < planned.get(it.uuid) || (planned.get(o.uuid) === planned.get(it.uuid) && o.uuid < it.uuid)
   for (let round = 0; round < 200; round++) {
     let changed = false
     const overAt = new Map() // taskId → when the task is over
@@ -187,7 +191,7 @@ export function settle(plan, graph) {
           let at = it.start
           for (const dep of it.dependencies || []) if (dep !== it.taskId && !stream.has(`${dep}>${it.taskId}`) && overAt.has(dep)) at = Math.max(at, overAt.get(dep))
           for (const t of it.tools || []) for (const o of users.get(t.instanceId)) {
-            if (o.participantId !== it.participantId && (o.start < it.start || (o.start === it.start && o.uuid < it.uuid)) && !sharedByDesign(o, it, stream)) at = Math.max(at, o.end)
+            if (o.participantId !== it.participantId && before(o, it) && !sharedByDesign(o, it, stream)) at = Math.max(at, o.end)
           }
           // moved by what it waits for: its place in the lane may be further back now, so the next round sequences it
           const waits = at > it.start

@@ -79,3 +79,14 @@ test('an event without a re-plan settles the plan; the drift against the planner
   assert.equal(res.replanNeeded, true)
   assert.match(res.reason, /120 s late/)
 })
+
+test('settle: a step pushed past a later user of its pot still has the pot first', () => {
+  const pot = [{ type: 'pot', instanceId: 'pot#1' }]
+  const plan = { diagnostics: [], dishes: [], lanes: [
+    { participantId: 'p1', items: [item('whisk', 'p1', 0, 2, { status: 'started', start: min(1.5), end: min(3.5), tools: pot }), item('season', 'p1', 2.2, 2.3, { dependencies: ['whisk'], tools: pot })] },
+    { participantId: 'p2', items: [item('dish-up', 'p2', 3, 4, { dependencies: ['season'], tools: pot })] },
+  ] }
+  const out = byId(settle(plan, graph).plan)
+  assert.equal(out.season.start, min(3.5))
+  assert.equal(out['dish-up'].start, out.season.end, 'dishing up follows the seasoning; the two do not wait for each other')
+})
