@@ -202,6 +202,8 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     const placesOf = new Map(((state.session?.inventory ?? session.inventory ?? defaultInventory()).stations ?? []).map((x) => [x.type, Math.max(1, Number(x.count) || 1)]))
     const workPlace = (it) => {
       const task = state.graph?.tasks?.[it.taskId]
+      // (washing up is no recipe step: the sink is its place all the same)
+      if (it.kind === 'cleaning') return placesOf.has(it.context?.station) ? it.context.station : null
       if (!task || task.gather || task.setUp || task.putBack) return null
       const st = it.context?.station
       return st && placesOf.has(st) ? st : null
@@ -245,6 +247,28 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         say(now, `${nameOf(target.participantId)} handles appointment: ${due.item.title}`)
       }
     }
+    // a container a step lists that already holds one of its inputs (the dough's bowl), not a fresh one
+    const inputsHeldIn = (it, type) => {
+      const preds = (state.graph?.edges || []).filter((e) => e.to === it.taskId).map((e) => e.from)
+      return state.plan.lanes.flatMap((l) => l.items).some((x) => preds.includes(x.taskId) && (x.tools || []).some((u) => u.type === type && (it.tools || []).some((v) => v.instanceId === u.instanceId)))
+    }
+    const mayStartEarly = (it) => {
+      if (it.kind !== 'work' && it.kind !== 'cleaning') return false
+      const task = state.graph?.tasks?.[it.taskId]
+      // washing up early: only once everything planned with that tool before it is done (a sheet still holding
+      // buns is not washed)
+      if (it.kind === 'cleaning') {
+        const inst = String(it.uuid).replace(/^clean:/, '').replace(/:\d+$/, '')
+        return state.plan.lanes.every((l) => l.items.every((x) => x === it || x.status === 'done' || !(x.tools || []).some((u) => u.instanceId === inst) || x.start >= it.start))
+      }
+      if (!task || Number.isFinite(task.hold) || Number.isFinite(task.releaseLead) || task.gather) return false
+      // nor a step with a timer or an appliance (a preheat, a bake, a simmer: their timing is the plan's), nor one that
+      // takes a container of its own (starting early would tie it up longer than the plan allows for, and others wait)
+      if ((task.passive || 0) > 0 || task.appliance) return false
+      const held = new Set((it.tools || []).map((x) => x.type))
+      if ((task.tools || []).some((x) => x.mode === 'reserved' && held.has(x.type) && !inputsHeldIn(it, x.type))) return false
+      return true
+    }
     // 3. starts (re-read the lane after every event: an apply() may have re-planned)
     for (const laneId of state.plan.lanes.map((l) => l.participantId)) {
       const lane = state.plan.lanes.find((l) => l.participantId === laneId)
@@ -257,8 +281,10 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         .sort((a, b) => a.start - b.start)[0]
       if (!next) continue
       // a step that follows someone at a storage place goes when they have left it (nobody marks that in the app),
-      // otherwise at its planned start
-      if (next.after) { if (leftPlaceAt(next) > now) continue } else if (next.start > now) continue
+      // otherwise at its planned start, or earlier when the cook is free, what it needs is ready and starting early
+      // spoils nothing: a cook does not stand idle waiting for the clock. Timed steps, checks and steps whose result
+      // keeps only for a while (a hold) still wait for their planned time.
+      if (next.after) { if (leftPlaceAt(next) > now) continue } else if (next.start > now && !mayStartEarly(next)) continue
       if (!depsDone(next)) continue
       if (next.kind === 'appointment' && next.window && next.window.earliest > now) continue
       const place = workPlace(next)
