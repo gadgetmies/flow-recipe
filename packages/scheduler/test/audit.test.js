@@ -17,7 +17,9 @@ const SESSIONS = [
   {
     name: 'buns + negroni, 2 cooks',
     dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 2, mise: true, simSeed: 1,
-    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', PUT_BACK_USED: 'N6', STATION_TEXT: 'N15', DURATION: 'N15', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', PING_PONG: 'N18' },
+    // (IDLE_WAIT, N18: with work that ties nothing up no longer held back, a cook is free before the buns go to the rack,
+    // which waits for its freshness release: the rack step's own hold before the serve, finding 7 of the review)
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', PUT_BACK_USED: 'N6', STATION_TEXT: 'N15', DURATION: 'N15', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', PING_PONG: 'N18', IDLE_WAIT: 'N18' },
     // (PING_PONG: the draft's N18 shows in the run too since cooks start ready work before its planned time)
     sim: { NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', PING_PONG: 'N18' },
   },

@@ -12,6 +12,9 @@ export const DEFAULT_POLICY = Object.freeze({
   cleaning: 'shared',
   endOfSessionCleaning: true,
   miseEnPlace: false,
+  // Floating work that would tie something up by starting early (a container of its own, an appliance or a timer) starts
+  // no earlier than this before its latest start; other work whose result keeps starts as soon as its inputs are ready
+  // and someone is free (dispatch.js). A hold (the result spoils) delays any start (release times, spec §5.3).
   floatWindowSeconds: 3600,
   // Measuring (spec §3.7, §5.5): one person measures, for any number of dishes. Another person takes over only a whole
   // dish nobody has started (when they would otherwise be idle) or when the measurer is over their fair share by more

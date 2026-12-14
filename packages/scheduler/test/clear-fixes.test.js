@@ -84,11 +84,18 @@ test('the two transfer-to-rack batches of the buns use two different racks (revi
 })
 
 // ---- finding 15 / L3: the float window under mise en place -------------------------------------------------------
-test('with mise en place, floating work still starts at most the float window before its latest start (review L3)', () => {
+// (rule changed at the user's request: a start is pushed back only when its result would spoil or when starting early
+// ties something up, a container of its own, an appliance or a timer; the float window applies to those only)
+test('with mise en place, floating work that ties something up starts at most the float window before its latest start; other work when it can (review L3)', () => {
   const res = planOf(['buns', 'negroni'])
   const items = res.plan.lanes.flatMap((l) => l.items)
+  // peeling the orange takes no container and the peel keeps: it is not held back, it goes with the opening prep
   const peel = items.find((it) => it.taskId === 'negroni-2:peel-orange' && it.kind === 'work')
   const express = items.find((it) => it.taskId === 'negroni-2:express-peel' && it.kind === 'work')
   assert.ok(peel && express)
-  assert.ok(express.start - peel.start <= 3600_000 + 5 * 60_000, `peel-orange runs ${Math.round((express.start - peel.start) / 60000)} min before express-peel`)
+  assert.ok(peel.start <= res.plan.startTime + 30 * 60_000, `peel-orange starts ${Math.round((peel.start - res.plan.startTime) / 60000)} min into the session`)
+  // the preheat (an appliance) is still not started more than the float window before the oven is used
+  const pre = items.find((it) => it.taskId === 'buns:bake-buns.preheat' && it.kind === 'work')
+  const firstIn = Math.min(...items.filter((it) => /^buns:bake-buns\.in#/.test(it.taskId) && it.kind === 'work').map((it) => it.start))
+  assert.ok(firstIn - pre.start <= 3600_000, `the preheat starts ${Math.round((firstIn - pre.start) / 60000)} min before the first sheet goes in`)
 })
