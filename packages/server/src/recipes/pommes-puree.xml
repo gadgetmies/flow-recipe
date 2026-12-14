@@ -102,8 +102,8 @@
             <inputs><input ref="tender-potatoes"/></inputs>
             <tools><tool ref="pot" reserved="true" soil="none"/><tool ref="sieve" reserved="true" soil="wash"/><tool ref="large-bowl" reserved="true" soil="wash"/></tools>
             <outputs>
-                <output id="drained-potatoes" hold="5" hold-unit="minutes">drained potatoes</output>
-                <output id="cooking-liquid" hold="5" hold-unit="minutes">buttery cooking liquid</output>
+                <output id="drained-potatoes" in="sieve" hold="5" hold-unit="minutes">drained potatoes</output>
+                <output id="cooking-liquid" in="large-bowl" hold="5" hold-unit="minutes">buttery cooking liquid</output>
                 <tool ref="spoon"/>
             </outputs>
             <instructions>

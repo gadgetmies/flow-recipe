@@ -436,7 +436,11 @@ export function dispatch(graph, session, windows, opts = {}) {
     for (const e of pred.get(r.id) || []) {
       const pr = rt.get(e.from)
       if (!pr) continue
-      for (const o of pr.task.outputs || []) keys.add(bindKey(pr.task, o.id))
+      // of a step whose results are in containers of their own (the grated cucumber in the sieve, its juice in the
+      // bowl), only the results we take
+      const outs = pr.task.outputs || []
+      const taken = outs.some((o) => o.in) ? outs.filter((o) => (r.task.inputs || []).some((i) => i.ref === o.id)) : []
+      for (const o of taken.length ? taken : outs) keys.add(bindKey(pr.task, o.id))
     }
     r._predKeys = keys
     return keys
@@ -897,7 +901,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       const inst = b.instance
       const isCarrier = carrierTypes.has(b.type)
       let binding = null
-      if ((b.reserved || b.inherited || isCarrier) && !returns.has(b.type)) binding = myKey
+      const held = (task.outputs || []).find((o) => o.in === b.type) // the result this container holds, when the step says
+      if ((b.reserved || b.inherited || isCarrier) && !returns.has(b.type)) binding = held ? bindKey(task, held.id) : myKey
       const until = binding ? end : activeEnd
       tools.acquire(inst, { until, binding })
       inst.user = r.id

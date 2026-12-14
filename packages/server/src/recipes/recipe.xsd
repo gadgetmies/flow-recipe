@@ -166,6 +166,9 @@
         <!-- Volume of the result, so a bowl that fits can be chosen (a dough that doubles needs room). -->
         <xs:attribute name="volume" type="xs:decimal"/>
         <xs:attribute name="volume-unit" type="xs:string" default="l"/>
+        <!-- The tool of this task the result is in. For a step with several results (by-products): the grated cucumber
+             is in the sieve, its juice in the bowl. Default: every reserved tool holds the first output. -->
+        <xs:attribute name="in" type="xs:string"/>
         <!-- Marks a result that is served. Default: an output nobody consumes. -->
         <xs:attribute name="final" type="xs:boolean"/>
     </xs:complexType>

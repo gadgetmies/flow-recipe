@@ -561,8 +561,8 @@
                 Press the grated cucumber to push out the liquid.
             </instructions>
             <outputs>
-                <output id="grated-cucumber" hold="60" hold-unit="minutes">grated cucumber</output>
-                <output id="cucumber-juice">cucumber juice</output>
+                <output id="grated-cucumber" in="sieve" hold="60" hold-unit="minutes">grated cucumber</output>
+                <output id="cucumber-juice" in="bowl">cucumber juice</output>
                 <tool ref="plate"/>
             </outputs>
         </task>

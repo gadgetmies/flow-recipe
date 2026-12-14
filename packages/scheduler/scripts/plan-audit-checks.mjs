@@ -324,6 +324,10 @@ check('CONTAINER', (x, out) => {
       for (const e of x.succ.get(it.taskId) || []) {
         const s = x.graph.tasks[e.to]
         if (e.kind === 'maxlag' || !s || !(s.tools || []).some((k) => k.type === tool.type) || (s.batch?.index ?? 0) !== (task.batch?.index ?? 0)) continue
+        // a step with several results says which container holds which: a step that takes another result than the one
+        // in this container takes one of its own (the filling is not mixed in the bowl of cucumber juice)
+        const inThis = (task.outputs || []).filter((o) => o.in === tool.type)
+        if ((task.outputs || []).some((o) => o.in) && !inThis.some((o) => (s.inputs || []).some((i) => i.ref === o.id))) continue
         const theirs = new Set((x.byTask.get(s.id) || []).flatMap((i) => (i.tools || []).filter((k) => k.type === tool.type).map((k) => k.instanceId)))
         const mine = new Set((x.byTask.get(it.taskId) || []).flatMap((i) => (i.tools || []).filter((k) => k.type === tool.type).map((k) => k.instanceId)))
         if (theirs.size && ![...theirs].some((i) => mine.has(i)) && !seen.has(`wrong|${it.taskId}|${s.id}`)) { seen.add(`wrong|${it.taskId}|${s.id}`); out(`wrong one: ${it.taskId} puts its result in ${[...mine].join(', ')}; the next step ${s.id} takes ${[...theirs].join(', ')}`, { kind: 'wrong-instance', task: it.taskId, other: s.id }) }

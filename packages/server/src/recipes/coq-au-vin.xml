@@ -66,8 +66,8 @@
             <inputs><input ref="pancetta-in-pot"/></inputs>
             <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="cup" reserved="true" soil="wash"/><tool ref="spoon" soil="wash"/></tools>
             <outputs>
-                <output id="crisp-pancetta">crisp pancetta</output>
-                <output id="pancetta-fat" hold="20" hold-unit="minutes">pancetta fat in the casserole</output>
+                <output id="crisp-pancetta" in="cup">crisp pancetta</output>
+                <output id="pancetta-fat" in="casserole" hold="20" hold-unit="minutes">pancetta fat in the casserole</output>
             </outputs>
             <instructions>
                 Lift the <input ref="pancetta-in-pot"/> into a <tool ref="cup" reserved="true" soil="wash"/> with a
@@ -88,8 +88,8 @@
             <inputs><input ref="seasoned-thigh"/><input ref="pancetta-fat"/></inputs>
             <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="tongs" soil="wash"/><tool ref="tray" reserved="true" soil="wash"/></tools>
             <outputs>
-                <output id="browned-thigh" amount="12" unit="thigh">browned chicken thigh</output>
-                <output id="fond">browned bits and fat in the casserole</output>
+                <output id="browned-thigh" in="tray" amount="12" unit="thigh">browned chicken thigh</output>
+                <output id="fond" in="casserole">browned bits and fat in the casserole</output>
             </outputs>
             <instructions>
                 Brown four of the <input ref="seasoned-thigh"/> skin side down in the <input ref="pancetta-fat"/>
@@ -226,8 +226,8 @@
             <inputs><input ref="braised-chicken"/></inputs>
             <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="tray" reserved="true" soil="wash"/><tool ref="tongs" soil="wash"/></tools>
             <outputs>
-                <output id="cooked-thigh" amount="12" unit="piece" hold="20" hold-unit="minutes">braised chicken thigh</output>
-                <output id="cooking-liquid" hold="5" hold-unit="minutes">braising liquid and carrots</output>
+                <output id="cooked-thigh" in="tray" amount="12" unit="piece" hold="20" hold-unit="minutes">braised chicken thigh</output>
+                <output id="cooking-liquid" in="casserole" hold="5" hold-unit="minutes">braising liquid and carrots</output>
             </outputs>
             <instructions>Lift the thighs out of the <input ref="braised-chicken"/> onto a <tool ref="tray" reserved="true" soil="wash"/> with <tool ref="tongs" soil="wash"/>.</instructions>
         </task>

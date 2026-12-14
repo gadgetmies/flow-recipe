@@ -24,3 +24,14 @@ for (const [recipe, cooks, simSeed, what] of CASES) {
     assert.deepEqual(run.simDiagnostics.filter((d) => ['INVARIANT', 'DEADLOCK', 'INCOMPLETE'].includes(d.code)).map((d) => d.message), [])
   })
 }
+
+// Decision E, by-products: the results of one step are each in a container of their own (`in` on the output)
+test('birthday cake: the juice is taken from the bowl, the grated cucumber from the sieve, and the filling is mixed in a bowl of its own', () => {
+  const built = buildSession({ dishes: [['bday-cake', '18:00']], cooks: 2, seed: 1, mise: true })
+  const { draft } = planAndSimulate(built)
+  const tools = (taskId, type) => draft.lanes.flatMap((l) => l.items).find((it) => it.taskId === taskId && it.kind !== 'blocked').tools.filter((t) => t.type === type).map((t) => t.instanceId)
+  const juiceBowl = tools('bday-cake:grate-cucumber', 'bowl')
+  assert.deepEqual(tools('bday-cake:measure-cucumber-juice', 'bowl'), juiceBowl)
+  assert.deepEqual(tools('bday-cake:mix-filling', 'sieve'), tools('bday-cake:grate-cucumber', 'sieve'))
+  assert.notDeepEqual(tools('bday-cake:mix-filling', 'bowl'), juiceBowl)
+})

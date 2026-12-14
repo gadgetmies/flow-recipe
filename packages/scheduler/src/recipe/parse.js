@@ -153,6 +153,8 @@ function parseOutput(el) {
     hold: hold === null ? null : toSeconds({ number: hold, unit: attr(el, 'hold-unit') || 'minutes' }),
     volume: volume === null ? null : { number: volume, unit: canonicalUnit(attr(el, 'volume-unit') || 'l') },
     final: booleanAttr(el, 'final', false),
+    // the tool (of this task) the result is in, when a step has several results in several containers
+    ...(attr(el, 'in') ? { in: attr(el, 'in') } : {}),
   }
 }
 
