@@ -1,4 +1,5 @@
-// One cook per work place (spec §3.4): the kitchen has two counter places, one sink, one bar and one hob place. Others
+// One cook per work place (spec §3.4): the kitchen has two counter places, one sink, one bar, one hob and one oven door
+// place (for the hands-on part only: putting a sheet in, not the bake). Others
 // may drop things off there (gathering, getting tools out, putting back), but do not work there at the same time.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

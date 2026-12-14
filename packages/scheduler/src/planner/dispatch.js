@@ -201,6 +201,17 @@ export function dispatch(graph, session, windows, opts = {}) {
     appliances.acquire(an.type, slot, { until: keepsAppliance(r, an) ? INF : r.end, holder: r.id, mode: an.mode })
     if (r.task.operation === 'preheat-oven' && an.mode) r.setsMode = an
   }
+  // food whose timer has run out but which nobody has taken out yet is still inside: its slot stays taken until the
+  // take-out, which gets it handed over (heldForUs). Without this a re-plan saw a free slot, put the next sheet in, and
+  // the overdue take-out waited for a slot of its own while the buns kept baking.
+  for (const d of frozen.done || []) {
+    const r = rt.get(d.taskId || d.uuid)
+    if (!r || r.end > now0 + 1e-9 || !(r.task.passive > 0)) continue
+    const an = applianceNeed(r.task)
+    if (!an || !keepsAppliance(r, an)) continue
+    const slot = appliances.freeSlot(an.type, now0, an.mode) || appliances.get(an.type).slots.find((x) => x.busyUntil !== INF) || appliances.get(an.type).slots[0]
+    appliances.acquire(an.type, slot, { until: INF, holder: r.id, mode: an.mode })
+  }
 
   // Stability (spec §4.2 term C, §6.2): uuid/taskId → participantId the previous plan had within the stability
   // horizon. The dispatcher subtracts W_stable × 60 from that participant's assignment cost (and from the
@@ -580,7 +591,7 @@ export function dispatch(graph, session, windows, opts = {}) {
   }
   /**
    * The work place a task occupies while its hands-on part runs (spec §3.4): one cook per place, as many places as the
-   * kitchen has of the station (inventory.stations: two counter places, one sink, one bar, one hob).
+   * kitchen has of the station (inventory.stations: two counter places, one sink, one bar, one hob, one oven door).
    * Trips that fetch, bring or put back things (gathering, getting tools out, putting back) only drop things off at a
    * station and occupy none. A station the kitchen does not list is not limited.
    */

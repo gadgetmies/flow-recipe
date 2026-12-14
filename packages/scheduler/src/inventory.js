@@ -60,14 +60,14 @@ export function defaultInventory() {
       { type: 'microwave', slots: 1, modes: false, modeSwitchSeconds: 0 },
       { type: 'hob', slots: 4, modes: false, modeSwitchSeconds: 0 },
     ],
-    // work places: one cook at a place at a time (two counter places, one at the sink, the bar, the hob). The oven door
-    // is not limited: putting a sheet in while someone takes another out is a few seconds, and making put-ins wait for
-    // the take-outs pinned to the timers made simulated runs late (buns up to 14 min with 3 cooks).
+    // work places: one cook at a place at a time (two counter places, one at the sink, the bar, the hob, the oven door;
+    // only the hands-on part of a step: a sheet baking needs nobody at the door)
     stations: [
       { type: 'sink', count: 1, area: null },
       { type: 'counter', count: 2, area: 40 },
       { type: 'bar', count: 1, area: null },
       { type: 'hob', count: 1, area: null },
+      { type: 'oven', count: 1, area: null },
     ],
     holding: [
       { type: 'fridge', slots: 6, keeps: 'cold', maxHold: 24 * 3600 },
