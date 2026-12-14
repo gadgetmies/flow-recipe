@@ -12,20 +12,25 @@ is the hunt as it was written.
 
 ## Status after the second fix session
 
-Branch `claude/sim-issue-fixes-2` (from `claude/sim-issue-fixes`). Full sweep (291 drafts, 618 runs) at `7b0f507`;
-the two commits after it (N7 containers, N3 hold reports) are measured on single sessions only.
+Branch `claude/sim-issue-fixes-2` (from `claude/sim-issue-fixes`). Full sweep (291 drafts, 618 runs) at `9154688`.
+The work goes on in `claude/sim-issue-fixes-3` (decisions B second half, C2, D, N13–N18).
 
 | Headline | Hunt start | After session 1 | Now |
 |---|---|---|---|
-| Runs over 5 min late | 83 | 148 | 29 (default noise: 110 → 3 of 564; the other 26 are the high-noise runs) |
-| Runs with `INVARIANT` or `DEADLOCK` | 353 | 42 | 8 |
+| Runs over 5 min late | 83 | 148 | 28 (default noise: 110 → 6 of 564; the other 22 are the high-noise runs) |
+| Runs with `INVARIANT` or `DEADLOCK` | 353 | 42 | 18 (8 before the container commits; see below) |
 | Runs that never finish | 12 | 4 | 0 |
 | Runs with a wrong tool instance | 330 | 23 | 1 |
-| Drafts: full container washed or reused | 174 | 75 | 79 |
-| Drafts: hot dish older than its hold | 175 | 177 | 178 |
+| Drafts: full container washed or reused | 174 | 75 | 44 |
+| Drafts: nothing to hold a measured or cooked amount | 170 | 182 | 0 |
+| Drafts: hot dish older than its hold | 175 | 177 | 181 |
 
-Tests: 316 pass, 0 fail, 45 todo (was 291 pass, 52 todo). The server suite passes (19 of 19); one of its tests
+Tests: 315 pass, 0 fail, 49 todo (was 291 pass, 52 todo). The server suite passes (19 of 19); one of its tests
 waits 10 s for a plan that takes about 5 s and can time out on a loaded machine.
+
+**Worse, open:** the 18 runs with `INVARIANT` are all two items overlapping in one cook's lane where one is a timer
+item (a check, a "time is up" note, a timed follow-up). 6 of them are new and come from the cheese cake: its glogg now
+boils in a saucepan with a timer, and the last check falls on the timer's end. Timer handling is decision C2.
 
 **The lateness (N17).** Bisect over session 1's commits, 36 sessions × 6 seeds, runs over 5 min late:
 
@@ -57,14 +62,14 @@ had ended reported as lacking an appointment. The simulated oven-wait limit is b
 |---|---|---|
 | 1 Lateness | done | above |
 | 2 Decision E, single units (N6) | done | `counted="single"` on the ingredient; trip says how many; no put-back. `PUT_BACK_USED` 83 → 0 by construction (check is exact now) |
-| 2 Decision E, by-products | partly | each output names its container (`in=`): wrong bowl in the birthday cake 12 of 12 runs → 0. What happens to an unused output (store, discard, serve): asked, no answer yet |
-| 3 Decision A rest (N2, N7) | partly | `food` flag in the inventory, glogg in a saucepan: `NO_CONTAINER` gone in the three test sessions (not swept). Not done: the 79 drafts with a washed or reused container, "measuring waits when no container is free", the container check in `checkPlan`, an input's container that goes on with the food (the egg bowl listed on the last sheet into the oven) |
+| 2 Decision E, by-products | done | each output names its container (`in=`): wrong bowl in the birthday cake 12 of 12 runs → 0. `leftover="discard"` or a place on an output nobody uses (user's choice A): not served; a stored one joins the put-back step of its place |
+| 3 Decision A rest (N2, N7) | mostly done | `food` flag in the inventory, glogg in a saucepan: `NO_CONTAINER` 170 → 0 drafts. An input's container is emptied only when the result already has one: washed or reused 79 → 44 drafts. `CONTAINER_SHORT` names the container measuring waited for. Left: the 44 (most are one bowl washed seconds before the step that empties it ends, and eggs separated over the cup of sugar); a container check in `checkPlan` (tried: it cannot tell a refilled container from a full one without the dispatcher's bindings) |
 | 4 Decision D (N11, N9) | not started | only: a timed follow-up now waits for a free work place |
 | 5 Decision B (N3) | partly | every hold that is not kept is reported (`HOLD`). Holds from the last heat step to the serve: tried, taken back (12 tests failed; clashes with the fresh-servings choice, one cook late with buns) |
 | 6 Decision C2 (N5) | not started | |
 | 7 N13–N16, N18, review items | not started | |
 
-Not investigated: the 8 runs that still show `INVARIANT`, the 1 wrong-instance run, the 26 late high-noise runs.
+Not investigated: the 1 wrong-instance run, the 22 late high-noise runs.
 
 ## Status after the first fix session
 
