@@ -64,7 +64,9 @@ export function checkPlan(plan, graph, { minPassive = 180 } = {}) {
     const appts = new Map()
     const open = new Set() // tasks with an item nobody has started yet
     const seen = new Set()
+    const ended = new Map() // task → when its timer ended, once every part of it is done
     for (const lane of plan.lanes) for (const it of lane.items) {
+      if ((it.kind === 'work' || it.kind === 'resume') && it.uuid.split('/')[0] === it.taskId) ended.set(it.taskId, it.status === 'done' ? Math.max(ended.get(it.taskId) ?? -Infinity, it.passiveUntil ?? it.end) : Infinity)
       if (it.kind === 'appointment') appts.set(it.taskId, (appts.get(it.taskId) || 0) + 1)
       seen.add(it.taskId)
       if (it.status !== 'done' && it.status !== 'started') open.add(it.taskId)
@@ -73,7 +75,9 @@ export function checkPlan(plan, graph, { minPassive = 180 } = {}) {
       if (t.completion && t.passive >= (minPassive || 180) && t.completion.urgency !== 'relaxed') {
         const own = appts.get(t.id) || 0
         const followUps = graph.edges.filter((e) => e.from === t.id && e.kind === 'fs')
-        // a timer whose follow-up steps are done or under way is history, however they were handled
+        // a timer that ended before this plan was made, or whose follow-up steps are done or under way, is history,
+        // however it was handled
+        if (Number.isFinite(plan.now) && ended.get(t.id) <= plan.now) continue
         if (seen.has(t.id) && !open.has(t.id) && followUps.some((e) => seen.has(e.to)) && followUps.every((e) => !seen.has(e.to) || !open.has(e.to))) continue
         const viaSucc = followUps.some((e) => appts.get(e.to))
         if (own + (viaSucc ? 1 : 0) === 0 && !plan.diagnostics.some((d) => d.code === 'NO_APPOINTMENT_HOLDER' && d.task === t.id)) {
