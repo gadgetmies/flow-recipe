@@ -731,6 +731,17 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
     return null
   }
+  /**
+   * Whether starting a step early ties up something others need: a container of its own (a bowl the paste then sits
+   * in for an hour), an appliance or a timer (a preheat, a bake). A step that only uses what holds its inputs and hand
+   * tools frees everything when it is done and may as well be done now.
+   */
+  function tiesUpEarly(r) {
+    const task = r.task
+    if ((task.passive || 0) > 0 || task.appliance || applianceNeed(task)) return true
+    const keys = predKeys(r)
+    return (task.tools || []).some((need) => need.mode === 'reserved' && !tools.all(need.type).some((i) => i.binding && keys.has(i.binding)))
+  }
   /** When to look again at a task held back by its station: a place frees, or a pinned step there is over. */
   function stationRetryAt(task, t) {
     const sn = stationNeed(task)
@@ -1226,8 +1237,9 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (r.fixedStart !== null) {
         if (r.fixedStart > t + 1e-9) { waitingTimes.push(r.fixedStart); continue }
       } else if (Number.isFinite(r.window.r) && r.window.r > t + 1e-9 && !tripNeededNow(r, t)) { r.heldUntil = r.window.r; waitingTimes.push(r.window.r); continue }
-      else if (!r.window.anchored && !r.isCleaning && !(policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task) || r.task.putBack)) && Number.isFinite(r.window.LS)) {
-        // floating work may not start more than a float window before its latest start (spec §5.3)
+      else if (!r.window.anchored && !r.isCleaning && !(policy.miseEnPlace && (isMeasuringTask(r.task) || isGatheringTask(r.task) || isSettingUpTask(r.task) || r.task.putBack)) && Number.isFinite(r.window.LS) && tiesUpEarly(r)) {
+        // floating work that would tie something up may not start more than a float window before its latest start
+        // (spec §5.3); work that only uses its own inputs and hand tools starts when it can
         const earliest = r.window.LS - (policy.floatWindowSeconds ?? 3600)
         if (earliest > t + 1e-9) { r.heldUntil = earliest; waitingTimes.push(earliest); continue }
       }
