@@ -80,3 +80,17 @@ test('a plan says what a step is about in its title, what to look at in a check 
   assert.ok(texts.some((t) => /^Take the .* out of the fridge\.$/.test(t)), texts.join(' | '))
   for (const t of texts) assert.doesNotMatch(t, /\bbring (pot|bowl|towel|fork|knife)\b|in the counter/)
 })
+
+// Decision C: pan work over high heat is attended for its whole duration, with no timer to come back to
+test('browning and sautéing are hands-on for their whole duration', async () => {
+  const { buildSession } = await import('../scripts/plan-audit.mjs')
+  const { graph } = buildSession({ dishes: [['coq-au-vin', '19:10']], cooks: 2, seed: 1, mise: true })
+  const pan = Object.values(graph.tasks).filter((t) => t.operation === 'brown' || t.operation === 'saute')
+  assert.ok(pan.length >= 2)
+  for (const t of pan) {
+    assert.equal(t.passive, 0, `${t.id} has no unattended part`)
+    assert.ok(t.active >= 60, `${t.id} is hands-on for its duration (${t.active} s)`)
+    assert.equal(t.attention, 'attended')
+    assert.equal(t.completion, null)
+  }
+})

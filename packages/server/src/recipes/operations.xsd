@@ -43,6 +43,10 @@
                                     <xs:attribute name="per-unit" type="xs:nonNegativeInteger" default="0"/>
                                     <xs:attribute name="passive" type="xs:nonNegativeInteger" default="0"/>
                                     <xs:attribute name="passive-from" type="passive-source"/>
+                                    <!-- "duration": the duration option is hands-on time (attended pan work) -->
+                                    <xs:attribute name="active-from">
+                                        <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="duration"/></xs:restriction></xs:simpleType>
+                                    </xs:attribute>
                                 </xs:complexType>
                             </xs:element>
                             <!-- What ends the passive phase and how urgent it is (spec §3.6). Only meaningful with a passive part. -->

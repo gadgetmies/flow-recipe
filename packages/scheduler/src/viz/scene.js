@@ -206,6 +206,7 @@ export function buildScene({ plan, graphTasks = {}, participants = [], inventory
       const ex = stops.find((s) => s.fixtureId === fixtureId)
       if (ex) { ex.pick.push(...pick); ex.dwell = Math.max(ex.dwell, dwell); return }
       const f = fixtureById[fixtureId]
+      if (!f) return // a tool whose place this kitchen layout does not have: no detour for it
       stops.push({ fixtureId, spot: f.spots[0], dwell, label, pick: [...pick] })
     }
     const duration = it.end - it.start

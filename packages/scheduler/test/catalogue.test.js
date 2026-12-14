@@ -32,7 +32,7 @@ test('catalogue has every client operation plus clean and serve', () => {
 test('parsed attributes', () => {
   const spherify = catalogue.spherify
   assert.equal(spherify.title, 'Roll into balls')
-  assert.deepEqual(spherify.time, { model: 'per-unit', active: 0, perUnit: 15, passive: 0, passiveFrom: null })
+  assert.deepEqual(spherify.time, { model: 'per-unit', active: 0, perUnit: 15, passive: 0, passiveFrom: null, activeFrom: null })
   assert.equal(spherify.divisible, 'units')
   assert.equal(spherify.minChunk, 180)
   assert.equal(spherify.preemptible, 'units')

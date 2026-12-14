@@ -1342,7 +1342,10 @@ export function dispatch(graph, session, windows, opts = {}) {
         const p = best.p
         const total = best.a
         const ratio = Math.min(1, firstLen / total)
-        const unitsFirst = task.units > 1 ? Math.max(1, Math.floor(task.units * ratio)) : null
+        const unitsFirst = task.units > 1 ? Math.floor(task.units * ratio) : null
+        // the first part must be over when the appointment starts: at least one whole unit fits, and the step is not
+        // one that waits for its supply (its end would be pushed past the appointment); otherwise it waits
+        if (unitsFirst !== null && (unitsFirst < 1 || stretchOf(r, p, t, best.setup) > 1e-9)) continue
         // first segment
         const item1 = place(r, p, t, unitsFirst !== null ? { units: unitsFirst, chunkIndex: 1, chunkOf: { from: 1, to: unitsFirst } } : {})
         if (unitsFirst === null) { item1.end = best.block.start; r.activeEnd = best.block.start }
