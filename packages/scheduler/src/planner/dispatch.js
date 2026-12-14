@@ -584,6 +584,25 @@ export function dispatch(graph, session, windows, opts = {}) {
   }
 
   /**
+   * A container our input is in that we do not name: not while another step that takes from it has it in hand (two
+   * results of one step, the juice and the grated cucumber, are taken from the sieve one after the other): the rule
+   * checkPlan has for a tool in two steps at once. Returns the busy instance, or null.
+   */
+  function inputContainerBusy(r, t) {
+    if (r.task.putBack) return null
+    const keys = predKeys(r)
+    if (!keys.size) return null
+    const from = new Set((pred.get(r.id) || []).map((e) => e.from))
+    const named = new Set((r.task.tools || []).map((x) => x.type))
+    for (const list of tools.instances.values()) for (const inst of list) {
+      // (the batches of one step do share it: two cooks brush their sheets from one bowl of egg; and a carrier travels
+      // along its line: the sheet is sprinkled while the last buns are placed on it)
+      if (inst.binding && inst.busyUntil > t + 1e-9 && inst.user && inst.user.split('#')[0] !== r.id.split('#')[0] && keys.has(inst.binding) && !named.has(inst.type) && !carrierTypes.has(inst.type) && !from.has(inst.user)) return inst
+    }
+    return null
+  }
+
+  /**
    * How many cooks can work on a task at once as far as its tools go: the food's containers and carriers are shared
    * (`bindings` that stay with the result), every other tool is in one cook's hands, so each cook needs a set.
    */
@@ -851,6 +870,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if ((b.reserved || b.inherited || isCarrier) && !returns.has(b.type)) binding = myKey
       const until = binding ? end : activeEnd
       tools.acquire(inst, { until, binding })
+      inst.user = r.id
       if (binding) inst.filledBy = task
       // a tool this task returns (empties) is no longer bound to the input it held
       if (!binding) inst.binding = null
@@ -897,6 +917,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         const shared = [...rt.values()].some((x) => x !== r && x.status === 'pending' && x.task.kind !== 'sink' && predKeys(x).has(inst.binding))
         const emptied = isMeasuringTask(inst.filledBy) || (task.tools || []).some((x) => x.mode === 'reserved')
         toolRefs.push({ type: inst.type, instanceId: inst.id })
+        inst.user = r.id
         if (shared) tools.acquire(inst, { until: activeEnd })
         else if (emptied) tools.release(inst, activeEnd, inst.state === 'clean' ? 'rinse' : 'none', { unbind: true })
         else {
@@ -1239,6 +1260,8 @@ export function dispatch(graph, session, windows, opts = {}) {
         if (Number.isFinite(bind.waitUntil)) waitingTimes.push(bind.waitUntil)
         continue
       }
+      const held = inputContainerBusy(r, t)
+      if (held) { waitFor(held.type, 'tool'); waitingTimes.push(held.busyUntil); continue }
       // candidates
       refreshExpected()
       let cands = []
