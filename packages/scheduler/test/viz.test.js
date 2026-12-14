@@ -239,3 +239,26 @@ test('estimateParts breaks an estimate into the parts the dispatcher adds up', a
   assert.equal(slow.rows.find((r) => r.label === 'Cook speed').ms, 110_000)
   assert.equal(estimateParts({ kind: 'idle' }, null), null)
 })
+
+test('stagesAt shows a stage while a cook works on it, heads to it, or a dish timer runs', async () => {
+  const { stageOf, stagesAt } = await import('../src/viz/scene.js')
+  assert.equal(stageOf({ kind: 'work', taskId: 'mise:set-up:counter' }, { operation: 'set-up' }), 'setup')
+  assert.equal(stageOf({ kind: 'work', taskId: 'mise:gather-pantry' }, { operation: 'gather' }), 'mise')
+  assert.equal(stageOf({ kind: 'work', taskId: 'buns:measure-flour' }, { operation: 'measure' }, true), 'mise')
+  assert.equal(stageOf({ kind: 'work', taskId: 'buns:measure-flour' }, { operation: 'measure' }, false), 'cooking')
+  assert.equal(stageOf({ kind: 'cleaning', taskId: 'clean:fork#1:1' }, null), 'cleaning')
+  assert.equal(stageOf({ kind: 'work', taskId: 'mise:put-back:fridge' }, { operation: 'put-back' }), 'putaway')
+  const scene = {
+    cooks: [{ id: 'a', name: 'Ada', color: 'red' }, { id: 'b', name: 'Bea', color: 'blue' }],
+    items: [
+      { participantId: 'a', kind: 'work', stage: 'setup', title: 'Set up', start: 0, end: 60_000 },
+      { participantId: 'a', kind: 'work', stage: 'cooking', title: 'Raise', start: 100_000, end: 160_000, passiveUntil: 1_000_000 },
+      { participantId: 'b', kind: 'work', stage: 'mise', title: 'Gather', start: 30_000, end: 90_000 },
+    ],
+  }
+  const at = (t) => stagesAt(scene, t).map((s) => `${s.id}:${s.cooks.map((c) => c.name + (c.heading ? '>' : '')).join(',')}${s.timers.length ? '+timer' : ''}`)
+  assert.deepEqual(at(10_000), ['setup:Ada', 'mise:Bea>'])
+  assert.deepEqual(at(70_000), ['mise:Bea', 'cooking:Ada>'])
+  assert.deepEqual(at(500_000), ['cooking:+timer'])
+  assert.deepEqual(at(2_000_000), [])
+})

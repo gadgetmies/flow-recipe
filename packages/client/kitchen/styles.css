@@ -259,3 +259,29 @@ dialog { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 32px); 
 .tool-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-row input { width: 52px; font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-align: right; }
 .tool-row.changed { background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 600; }
+
+/* stages in progress: a chip per stage, with a dot per cook on it */
+.stage-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 2px; min-height: 24px; font-size: 12.5px; align-items: center; }
+.stage-chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 9px 2px 7px; border-radius: 999px; font-weight: 600; white-space: nowrap; background: var(--sc-bg); color: var(--sc-ink); cursor: help; }
+.stage-chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 1.5px var(--sc-bg); }
+.stage-chip i + i { margin-left: -2px; }
+.stage-chip i:last-of-type { margin-right: 3px; }
+#mini .stage-chip { font-size: 11px; padding: 0 7px; }
+.stage-timer { font-weight: 400; }
+.sc-setup { --sc-bg: #e3f2fd; --sc-ink: #0d47a1; }
+.sc-mise { --sc-bg: #eeeeee; --sc-ink: #424242; }
+.sc-cooking { --sc-bg: #fbe9e7; --sc-ink: #bf360c; }
+.sc-cleaning { --sc-bg: #e0f2f1; --sc-ink: #00695c; }
+.sc-putaway { --sc-bg: #f3e5f5; --sc-ink: #6a1b9a; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .sc-setup { --sc-bg: #16324d; --sc-ink: #90caf9; }
+  :root:not([data-theme='light']) .sc-mise { --sc-bg: #34302a; --sc-ink: #d6d0c6; }
+  :root:not([data-theme='light']) .sc-cooking { --sc-bg: #4a2418; --sc-ink: #ffab91; }
+  :root:not([data-theme='light']) .sc-cleaning { --sc-bg: #12392f; --sc-ink: #80cbc4; }
+  :root:not([data-theme='light']) .sc-putaway { --sc-bg: #3a2140; --sc-ink: #e1bee7; }
+}
+:root[data-theme='dark'] .sc-setup { --sc-bg: #16324d; --sc-ink: #90caf9; }
+:root[data-theme='dark'] .sc-mise { --sc-bg: #34302a; --sc-ink: #d6d0c6; }
+:root[data-theme='dark'] .sc-cooking { --sc-bg: #4a2418; --sc-ink: #ffab91; }
+:root[data-theme='dark'] .sc-cleaning { --sc-bg: #12392f; --sc-ink: #80cbc4; }
+:root[data-theme='dark'] .sc-putaway { --sc-bg: #3a2140; --sc-ink: #e1bee7; }

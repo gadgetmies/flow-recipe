@@ -2,7 +2,7 @@
 // controls. Self-contained: recipes, the operation catalogue and a few pre-computed sessions are embedded in the page;
 // other sessions are simulated in the browser with the bundled scheduler (deterministic for a given seed).
 
-import { runSession, progressAt, sharesAt, cookAt, estimateParts, baseTaskId } from '../../scheduler/src/viz/index.js'
+import { runSession, progressAt, sharesAt, cookAt, estimateParts, baseTaskId, stagesAt } from '../../scheduler/src/viz/index.js'
 import { TOOL_TYPES } from '../../scheduler/src/inventory.js'
 import { createKitchen, DISH_COLOURS, shortTitle, fmtTimer as dur } from './iso.js'
 import { glyphSvg, materialIcon } from './glyphs.js'
@@ -327,6 +327,12 @@ function updateUi(force = false) {
   $('scrub').style.setProperty('--p', `${((t - scene.start) / (scene.end - scene.start)) * 100}%`)
   for (const b of $('speeds').children) b.classList.toggle('on', Number(b.dataset.s) === app.speed)
   const pr = progressAt(scene, t)
+  // a chip per stage in progress (station setup, mise en place, cooking, …) with a dot for each cook on it
+  const stages = stagesAt(scene, t)
+  const stageTip = (s) => [`${s.label}: ${s.hint}`, ...s.cooks.map((c) => `${c.name}: ${c.heading ? 'heading to ' : ''}${c.title}`), ...s.timers.map((x) => `timer running: ${x}`)].join('\n')
+  const stageChip = (s, dots) => `<span class="stage-chip sc-${s.id}" title="${esc(stageTip(s))}">${dots ? s.cooks.map((c) => `<i style="background:${c.color}"></i>`).join('') : ''}${esc(s.label)}${dots && s.timers.length ? ` <span class="stage-timer" aria-label="timer running">⏲</span>` : ''}</span>`
+  const stagesHtml = stages.map((s) => stageChip(s, true)).join('')
+  if ($('stages').dataset.html !== stagesHtml) { $('stages').innerHTML = stagesHtml || '<span class="muted">Nothing in progress</span>'; $('stages').dataset.html = stagesHtml }
   $('counts').innerHTML = `<b>${pr.done}</b> done · <b>${pr.remaining}</b> to go <span class="muted">of ${pr.total} tasks</span>`
   $('dishes').innerHTML = pr.dishes
     .map((d, i) => {
@@ -358,7 +364,8 @@ function updateUi(force = false) {
         const s = statusOf(d.late)
         return `<span class="mini-dish"><i style="background:${DISH_COLOURS[i % DISH_COLOURS.length]}"></i>${esc(d.short)} <em class="${s.cls}">${d.ready ? '✓' : ''}${s.text.replace(' (within 5)', '')}</em></span>`
       })
-      .join('')
+      .join('') +
+    stages.map((st) => stageChip(st, false)).join('')
   // cooks
   $('cooks').innerHTML = scene.cooks
     .map((c) => {
