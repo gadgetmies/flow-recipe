@@ -296,8 +296,9 @@ function planOne(graph, session, options = {}) {
       const left = lateOf(best)
       const cooks = s.participants.filter((p) => p.role !== 'spectator').length
       const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16)
-      if (derivedStart && best.startTime < t0) {
-        best.diagnostics.push({ code: 'START_EARLIER', message: `Start at ${hhmm(best.startTime)} UTC, ${Math.round((t0 - best.startTime) / 60000)} min earlier than the minimum, so ${left > 0 ? 'lateness is reduced' : 'every dish is on time'}.`, delta: Math.round((t0 - best.startTime) / 1000) })
+      // (when every dish is on time there is nothing to say: the plan simply shows its start)
+      if (derivedStart && best.startTime < t0 && left > 0) {
+        best.diagnostics.push({ code: 'START_EARLIER', message: `Start at ${hhmm(best.startTime)} UTC, ${Math.round((t0 - best.startTime) / 60000)} min earlier than the minimum, so lateness is reduced.`, delta: Math.round((t0 - best.startTime) / 1000) })
       }
       if (left > 0 && derivedStart) {
         // the real reason: starting earlier is free here, so what is left is the people. The steps that must follow
