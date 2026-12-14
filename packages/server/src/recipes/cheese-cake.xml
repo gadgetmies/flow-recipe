@@ -42,6 +42,7 @@
                 </property>
             </properties>
         </tool>
+        <tool id="saucepan">saucepan</tool>
         <tool id="plate">plate</tool>
         <tool id="whisk">whisk</tool>
         <tool id="spoon">spoon</tool>
@@ -343,6 +344,9 @@
             </outputs>
         </task>
         <task operation="boil" id="boil-glogg-for-filling" requires="hot-pan">
+            <tools>
+                <tool ref="saucepan" reserved="true"/>
+            </tools>
             <inputs>
                 <input ref="glogg-for-filling"/>
             </inputs>
@@ -503,6 +507,9 @@
             </outputs>
         </task>
         <task operation="boil" id="boil-glogg-for-glaze" requires="hot-pan">
+            <tools>
+                <tool ref="saucepan" reserved="true"/>
+            </tools>
             <inputs>
                 <input ref="glogg-to-be-heated-for-glaze"/>
             </inputs>

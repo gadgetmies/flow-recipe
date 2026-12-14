@@ -3,36 +3,37 @@
 // can gather tools by that place instead of by station (policy.setUpBy, spec §3.10).
 // `name` is how instructions call a tool when it differs from its type. `measures` marks a measuring instrument: the
 // kind of amount it measures and its useful range (g or ml), whether the measured amount can stay in it (`holds`) and
-// the soil measuring leaves. `forMeasured` marks containers a measured amount may wait in. The planner adds an
+// the soil measuring leaves. `forMeasured` marks containers a measured amount may wait in. `food` marks what can hold food
+// (a bowl, a tray, a sieve; not a spatula): only such a tool is a step's container. The planner adds an
 // instrument and a container to measuring steps that do not name one (graph/measuring.js).
 
 export const TOOL_TYPES = [
   // carriers and containers
-  { type: 'bowl', count: 4, capacity: { number: 4, unit: 'l' }, kept: 'cupboard', forMeasured: true },
-  { type: 'large-bowl', count: 1, capacity: { number: 8, unit: 'l' }, kept: 'cupboard' },
-  { type: 'cup', count: 12, capacity: { number: 0.3, unit: 'l' }, kept: 'cupboard', forMeasured: true },
-  { type: 'jug', name: 'measuring jug', count: 1, capacity: { number: 1, unit: 'l' }, kept: 'cupboard', measures: { kind: 'volume', min: 50, max: 1000, holds: true, soil: 'rinse' } },
-  { type: 'plate', count: 6, capacity: null, kept: 'cupboard' },
-  { type: 'serving-plate', count: 2, capacity: null, kept: 'cupboard' },
-  { type: 'baking-sheet', count: 4, capacity: { number: 16, unit: 'bun' }, kept: 'bakeware' },
-  { type: 'baking-tin', count: 1, capacity: { number: 1, unit: 'cake' }, kept: 'bakeware' },
-  { type: 'cake-mould', count: 1, capacity: { number: 1, unit: 'cake' }, kept: 'bakeware' },
-  { type: 'square-dish', count: 1, capacity: null, kept: 'cupboard' },
-  { type: 'shallow-dish', count: 1, capacity: null, kept: 'cupboard' },
-  { type: 'cooling-rack', count: 2, capacity: { number: 32, unit: 'bun' }, kept: 'bakeware' },
-  { type: 'pot', count: 2, capacity: { number: 4, unit: 'l' }, kept: 'pots' },
-  { type: 'pan', count: 2, capacity: null, kept: 'pots' },
+  { type: 'bowl', food: true, count: 4, capacity: { number: 4, unit: 'l' }, kept: 'cupboard', forMeasured: true },
+  { type: 'large-bowl', food: true, count: 1, capacity: { number: 8, unit: 'l' }, kept: 'cupboard' },
+  { type: 'cup', food: true, count: 12, capacity: { number: 0.3, unit: 'l' }, kept: 'cupboard', forMeasured: true },
+  { type: 'jug', food: true, name: 'measuring jug', count: 1, capacity: { number: 1, unit: 'l' }, kept: 'cupboard', measures: { kind: 'volume', min: 50, max: 1000, holds: true, soil: 'rinse' } },
+  { type: 'plate', food: true, count: 6, capacity: null, kept: 'cupboard' },
+  { type: 'serving-plate', food: true, count: 2, capacity: null, kept: 'cupboard' },
+  { type: 'baking-sheet', food: true, count: 4, capacity: { number: 16, unit: 'bun' }, kept: 'bakeware' },
+  { type: 'baking-tin', food: true, count: 1, capacity: { number: 1, unit: 'cake' }, kept: 'bakeware' },
+  { type: 'cake-mould', food: true, count: 1, capacity: { number: 1, unit: 'cake' }, kept: 'bakeware' },
+  { type: 'square-dish', food: true, count: 1, capacity: null, kept: 'cupboard' },
+  { type: 'shallow-dish', food: true, count: 1, capacity: null, kept: 'cupboard' },
+  { type: 'cooling-rack', food: true, count: 2, capacity: { number: 32, unit: 'bun' }, kept: 'bakeware' },
+  { type: 'pot', food: true, count: 2, capacity: { number: 4, unit: 'l' }, kept: 'pots' },
+  { type: 'pan', food: true, count: 2, capacity: null, kept: 'pots' },
   // a heavy lidded casserole for braises, and small saucepans for sauces
-  { type: 'casserole', count: 1, capacity: null, kept: 'pots' },
-  { type: 'saucepan', count: 2, capacity: { number: 2, unit: 'l' }, kept: 'pots' },
-  { type: 'tray', count: 3, capacity: null, kept: 'cupboard' },
-  { type: 'ramekin', count: 6, capacity: null, kept: 'bakeware' },
+  { type: 'casserole', food: true, count: 1, capacity: null, kept: 'pots' },
+  { type: 'saucepan', food: true, count: 2, capacity: { number: 2, unit: 'l' }, kept: 'pots' },
+  { type: 'tray', food: true, count: 3, capacity: null, kept: 'cupboard' },
+  { type: 'ramekin', food: true, count: 6, capacity: null, kept: 'bakeware' },
   // plates by size: a course that is on the table keeps its plates, so the courses of a menu use different ones
-  { type: 'side-plate', count: 6, capacity: null, kept: 'cupboard' },
-  { type: 'dinner-plate', count: 6, capacity: null, kept: 'cupboard' },
-  { type: 'dessert-plate', count: 6, capacity: null, kept: 'cupboard' },
-  { type: 'mixing-glass', count: 1, capacity: { number: 2, unit: 'drink' }, kept: 'glassware' },
-  { type: 'rocks-glass', count: 6, capacity: { number: 1, unit: 'drink' }, kept: 'glassware' },
+  { type: 'side-plate', food: true, count: 6, capacity: null, kept: 'cupboard' },
+  { type: 'dinner-plate', food: true, count: 6, capacity: null, kept: 'cupboard' },
+  { type: 'dessert-plate', food: true, count: 6, capacity: null, kept: 'cupboard' },
+  { type: 'mixing-glass', food: true, count: 1, capacity: { number: 2, unit: 'drink' }, kept: 'glassware' },
+  { type: 'rocks-glass', food: true, count: 6, capacity: { number: 1, unit: 'drink' }, kept: 'glassware' },
   // hand tools
   { type: 'whisk', count: 1, capacity: null, kept: 'drawer' },
   { type: 'spatula', count: 2, capacity: null, kept: 'drawer' },
@@ -43,17 +44,17 @@ export const TOOL_TYPES = [
   { type: 'pastry-brush', count: 1, capacity: null, kept: 'drawer' },
   { type: 'grater', count: 1, capacity: null, kept: 'drawer' },
   { type: 'peeler', count: 1, capacity: null, kept: 'drawer' },
-  { type: 'sieve', count: 1, capacity: null, kept: 'drawer' },
+  { type: 'sieve', food: true, count: 1, capacity: null, kept: 'drawer' },
   { type: 'measuring-spoon', name: 'measuring spoons', count: 1, capacity: null, kept: 'drawer', measures: { kind: 'volume', min: 1, max: 15, units: ['tsp', 'tbsp'], soil: 'rinse' } },
   // bar tools live with the drinks, not with the kitchen utensils
   { type: 'strainer', count: 1, capacity: null, kept: 'bar-drawer' },
   { type: 'bar-spoon', count: 1, capacity: null, kept: 'bar-drawer' },
   { type: 'jigger', count: 1, capacity: null, kept: 'bar-drawer', measures: { kind: 'volume', min: 10, max: 60, units: ['oz'], soil: 'rinse' } },
   { type: 'fruit-baller', count: 1, capacity: null, kept: 'drawer' },
-  { type: 'blender', count: 1, capacity: null, kept: 'appliances' },
+  { type: 'blender', food: true, count: 1, capacity: null, kept: 'appliances' },
   { type: 'ladle', count: 1, capacity: null, kept: 'drawer' },
-  { type: 'colander', count: 1, capacity: null, kept: 'cupboard' },
-  { type: 'food-mill', count: 1, capacity: null, kept: 'appliances' },
+  { type: 'colander', food: true, count: 1, capacity: null, kept: 'cupboard' },
+  { type: 'food-mill', food: true, count: 1, capacity: null, kept: 'appliances' },
   { type: 'tongs', count: 1, capacity: null, kept: 'drawer' },
   { type: 'kitchen-scale', count: 1, capacity: null, kept: 'appliances', measures: { kind: 'mass', min: 2, max: 5000, soil: 'none' } },
   { type: 'precision-scale', count: 1, capacity: null, kept: 'appliances', measures: { kind: 'mass', min: 0.1, max: 20, soil: 'none' } },
@@ -114,4 +115,9 @@ export function toolCount(inventory, type) {
 export function toolCapacity(inventory, type) {
   const t = inventory.tools.find((x) => x.type === type)
   return t && t.capacity ? t.capacity : null
+}
+
+/** Can this tool type hold food (a container), by the inventory? */
+export function holdsFood(inventory, type) {
+  return !!(inventory?.tools ?? []).find((t) => t.type === type)?.food
 }

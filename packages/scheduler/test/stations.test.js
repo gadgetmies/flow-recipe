@@ -32,6 +32,7 @@ function crowding(plan, graph, slack = 1000) {
   const ev = []
   for (const lane of plan.lanes) for (const it of lane.items) {
     if (!['work', 'resume', 'cleaning', 'appointment'].includes(it.kind)) continue
+    if (String(it.uuid).endsWith('@done')) continue // "the time is up": a note for whoever starts the next step, not work at the place
     const t = graph.tasks[it.taskId]
     if (t && (t.gather || t.setUp || t.putBack)) continue
     const st = it.context?.station

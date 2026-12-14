@@ -60,12 +60,12 @@ export function planMeasuring(recipe, tasks, inventory, prefs = {}) {
     const ins = new Set((task.inputs ?? []).map((i) => i.ref))
     return tasks.filter((t) => t !== task && (t.outputs ?? []).some((o) => ins.has(o.id)))
   }
-  // the empty container a step takes its inputs in: one it reserves that no step before it (other than measuring) holds
-  // food in already
+  // the empty container a step takes its inputs in: one it reserves that can hold food (not the spatula it keeps in
+  // hand) and that no step before it (other than measuring) holds food in already
   const emptyContainerOf = (consumer) => {
     if (!consumer) return null
     const held = new Set(producersOf(consumer).filter((p) => p.operation !== 'measure').flatMap((p) => (p.tools ?? []).filter((t) => t.reserved).map((t) => toolType(t.ref))))
-    const c = (consumer.tools ?? []).find((t) => t.reserved && !held.has(toolType(t.ref)) && !inv.get(toolType(t.ref))?.measures && inv.has(toolType(t.ref)))
+    const c = (consumer.tools ?? []).find((t) => t.reserved && !held.has(toolType(t.ref)) && !inv.get(toolType(t.ref))?.measures && inv.get(toolType(t.ref))?.food)
     return c ? { type: toolType(c.ref), ref: c.ref } : null
   }
   const capacityMl = (t) => {

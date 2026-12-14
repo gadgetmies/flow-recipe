@@ -17,13 +17,13 @@ const SESSIONS = [
   {
     name: 'buns + negroni, 2 cooks',
     dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 2, mise: true, simSeed: 1,
-    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', PING_PONG: 'N18' },
-    sim: { NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15' },
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', PING_PONG: 'N18' },
+    sim: { TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15' },
   },
   {
     name: 'five-course menu, 3 cooks, no mise en place',
     dishes: FIVE_COURSE, cooks: 3, mise: false,
-    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', NO_SWITCH_OFF: 'N11', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', CONTAINER: 'N2', NO_CONTAINER: 'N7', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', READY_EARLY: 'N3', HOLD_EXCEEDED: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', TIMER: 'N5', DIAG_OTHER: 'N16' },
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', TEXT_ODD: 'N13', NO_SWITCH_OFF: 'N11', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', CONTAINER: 'N2', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', READY_EARLY: 'N3', HOLD_EXCEEDED: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', TIMER: 'N5', DIAG_OTHER: 'N16' },
   },
 ]
 
@@ -116,4 +116,12 @@ test('single units: the negroni has no put-back for the orange or the ice; the f
     assert.ok(backs.length > 0, 'the packs still go back')
     assert.deepEqual(audit({ ...built, plan: planAndSimulate(built).draft, phase: 'draft' }).filter((v) => v.check === 'PUT_BACK_USED' || v.check === 'NO_PUT_BACK').map((v) => v.detail), [])
   }
+})
+
+// N7: only something that can hold food is a container (the inventory says which), and the glogg is boiled in a saucepan
+test('a measured amount is never weighed into a hand tool', () => {
+  const built = buildSession({ dishes: FIVE_COURSE, cooks: 3, seed: 1, mise: true })
+  const t = built.graph.tasks['gougeres:measure-flour']
+  assert.doesNotMatch(t.instructions, /spatula/)
+  assert.ok(t.tools.some((k) => built.session.inventory.tools.find((x) => x.type === k.type)?.food), t.instructions)
 })

@@ -1282,6 +1282,9 @@ export function dispatch(graph, session, windows, opts = {}) {
         const bind = requiredToolBindings(r, t)
         if (!bind.ok && bind.needsCleaning) { makeCleaningTask(bind.needsCleaning, task, t); continue }
         if (!bind.ok) { waitFor(bind.missingType, 'tool'); continue }
+        // one cook per work place holds for a timed follow-up too: it goes when a place is free
+        const fsn = stationNeed(task)
+        if (fsn && stations.freeCount(fsn, Math.max(t, r.fixedStart)) < 1) { waitFor(fsn, 'station'); waitingTimes.push(stations.nextFreeTime(fsn, t)); continue }
         // at its booked time the holder's lane is kept free for it; a follow-up that missed that time (it waited for
         // a tool) goes when its holder is free again, never on top of their other work
         if (t > r.fixedStart + 1e-9) {

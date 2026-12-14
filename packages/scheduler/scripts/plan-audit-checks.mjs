@@ -268,7 +268,7 @@ check('DURATION', (x, out) => {
 // Containers
 // ---------------------------------------------------------------------------------------------------------------
 
-const isContainer = (x, type) => { const t = x.inv.get(type); return !!t && !t.measures && !t.consumable && ['cupboard', 'bakeware', 'pots', 'glassware'].includes(t.kept) }
+const isContainer = (x, type) => !!x.inv.get(type)?.food // the inventory says what can hold food
 
 /**
  * How long the food a step put into a reserved container physically stays there: through every later step that
@@ -364,6 +364,8 @@ check('NO_CONTAINER', (x, out) => {
     if (!WORK.has(it.kind) || !task || task.operation !== 'measure' || seen.has(it.taskId)) continue
     seen.add(it.taskId)
     const types = (it.tools || []).map((t) => t.type)
+    // counted out, not measured: eggs, sheets of gelatin, dashes straight into the glass need nothing to wait in
+    if (!types.length && /^(Count out|Measure \d+ (sheets?|dash(es)?|pieces?)\b)/.test(it.instructions || '')) continue
     const holds = types.some((ty) => isContainer(x, ty) || x.inv.get(ty)?.measures?.holds)
     const odd = types.filter((ty) => !isContainer(x, ty) && !x.inv.get(ty)?.measures)
     if (!holds) out(`${it.taskId}: “${it.instructions}” {${(it.tools || []).map((t) => t.instanceId).join(', ')}}: nothing to hold the amount`, { task: it.taskId })
@@ -373,6 +375,8 @@ check('NO_CONTAINER', (x, out) => {
   for (const [taskId] of x.byTask) {
     const t = x.graph.tasks[taskId]
     if (!t?.dishId || !(t.returnsTools || []).some((ty) => isContainer(x, ty)) || (t.tools || []).some((k) => isContainer(x, k.type))) continue
+    // (its result is on the carrier it works at: the cheese is put on the choux on the sheet)
+    if ((x.byTask.get(taskId) || []).some((i) => (i.tools || []).some((k) => isContainer(x, k.type) && !t.returnsTools.includes(k.type)))) continue
     const later = (x.succ.get(taskId) || []).filter((e) => e.kind === 'fs').map((e) => x.graph.tasks[e.to]).filter((n) => n && n.kind !== 'sink' && !n.putBack)
     if (!later.length || seen.has(baseOf(taskId))) continue
     seen.add(baseOf(taskId))

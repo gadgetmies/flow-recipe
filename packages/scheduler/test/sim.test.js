@@ -137,7 +137,7 @@ test('the simulator hands a storage place over when the first cook leaves it, no
   }
   const graph = buildGraph(session, catalogue)
   const draft = plan(graph, session, { mode: 'offline', status: 'draft' })
-  const res = simulate({ session: { ...session, startTime: draft.startTime }, catalogue, graph, draft, seed: 1, speedNoise: 0.5, lateStartProbability: 0 })
+  const res = simulate({ session: { ...session, startTime: draft.startTime }, catalogue, graph, draft, seed: 2, speedNoise: 0.5, lateStartProbability: 0 }) // (a seed in which a cook is still busy when the next one arrives)
   const all = res.finalPlan.lanes.flatMap((l) => l.items)
   const handed = all.filter((it) => it.after && it.actualStart)
   assert.ok(handed.length > 0, 'some steps were handed over')
