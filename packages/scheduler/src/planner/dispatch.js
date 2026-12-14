@@ -799,12 +799,20 @@ export function dispatch(graph, session, windows, opts = {}) {
         const d = r.task.checkDuration || 10
         if (holder.freeAt > k + 1e-9 || laneBlockOverlap(holder, k, k + d)) continue
         holder.blocked.push({ start: k, end: k + d, uuid: `${r.id}@check${Math.round(k)}` })
-        items.push(itemFor({ uuid: `${r.id}@check${Math.round(k)}`, taskId: r.id, kind: 'check', participantId: holder.id, start: k, end: k + d, title: `Check ${r.task.title.toLowerCase()}`, instructions: `Check on ${r.task.title.toLowerCase()}`, task: r.task, window: { earliest: k - r.task.checkInterval / 2, latest: k + r.task.checkInterval / 2 }, urgency: 'timed' }))
+        items.push(itemFor({ uuid: `${r.id}@check${Math.round(k)}`, taskId: r.id, kind: 'check', participantId: holder.id, start: k, end: k + d, title: `Check: ${r.task.title}`, instructions: `Have a look: ${r.task.instructions || r.task.title}`, task: r.task, window: { earliest: k - r.task.checkInterval / 2, latest: k + r.task.checkInterval / 2 }, urgency: 'timed' }))
       }
     }
     if (r.appointment.synthetic) {
-      items.push(itemFor({ uuid: r.appointment.uuid, taskId: r.id, kind: 'appointment', participantId: holder.id, start: at, end: at + dur / holder.speed, title: `Finish: ${r.task.title}`, instructions: `${r.task.title} is done; take care of it.`, task: r.task, window: { earliest: r.end - (c.early || 0), latest: r.end + (c.late || 60) }, urgency: c.urgency, timer: { title: r.task.title, durationSeconds: r.task.passive, firesAt: r.end } }))
+      items.push(itemFor({ uuid: r.appointment.uuid, taskId: r.id, kind: 'appointment', participantId: holder.id, start: at, end: at + dur / holder.speed, title: `Finish: ${r.task.title}`, instructions: doneText(r), task: r.task, window: { earliest: r.end - (c.early || 0), latest: r.end + (c.late || 60) }, urgency: c.urgency, timer: { title: r.task.title, durationSeconds: r.task.passive, firesAt: r.end } }))
     }
+  }
+
+  /** What to do when a timer ends and no short follow-up step is pinned to it: say what is over and what comes next. */
+  function doneText(r) {
+    const next = (succ.get(r.id) || []).filter((e) => e.kind === 'fs').map((e) => rt.get(e.to)).filter((x) => x && x.task.kind !== 'sink' && !x.task.putBack).sort((a, b) => byId(a.id, b.id))[0]
+    const serves = (succ.get(r.id) || []).some((e) => rt.get(e.to)?.task.kind === 'sink')
+    const then = next ? ` Next: ${next.task.instructions || next.task.title}` : serves ? ' It is ready to serve.' : ''
+    return `The time is up: ${r.task.title}.${then}`
   }
 
   /** A chunk's instructions name the units it covers, so the cook handles that part only ("… (buns 1–32 of 64)"). */

@@ -172,7 +172,8 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
   // time (half of it, by the estimated latest starts: one cook gets to things later than they estimate), and later uses
   // of an item the walk takes out anyway within that time less a quarter of an hour; the rest come out just in time
   // (2b).
-  const shelf = uses.filter((u) => !Number.isFinite(u.info.hold))
+  // (what is kept on the counter is where it is used already: no trip for it and nothing to put back)
+  const shelf = uses.filter((u) => !Number.isFinite(u.info.hold) && u.info.storage !== 'counter')
   const people = (session.participants ?? []).length
   const split = policy?.gatherSplit === 'place' || (policy?.gatherSplit !== 'single' && people > 1)
   const places = [...new Set(shelf.map((u) => u.info.storage))].sort((a, b) => placeOrder(a) - placeOrder(b))
@@ -183,7 +184,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       const group = shelf.filter((u) => u.info.storage === place)
       const list = [...new Set(group.map((u) => u.ingredient.name || u.ingredient.id))]
       const from = placeName(place)
-      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather ${names(list)} from ${from} and set ${them(list)} out on the counter.`, hold: Infinity, extra: { gather: true, storage: place, access: [{ place, name: from, items: list.length }] } })
+      const g = make({ id: `mise:gather-${place}`, units: list.length, title: `Gather from ${from}`, text: `Gather the ${names(list)} from ${from} and set ${them(list)} out on the counter.`, hold: Infinity, extra: { gather: true, storage: place, access: [{ place, name: from, items: list.length }] } })
       for (const u of group) addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
       trips.push({ g, place, uses: group, suffix: place })
     }
@@ -203,7 +204,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
       return { place, list }
     })
     const text = steps.length === 1
-      ? `Gather ${names(steps[0].list)} from ${placeName(steps[0].place)} and set ${them(steps[0].list)} out on the counter.`
+      ? `Gather the ${names(steps[0].list)} from ${placeName(steps[0].place)} and set ${them(steps[0].list)} out on the counter.`
       : `Gather in one walk and set out on the counter: ${steps.map((x) => `${names(x.list)} from ${placeName(x.place)}`).join('; ')}.`
     const units = steps.reduce((n, x) => n + x.list.length, 0)
     const g = make({ id: 'mise:gather-shelf', units, title: 'Gather the ingredients', text, hold: Infinity, extra: { gather: true, storage: null, stops, access: steps.map((x) => ({ place: x.place, name: placeName(x.place), items: x.list.length })) } })
@@ -240,7 +241,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     rounds.forEach((r, i) => {
       const hold = Math.min(...r.uses.map((u) => u.info.hold))
       const list = [...new Set(r.uses.map((u) => u.ingredient.name || u.ingredient.id))]
-      const text = `Take ${names(list)} out of the ${storage}.`
+      const text = `Take the ${names(list)} out of the ${storage}.`
       const g = make({ id: `mise:gather-${storage}:${i + 1}`, units: list.length, title: `Take out of the ${storage}`, text, hold, releaseLead: releaseLeadFor(hold, lead), extra: { gather: true, storage, access: [{ place: storage, name: placeName(storage), items: list.length }] } })
       for (const u of r.uses) {
         addEdge({ from: g.id, to: u.task.id, kind: 'fs' })
@@ -320,7 +321,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     }
   }
   const label = (type) => inventory.get(type)?.name ?? type
-  const item = (x) => (x.consumable || x.n <= 1 ? toolName(label(x.type), 1) : `${x.n} ${toolName(label(x.type), x.n)}`)
+  const item = (x) => (x.consumable || x.n <= 1 ? `the ${toolName(label(x.type), 1)}` : `${x.n} ${toolName(label(x.type), x.n)}`)
   const by = !policy?.setUpBy || policy.setUpBy === 'auto' ? (people > 1 ? 'tool' : 'station') : policy.setUpBy
   const keyOf = (x) => (by === 'tool' ? x.kept : by === 'type' ? x.type : x.station)
   const groups = new Map()
@@ -377,7 +378,7 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
 }
 
 function placePrep(place) {
-  return place === 'spice-rack' ? 'on' : 'in'
+  return place === 'spice-rack' || place === 'counter' || /shelf$/.test(place) ? 'on' : 'in'
 }
 
 /**

@@ -93,7 +93,7 @@ const ODD = [
   [/\b(\w{3,}) \1\b/i, 'doubled word'],
   [/^Measure \d+(\.\d+)? [a-z]+ (?!of\b)[a-z]/, 'amount without a unit'],
   [/\b(with|into|onto|in|on|from) (knife|bowl|plate|pot|pan|spoon|whisk|oven|baking sheet|baking tin|cup|jug|sugar)\b/, 'missing article'],
-  [/\bbring (\d+ )?(pot|pan|bowl|blender|whisk|spoon|plate|knife|cup|jug|sieve|grater|towel|tray)s?\b/, 'missing article'],
+  [/\bbring (pot|pan|bowl|blender|whisk|spoon|plate|knife|cup|jug|sieve|grater|towel|tray)\b/, 'missing article'],
   [/^(Split|Slice) .* into \d+ parts( with knife)?\.?$/, 'generic split text'],
   [/^Check on [a-z-]+$/, 'check names the operation, not the food'],
   [/\b(a) [aeiou]/, '"a" before a vowel'],
@@ -124,12 +124,13 @@ check('TEXT_ODD', (x, out) => {
 
 // A title that is only the operation's name tells the cook nothing in a list ("Mix", "Mix", "Split").
 check('TEXT_TITLE', (x, out) => {
-  const titles = new Map()
+  const titles = new Map() // within one dish: the app shows the dish with the title
   for (const it of x.items) if (WORK.has(it.kind) && x.graph.tasks[it.taskId]?.dishId) {
-    if (!titles.has(it.title)) titles.set(it.title, new Set())
-    titles.get(it.title).add(baseOf(it.taskId))
+    const key = `${x.graph.tasks[it.taskId].dishId}|${it.title}`
+    if (!titles.has(key)) titles.set(key, new Set())
+    titles.get(key).add(baseOf(it.taskId))
   }
-  for (const [title, tasks] of titles) if (tasks.size >= 3) out(`${tasks.size} different steps are all titled “${title}” (${[...tasks].slice(0, 4).join(', ')}…)`, { title })
+  for (const [key, tasks] of titles) if (tasks.size >= 3) out(`${tasks.size} different steps are all titled “${key.split('|')[1]}” (${[...tasks].slice(0, 4).join(', ')}…)`, { title: key.split('|')[1] })
 })
 
 // ---------------------------------------------------------------------------------------------------------------

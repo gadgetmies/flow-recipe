@@ -142,8 +142,8 @@ test('without mise en place there are no take-out trips and so no put-backs', ()
 
 test('gathering reads naturally and getting out tools takes longer for more pieces', () => {
   const { graph } = run(['buns', 'negroni'], 2, { miseEnPlace: true })
-  assert.equal(graph.tasks['mise:gather-fruit-bowl'].instructions, 'Gather orange from the fruit bowl and set it out on the counter.')
-  assert.equal(graph.tasks['mise:gather-pantry'].instructions, 'Gather sugar and white bread flour from the pantry and set them out on the counter.')
+  assert.equal(graph.tasks['mise:gather-fruit-bowl'].instructions, 'Gather the orange from the fruit bowl and set it out on the counter.')
+  assert.equal(graph.tasks['mise:gather-pantry'].instructions, 'Gather the sugar and white bread flour from the pantry and set them out on the counter.')
   // 4 baking sheets and 2 cooling racks: six pieces, not two tool types
   const bake = graph.tasks['mise:get-out:bakeware']
   assert.match(bake.instructions, /4 baking sheets and 2 cooling racks/)

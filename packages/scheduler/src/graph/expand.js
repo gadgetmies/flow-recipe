@@ -10,7 +10,8 @@ function celsiusString(task) {
   return t && t.number != null ? `${Math.round(Number(t.number))}` : null
 }
 
-function inputName(ref, recipe, tasks) {
+/** The name of an ingredient or of an earlier step's output. */
+export function inputName(ref, recipe, tasks) {
   const ing = recipe?.ingredients?.find((i) => i.id === ref)
   if (ing) return ing.name
   for (const t of tasks) for (const o of t.outputs ?? []) if (o.id === ref) return o.name ?? o.id

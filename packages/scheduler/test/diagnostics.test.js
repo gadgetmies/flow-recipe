@@ -53,3 +53,30 @@ test('a dish whose steps are all done was served when they were over: a later re
   assert.equal(p.dishes[0].plannedServe, serve)
   assert.deepEqual(p.diagnostics.filter((d) => /^(LATE|REPAIR_|CRITICAL_PATH)/.test(d.code)).map((d) => d.code), [])
 })
+
+// docs/sim-findings.md N13: generated text reads as a sentence and says what to do
+test('generated texts: articles, plurals after a number, what comes out of the oven, what a timer leads to', async () => {
+  const { instructionText } = await import('../src/catalogue/index.js')
+  const recipe = { ingredients: [{ id: 'egg', name: 'egg' }, { id: 'cucumber', name: 'cucumber' }], tools: [{ id: 'baking-sheet', name: 'baking sheet' }, { id: 'knife', name: 'knife' }], tasks: [] }
+  assert.equal(instructionText({ operation: 'slice', inputs: [{ ref: 'cucumber' }], tools: [{ ref: 'knife' }], options: { parts: { number: 6 } } }, recipe, {}), 'Slice the cucumber into 6 parts with a knife')
+  assert.equal(instructionText({ operation: 'beat', inputs: [{ ref: 'egg', amount: 2 }] }, recipe, {}), 'Beat 2 eggs')
+  assert.equal(instructionText({ operation: 'line', instructions: [{ text: 'Line two of the' }, { tool: 'baking-sheet' }, { text: 'with paper.' }] }, recipe, {}), 'Line two of the baking sheets with paper.')
+  assert.equal(instructionText({ operation: 'line', instructions: [{ text: 'Line the' }, { tool: 'baking-sheet' }, { text: 'with paper.' }] }, recipe, {}), 'Line the baking sheet with paper.')
+  assert.equal(instructionText({ operation: 'take-out-of-oven', inputs: [{ ref: 'x.baking' }], outputs: [{ id: 'bun', name: 'baked bun', amount: 16 }] }, recipe, {}), 'Take the baked buns out of the oven')
+  assert.equal(instructionText({ operation: 'put-into-oven', inputs: [{ ref: 'egg' }] }, recipe, {}), 'Put the egg into the oven')
+})
+
+test('a plan says what a step is about in its title, what to look at in a check and what follows a timer', async () => {
+  const { buildSession, planAndSimulate } = await import('../scripts/plan-audit.mjs')
+  const built = buildSession({ dishes: [['buns', '18:00']], cooks: 2, seed: 1, mise: true })
+  const { draft } = planAndSimulate(built)
+  const items = draft.lanes.flatMap((l) => l.items)
+  const titles = items.filter((it) => it.kind === 'work' && built.graph.tasks[it.taskId]?.operation === 'measure').map((it) => it.title)
+  assert.ok(titles.length > 3 && new Set(titles).size > 3, `measuring steps have titles of their own: ${[...new Set(titles)].join(', ')}`)
+  const done = items.find((it) => it.uuid === 'buns:raise-dough@done')
+  assert.match(done.instructions, /^The time is up: Raise: dough\. Next: Split the raised dough/)
+  for (const it of items) assert.doesNotMatch(it.instructions || '', /take care of it|^Check on [a-z-]+$/)
+  const texts = items.filter((it) => /^mise:/.test(it.taskId)).map((it) => it.instructions)
+  assert.ok(texts.some((t) => /^Take the .* out of the fridge\.$/.test(t)), texts.join(' | '))
+  for (const t of texts) assert.doesNotMatch(t, /\bbring (pot|bowl|towel|fork|knife)\b|in the counter/)
+})
