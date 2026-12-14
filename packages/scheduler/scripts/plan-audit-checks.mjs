@@ -292,9 +292,12 @@ function holdOf(x, taskId, type, dishServe, instanceId) {
       // a later step that names the type but holds another instance works on another batch: not our container
       if (lists && instanceId && !(x.byTask.get(s.id) || []).some((i) => (i.tools || []).some((k) => k.instanceId === instanceId))) { chain.delete(s.id); continue }
       const returns = (s.returnsTools || []).includes(type)
-      const ownContainer = (s.tools || []).some((k) => k.type !== type && isContainer(x, k.type))
+      // a container of its own: one it names, or another one its item lists (the sheet the buns arrive on)
+      const ownContainer = (s.tools || []).some((k) => k.type !== type && isContainer(x, k.type)) || (x.byTask.get(s.id) || []).some((i) => (i.tools || []).some((k) => k.type !== type && isContainer(x, k.type) && k.instanceId !== instanceId))
       const poursFrom = lists && ownContainer && (s.tools || []).find((k) => k.type === type)?.mode !== 'reserved'
-      if (returns || poursFrom || (!lists && ownContainer)) { until = Math.max(until, sp.end); continue } // emptied by this step
+      // (a step whose item lists this very container carries it on: the sheet stays under the buns)
+      const carriesOn = !lists && !!instanceId && (x.byTask.get(s.id) || []).every((i) => (i.tools || []).some((k) => k.instanceId === instanceId)) && (x.graph.buffers || []).some((bf) => bf.carrier === type)
+      if (returns || poursFrom || (!lists && ownContainer && !carriesOn)) { until = Math.max(until, sp.end); continue } // emptied by this step
       until = Math.max(until, sp.passiveEnd)
       walk(s.id, depth + 1) // carried on, or the step names no container: the food is still in it
     }

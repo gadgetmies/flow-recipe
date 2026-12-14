@@ -17,10 +17,12 @@ const SESSIONS = [
   {
     name: 'buns + negroni, 2 cooks',
     dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 2, mise: true, simSeed: 1,
-    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', PING_PONG: 'N18' },
+    draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', PING_PONG: 'N18', IDLE_WAIT: 'N3' },
     // (TRIPS: the vermouth comes out, is measured and goes back within a minute; SIM_DIAG: an early re-plan forecasts
     // the sheets 11 min apart, hold 10, and a later one mends it. Both come and go with the run.)
-    sim: { TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', SIM_DIAG: 'N3' },
+    // (IDLE_WAIT: the buns' last step, onto the rack, is held to the serve by the dish's hold while the sheets are out
+    // of the oven: the open half of decision B)
+    sim: { TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', SIM_DIAG: 'N3', IDLE_WAIT: 'N3' },
   },
   {
     name: 'five-course menu, 3 cooks, no mise en place',
@@ -139,4 +141,12 @@ test('leftovers: the peeled orange is put away in the fruit bowl and not served;
   const coq = buildSession({ dishes: [['coq-au-vin', '19:10']], cooks: 2, seed: 1, mise: true })
   assert.ok(!Object.values(coq.graph.tasks).some((t) => /chicken skin/.test(t.instructions || '')))
   assert.ok(!Object.values(coq.graph.tasks).find((t) => t.kind === 'sink').inputs.some((i) => i.ref === 'chicken-skin'))
+})
+
+// N2 (decision A): a step that takes from a container it does not name empties it only when its result already has a
+// container; otherwise the food stays where it is (butter cubed from its cup stays in the cup until the sauce)
+test('five courses: no cup, plate or bowl with food in it is washed or taken for something else', () => {
+  const built = buildSession({ dishes: FIVE_COURSE, cooks: 3, seed: 1, mise: false })
+  const found = audit({ ...built, plan: planAndSimulate(built).draft, phase: 'draft' }).filter((v) => v.check === 'CONTAINER' && (v.kind === 'washed' || v.kind === 'reused'))
+  assert.deepEqual(found.map((v) => v.detail), [])
 })

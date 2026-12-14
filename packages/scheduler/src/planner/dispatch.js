@@ -918,6 +918,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     const keys = predKeys(r)
     const listed = new Set((task.tools || []).map((x) => x.type))
     const carriedCount = {}
+    // (a carrier the food arrives on, or one of a type the step names, is where the result will be)
+    const hasCarrier = [...tools.instances.values()].some((list) => list.some((i) => i.binding && keys.has(i.binding) && carrierTypes.has(i.type)))
     for (const list of tools.instances.values()) for (const inst of list) {
       if (r.task.putBack || !inst.binding || !keys.has(inst.binding) || listed.has(inst.type) || r.boundTools.some((b) => b.instance === inst)) continue
       if (returns.has(inst.type)) {
@@ -947,11 +949,12 @@ export function dispatch(graph, session, windows, opts = {}) {
         // The scheduler follows the food (a container is occupied from the step that fills it until a step empties it
         // or the dish is served). This step takes from a container it does not name:
         // - other steps still take from it too: it stays as it is, whoever empties it is the last of them;
-        // - a measured amount is poured in, and a step that names a container of its own moves the food there: the
-        //   old one is empty (and dirty) when this step is over;
-        // - otherwise the step works on the food where it is, and its result is in that container.
+        // - the step's result has a container already (one it names, the sheet it works at, the first of its inputs'
+        //   containers): this one is emptied into it, and is empty (and dirty) when the step is over;
+        // - otherwise the step works on the food where it is, and its result is in that container (butter cubed from
+        //   the cup it was weighed into is in that cup until the sauce takes it).
         const shared = [...rt.values()].some((x) => x !== r && x.status === 'pending' && x.task.kind !== 'sink' && predKeys(x).has(inst.binding))
-        const emptied = isMeasuringTask(inst.filledBy) || (task.tools || []).some((x) => x.mode === 'reserved')
+        const emptied = r.boundTools.some((x) => x.binding && !x.released) || hasCarrier
         toolRefs.push({ type: inst.type, instanceId: inst.id })
         inst.user = r.id
         if (shared) tools.acquire(inst, { until: activeEnd })
