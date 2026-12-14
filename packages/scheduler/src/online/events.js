@@ -35,6 +35,27 @@ function shiftLinkedAppointment(plan, item, deltaMs) {
 }
 
 /**
+ * True when moving a work item's take-out later (shiftLinkedAppointment) makes it run past the next put-in into the
+ * same appliance, which needs the slot the take-out frees (review finding 1: sheet 1 goes in 85 s late, its take-out
+ * moves, the put-in of sheet 3 stays and now comes before it, into a full oven). Then the plan must be made again:
+ * the slots of an appliance are not part of the order `settle` keeps. (The steps that wait for the take-out itself
+ * move with it there.)
+ */
+function takeOutCrossesPutIn(before, after, item, deltaMs, graph) {
+  if (!(deltaMs > 0) || !item.timer || !item.timer.appointmentUuid || !graph) return false
+  const was = findItem(before, item.timer.appointmentUuid), now = findItem(after, item.timer.appointmentUuid)
+  if (!was || !now || now.item.status !== 'planned') return false
+  const appt = now.item
+  const appliance = (graph.tasks[appt.taskId]?.appliance ?? graph.tasks[item.taskId]?.appliance)?.type ?? null
+  if (!appliance) return false
+  return allItems(after).some((it) => {
+    if (it.uuid === appt.uuid || it.uuid === item.uuid || it.status !== 'planned' || !WORK_KINDS.has(it.kind)) return false
+    if (it.start < was.item.start || it.start >= appt.end) return false
+    return it.taskId !== item.taskId && graph.tasks[it.taskId]?.appliance?.type === appliance
+  })
+}
+
+/**
  * The result of an event. Without a re-plan the times of what is still planned follow from the order (`settle`): what
  * waits for a late step moves with it. A timed follow-up that no longer fits its window is a reason to re-plan.
  */
@@ -115,9 +136,11 @@ function onTaskStarted(state, event, threshold) {
     return out
   }
   plan = updateItem(plan, orig.uuid, patch)
+  const beforeShift = plan
   plan = shiftLinkedAppointment(plan, orig, delta)
   if (moved) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started by ${pid} instead of ${orig.participantId}`)
   if (Math.abs(drift) > threshold) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(drift)}`)
+  if (takeOutCrossesPutIn(beforeShift, plan, orig, delta, state.graph)) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(delta)}; its take-out now comes after a step that waits for it`)
   return finish(state, event, plan, state.session, state.graph, false, `'${orig.title}' started on time`)
 }
 
@@ -142,9 +165,11 @@ function onTaskDone(state, event, threshold) {
     timer: it.timer ? { ...it.timer, firesAt: it.timer.firesAt + delta } : it.timer,
     progress: it.progress ? { ...it.progress, done: it.progress.of } : it.progress,
   }))
+  const beforeShift = plan
   plan = shiftLinkedAppointment(plan, orig, delta)
   if (moved) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' done by ${pid} instead of ${orig.participantId}`)
   if (Math.abs(delta) > threshold) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' done ${lateOrEarly(delta)}`)
+  if (takeOutCrossesPutIn(beforeShift, plan, orig, delta, state.graph)) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' done ${lateOrEarly(delta)}; its take-out now comes after a step that waits for it`)
   return finish(state, event, plan, state.session, state.graph, false, `'${orig.title}' done on time`)
 }
 

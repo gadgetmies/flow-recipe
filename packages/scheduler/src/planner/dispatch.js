@@ -197,16 +197,17 @@ export function dispatch(graph, session, windows, opts = {}) {
     const p = pById.get(a.participantId)
     if (p && a.end > now0) p.blocked.push({ start: a.start, end: a.end, uuid: a.uuid })
   }
-  // what a done step left in an appliance is still there until the step that takes it out: the slot stays taken
+  // what a done step left in an appliance is still there until the step that takes it out: the slot stays taken and
+  // the take-out gets it handed over (heldForUs). Without this a re-plan saw a free slot, put the next sheet in, and
+  // the overdue take-out waited for a slot of its own while the buns kept baking.
   for (const r of rt.values()) if (r.frozenItem && r.status === 'done' && keepsAppliance(r, applianceNeed(r.task))) frozenStillEnding.push(r)
   for (const r of frozenStillEnding) {
     const an = applianceNeed(r.task)
     if (!an) continue
-    const slot = appliances.freeSlot(an.type, now0, an.mode) || appliances.get(an.type).slots[0]
+    const slot = appliances.freeSlot(an.type, now0, an.mode) || appliances.get(an.type).slots.find((x) => x.busyUntil !== INF) || appliances.get(an.type).slots[0]
     appliances.acquire(an.type, slot, { until: keepsAppliance(r, an) ? INF : r.end, holder: r.id, mode: an.mode })
     if (r.task.operation === 'preheat-oven' && an.mode) r.setsMode = an
   }
-
   // Stability (spec §4.2 term C, §6.2): uuid/taskId → participantId the previous plan had within the stability
   // horizon. The dispatcher subtracts W_stable × 60 from that participant's assignment cost (and from the
   // appointment-holder cost), so small drifts keep near-future work with the same person.
@@ -615,7 +616,7 @@ export function dispatch(graph, session, windows, opts = {}) {
   }
   /**
    * The work place a task occupies while its hands-on part runs (spec §3.4): one cook per place, as many places as the
-   * kitchen has of the station (inventory.stations: two counter places, one sink, one bar, one hob).
+   * kitchen has of the station (inventory.stations: two counter places, one sink, one bar, one hob, one oven door).
    * Trips that fetch, bring or put back things (gathering, getting tools out, putting back) only drop things off at a
    * station and occupy none. A station the kitchen does not list is not limited.
    */
