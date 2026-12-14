@@ -5,7 +5,7 @@ import { normaliseParticipant } from '../planner/policy.js'
 import { mergeInventory } from '../inventory.js'
 import {
   WORK_KINDS, policyOf, participantOf, allItems, findItem, updateItem, moveItem, renameParticipant, addLane,
-  plannedActiveSeconds, unitsOf, shiftItem,
+  plannedActiveSeconds, unitsOf, shiftItem, settle,
 } from './plan-utils.js'
 
 const sec = (ms) => Math.round(ms / 1000)
@@ -34,14 +34,16 @@ function shiftLinkedAppointment(plan, item, deltaMs) {
   return updateItem(plan, found.item.uuid, (it) => shiftItem(it, deltaMs))
 }
 
-/** True when shifting `item` by deltaMs on its lane runs into a fixed (appointment/check) item. */
-function crossesFixedItem(lane, item, deltaMs) {
-  if (deltaMs <= 0) return false
-  const newEnd = item.end + deltaMs
-  return lane.items.some((it) => it !== item && it.status === 'planned' && (it.kind === 'appointment' || it.kind === 'check') && it.start >= item.start && it.start < newEnd)
-}
-
+/**
+ * The result of an event. Without a re-plan the times of what is still planned follow from the order (`settle`): what
+ * waits for a late step moves with it. A timed follow-up that no longer fits its window is a reason to re-plan.
+ */
 function finish(state, event, plan, session, graph, replanNeeded, reason) {
+  if (!replanNeeded && plan !== state.plan) {
+    const settled = settle(plan, graph)
+    plan = settled.plan
+    if (settled.lateAppointments.length) { replanNeeded = true; reason = `${reason}; '${settled.lateAppointments[0].title}' can no longer be handled in time` }
+  }
   const next = { ...state, plan, session, graph, events: [...state.events, event] }
   if (replanNeeded) next.lastReason = reason
   return { state: next, replanNeeded, reason }
@@ -96,12 +98,13 @@ function joinProfile(event) {
 function onTaskStarted(state, event, threshold) {
   const found = eventItem(state, event)
   if (!found) return ignored(state, event)
-  const { item: orig, lane } = found
+  const { item: orig } = found
   let plan = state.plan
   const pid = event.participantId || orig.participantId
   const moved = pid !== orig.participantId
   if (moved) plan = moveItem(plan, orig.uuid, pid)
   const delta = event.at - orig.start
+  const drift = event.at - (orig.plannedStart ?? orig.start) // against the time the planner gave it
   const patch = (it) => {
     const out = {
       ...shiftItem(it, delta), status: 'started', participantId: pid,
@@ -114,8 +117,7 @@ function onTaskStarted(state, event, threshold) {
   plan = updateItem(plan, orig.uuid, patch)
   plan = shiftLinkedAppointment(plan, orig, delta)
   if (moved) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started by ${pid} instead of ${orig.participantId}`)
-  if (Math.abs(delta) > threshold) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(delta)}`)
-  if (crossesFixedItem(lane, orig, delta)) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(delta)} and runs into an appointment`)
+  if (Math.abs(drift) > threshold) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(drift)}`)
   return finish(state, event, plan, state.session, state.graph, false, `'${orig.title}' started on time`)
 }
 

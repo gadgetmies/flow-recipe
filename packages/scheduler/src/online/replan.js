@@ -182,6 +182,11 @@ export function replan(state, now) {
   const { frozen, graph, paused } = frozenFromPlan(state, now)
   const appointments = pendingAppointments(state, frozen, now)
   frozen.appointments = appointments.held.map((it) => ({ uuid: it.uuid, participantId: it.participantId, start: it.start, end: it.end }))
+  // someone at a timer's follow-up that is not a task of the graph ("the dough has risen"), or at a check, is busy
+  // until it is done, like the holder of a due one
+  for (const it of allItems(prev)) {
+    if (it.status === 'started' && WORK_KINDS.has(it.kind) && !representsTask(it)) frozen.appointments.push({ uuid: it.uuid, participantId: it.participantId, start: now, end: now + remainingSeconds(state, it, now) * 1000 })
+  }
   const carried = allItems(prev).filter((it) => it.status === 'done' || it.status === 'started')
 
   // stability: who had what within the horizon

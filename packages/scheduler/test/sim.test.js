@@ -152,3 +152,34 @@ test('the simulator hands a storage place over when the first cook leaves it, no
   }
   assert.ok(beforeDone > 0, 'at least one hand-over happened while the first cook was still busy with the rest of their step')
 })
+
+// docs/sim-findings.md N4: a run that stops at the time limit is a stuck session. It used to end silently.
+test('a simulated run that hits the time limit throws; with allowUnfinished it says where every cook is waiting', () => {
+  assert.throws(() => simulate({ ...cakeConfig(), maxSimHours: 0.05 }), /did not finish within 0\.05 h.*Waiting at: /s)
+  const res = simulate({ ...cakeConfig(), maxSimHours: 0.05, allowUnfinished: true })
+  assert.equal(res.finished, false)
+  assert.ok(res.stuckAt.length > 0)
+  assert.equal(simulate(cakeConfig()).finished, true)
+})
+
+// docs/scheduler-review.md finding 1, docs/sim-findings.md N4: a start a minute late moved the step and its take-out
+// but not the step that needs the take-out, which then stood ahead of it in the lane for ever. Times now follow from
+// the order after every event (online/plan-utils.js settle), so these sessions finish.
+test('sessions that used to hang after a small delay run to the end', () => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../server/src/recipes')
+  const read = (id) => fs.readFileSync(path.join(dir, `${id}.xml`), 'utf8')
+  const catalogue = loadCatalogue(read('operations'), { DOMParser })
+  for (const { ids, cooks, seed } of [{ ids: ['buns', 'negroni'], cooks: 1, seed: 1 }, { ids: ['buns'], cooks: 2, seed: 4 }, { ids: ['gougeres'], cooks: 1, seed: 3 }]) {
+    const session = {
+      id: 'c', startTime: null, now: null,
+      dishes: ids.map((id, i) => ({ id, recipeId: id, recipe: parseRecipe(read(id), { DOMParser, id }), scale: 1, serveTime: Date.UTC(2026, 9, 11, 18) + i * 600_000, earlyTolerance: 0, lateTolerance: 300000 })),
+      participants: ['Ada', 'Bea'].slice(0, cooks).map((name, i) => ({ id: `p${i + 1}`, name, speed: 1, role: 'cook' })),
+      inventory: defaultInventory(),
+      policy: { seed: 1, cleaning: 'shared', miseEnPlace: true, searchBudgetMs: 60000, replanBudgetMs: 60000 },
+    }
+    const graph = buildGraph(session, catalogue)
+    const draft = plan(graph, session, { mode: 'offline', status: 'draft' })
+    const res = simulate({ session: { ...session, startTime: draft.startTime }, catalogue, graph, draft, seed, speedNoise: 0.25, lateStartProbability: 0.1 })
+    assert.equal(res.finished, true, `${ids.join(' + ')}, ${cooks} cook(s), seed ${seed}`)
+  }
+})

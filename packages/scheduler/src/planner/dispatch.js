@@ -197,6 +197,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     const p = pById.get(a.participantId)
     if (p && a.end > now0) p.blocked.push({ start: a.start, end: a.end, uuid: a.uuid })
   }
+  // what a done step left in an appliance is still there until the step that takes it out: the slot stays taken
+  for (const r of rt.values()) if (r.frozenItem && r.status === 'done' && keepsAppliance(r, applianceNeed(r.task))) frozenStillEnding.push(r)
   for (const r of frozenStillEnding) {
     const an = applianceNeed(r.task)
     if (!an) continue
@@ -700,7 +702,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (p.timers.length >= p.maxTimers) continue
       if (!availableThrough(p, endTime - lead, endTime + dur)) continue
       if (laneBlockOverlap(p, endTime - lead, endTime + dur)) continue
-      if (p.freeAt > endTime - lead + 1e-9 && p.id !== r.participant) continue
+      // free in time to walk up; whoever placed the task may come straight from it, not from other work
+      if (p.freeAt > Math.max(endTime - lead, p.id === r.participant ? r.activeEnd : -INF) + 1e-9) continue
       const exp = Math.max(1, expected[p.id])
       let cost = policy.weights.fair * 60 * ((loads[p.id] || 0) - exp) / exp
       cost += 10 * p.timers.length
@@ -731,21 +734,24 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (e.from === r.id) return true
       const p = rt.get(e.from)
       if (!p || p.status === 'pending') return false
-      return e.kind === 'stream' ? streamStartAt(e, p) <= r.end + 1e-9 : p.end <= r.end + 1e-9
+      return (e.kind === 'stream' ? streamStartAt(e, p) : p.end) <= Math.max(r.end, now0) + 1e-9
     })
     const follow = fsSucc.filter((s) => s.task.kind !== 'sink' && !s.task.putBack && (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && waitsOnlyForUs(s)).sort((a, b) => byId(a.id, b.id))[0] || null
+    // a timer that ended before now (a re-plan): its follow-up is due now; without one there is nothing left to pin
+    if (r.end <= now0 && !follow) return
+    const due = Math.max(r.end, now0)
     const dur = follow ? (follow.task.active || c.duration || 30) : (c.duration || 30)
     const uuidFor = follow ? follow.id : `${r.id}@done`
-    let holder = chooseHolder(r, r.end, dur, uuidFor)
-    let at = r.end
-    let lead = policy.leadSeconds
+    let lead = Math.min(policy.leadSeconds, due - now0)
+    let holder = chooseHolder(r, due, dur, uuidFor, lead)
+    let at = due
     if (!holder) {
       // another take-out at about the same moment (two sheets put in a minute apart by one cook): a shorter walk-up,
       // or this one right after it within the completion's late tolerance, rather than leaving it to an interrupt
       const late = c.late ?? 60
-      const ends = [...new Set(participants.flatMap((p) => p.blocked.filter((b) => b.end > r.end - policy.leadSeconds && b.end <= r.end + late + 1e-9).map((b) => b.end)))].sort((a, b) => a - b)
+      const ends = [...new Set(participants.flatMap((p) => p.blocked.filter((b) => b.end > due - policy.leadSeconds && b.end <= due + late + 1e-9).map((b) => b.end)))].sort((a, b) => a - b)
       for (const e of ends) {
-        const tryAt = Math.max(r.end, e)
+        const tryAt = Math.max(due, e)
         const tryLead = Math.max(0, tryAt - e)
         holder = chooseHolder(r, tryAt, dur, uuidFor, tryLead)
         if (holder) { at = tryAt; lead = tryLead; break }
@@ -775,7 +781,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
     }
     if (r.appointment.synthetic) {
-      items.push(itemFor({ uuid: r.appointment.uuid, taskId: r.id, kind: 'appointment', participantId: holder.id, start: r.end, end: r.end + dur / holder.speed, title: `Finish: ${r.task.title}`, instructions: `${r.task.title} is done; take care of it.`, task: r.task, window: { earliest: r.end - (c.early || 0), latest: r.end + (c.late || 60) }, urgency: c.urgency, timer: { title: r.task.title, durationSeconds: r.task.passive, firesAt: r.end } }))
+      items.push(itemFor({ uuid: r.appointment.uuid, taskId: r.id, kind: 'appointment', participantId: holder.id, start: at, end: at + dur / holder.speed, title: `Finish: ${r.task.title}`, instructions: `${r.task.title} is done; take care of it.`, task: r.task, window: { earliest: r.end - (c.early || 0), latest: r.end + (c.late || 60) }, urgency: c.urgency, timer: { title: r.task.title, durationSeconds: r.task.passive, firesAt: r.end } }))
     }
   }
 
@@ -1054,8 +1060,9 @@ export function dispatch(graph, session, windows, opts = {}) {
   }
 
   replayFrozenTools()
-  // frozen tasks whose passive phase is still running need their completion appointment (take-out) pinned
-  for (const r of frozenStillEnding) if (r.task.passive > 0) placeAppointment(r)
+  // frozen tasks whose passive phase is still running, or over with the follow-up not started, need their completion
+  // appointment (take-out) pinned
+  for (const r of rt.values()) if (r.frozenItem && r.task.passive > 0) placeAppointment(r)
 
   // ---- main loop ------------------------------------------------------------------------------------------
   let t = now0

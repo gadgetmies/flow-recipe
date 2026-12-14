@@ -607,6 +607,7 @@ check('LANE_OVERLAP', (x, out) => {
       if (x.S(b) >= x.E(a) - 1000) break
       if ((a.kind === 'check' && b.preemptible === 'anywhere') || (b.kind === 'check' && a.preemptible === 'anywhere')) continue
       if (x.actual && !(a.actualStart && b.actualStart)) continue
+      if (x.actual && a.pausedAt) continue // paused for the other step and resumed: its span covers the interruption
       const appt = a.kind === 'appointment' || b.kind === 'appointment' || a.kind === 'check' || b.kind === 'check'
       out(`${a.who}: ${a.uuid} (${clock(x.S(a))}–${clock(x.E(a))}, ${a.context?.station}) and ${b.uuid} (${clock(x.S(b))}–${clock(x.E(b))}, ${b.context?.station})${appt ? ' [timer step]' : ''}`, { appt })
     }
