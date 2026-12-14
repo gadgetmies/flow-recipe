@@ -695,6 +695,36 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
     return out
   }
+  /**
+   * A tool a step pinned to a timer needs (the tongs to lift out the chicken) is not given to flexible work that would
+   * still have it, or leave it dirty, when the timer rings: the flexible step waits until the pinned one is done. Tools
+   * that hold the pinned step's own food are not counted (they are not free anyway). Returns { type, retry } or null.
+   */
+  function pinnedToolConflict(r, t) {
+    if (r.fixedStart !== null && r.fixedStart !== undefined) return null
+    const task = r.task
+    const own = predKeys(r)
+    const until = t + (task.active || 0) + cleanSeconds.wash + (policy.switchMatrix?.afterCleaning ?? 30)
+    for (const need of task.tools || []) {
+      const all = tools.all(need.type)
+      // a tool that comes with our own food is ours already
+      if (all.some((i) => i.binding && own.has(i.binding))) continue
+      let wanted = 0, retry = INF
+      for (const x of rt.values()) {
+        if (x === r || x.status !== 'pending' || x.fixedStart === null || x.fixedStart === undefined || x.fixedStart >= until) continue
+        const n = (x.task.tools || []).find((u) => u.type === need.type)
+        if (!n) continue
+        const keys = predKeys(x)
+        if (all.some((i) => i.binding && keys.has(i.binding))) continue
+        wanted += Math.max(1, n.qty || 1)
+        retry = Math.min(retry, Math.max(t + 1, x.fixedStart) + (x.task.active || 0))
+      }
+      if (!wanted) continue
+      const free = all.filter((i) => i.binding === null).length
+      if (free - wanted < Math.max(1, need.qty || 1)) return { type: need.type, retry }
+    }
+    return null
+  }
   /** When to look again at a task held back by its station: a place frees, or a pinned step there is over. */
   function stationRetryAt(task, t) {
     const sn = stationNeed(task)
@@ -1147,6 +1177,26 @@ export function dispatch(graph, session, windows, opts = {}) {
 
   while (guard++ < maxIter) {
     releaseDueTasks(t)
+    // a step pinned to a timer (drain the leeks, lift out the chicken) gets its dirty tools washed before the timer
+    // rings, not when it rings: otherwise it waits the wash while the food overcooks
+    if (policy.cleaning !== 'never') {
+      const ahead = cleanSeconds.wash + (policy.switchMatrix?.afterCleaning ?? 30) + 120
+      for (const x of rt.values()) {
+        if (x.status !== 'pending' || x.fixedStart === null || x.fixedStart === undefined || x.fixedStart <= t || x.fixedStart - t > ahead) continue
+        // tool by tool: a container that holds its food (the casserole until the timer) is not waited for here
+        const keys = predKeys(x)
+        for (const need of x.task.tools || []) {
+          const all = tools.all(need.type)
+          if (all.some((i) => i.binding && keys.has(i.binding))) continue
+          const usable = all.filter((i) => i.binding === null && (i.state === 'clean' || compatibleDirty(i, x.task) || i.cleaningScheduled))
+          if (usable.length >= Math.max(1, need.qty || 1)) continue
+          const dirty = tools.dirtyCandidate(need.type, t)
+          if (!dirty) continue
+          const c = makeCleaningTask(dirty, x.task, t)
+          c.window.LS = Math.min(c.window.LS, x.fixedStart - (c.task.active || 0))
+        }
+      }
+    }
     for (const p of participants) p.timers = p.timers.filter((x) => x.firesAt > t)
     const pending = [...rt.values()].filter((r) => r.status === 'pending')
     if (pending.length === 0) break
@@ -1253,6 +1303,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (sn && freeStationPlaces(task, t, r) < 1) { waitFor(sn, 'station'); waitingTimes.push(stationRetryAt(task, t)); continue }
       const pc = task.access ? placeConflict(task, t) : null
       if (pc) { waitFor(pc.place, 'storage'); waitingTimes.push(pc.retry); continue }
+      const pinned = pinnedToolConflict(r, t)
+      if (pinned) { waitFor(pinned.type, 'tool'); waitingTimes.push(pinned.retry); continue }
       const bind = requiredToolBindings(r, t)
       if (!bind.ok) {
         if (bind.needsCleaning && policy.cleaning !== 'never') { makeCleaningTask(bind.needsCleaning, task, t); placedAny = true }

@@ -33,11 +33,12 @@ const RECIPES = ['buns', 'tiramisu', 'negroni', 'tomato-soup', 'sandwich', 'chee
   // the five-course menu (docs/five-course-menu.md)
   'gougeres', 'leeks-vinaigrette', 'scallops-beurre-blanc', 'coq-au-vin', 'pommes-puree', 'chocolate-fondant']
 const PRESETS = [
+  // the first preset is what the page opens with: the five-course menu (docs/five-course-menu.md)
+  { label: 'Five-course dinner · 3 cooks · no mise en place', config: { recipes: ['gougeres', 'leeks-vinaigrette', 'scallops-beurre-blanc', 'coq-au-vin', 'pommes-puree', 'chocolate-fondant'], cooks: 3, mise: false, seed: 1, serve: ['18:00', '18:20', '18:45', '19:10', '19:10', '19:35'] } },
   { label: 'Buns + Rum Negroni · 2 cooks · mise en place', config: { recipes: ['buns', 'negroni'], cooks: 2, mise: true, seed: 1 } },
   { label: 'Buns + Rum Negroni · 2 cooks · no mise en place', config: { recipes: ['buns', 'negroni'], cooks: 2, mise: false, seed: 1 } },
   { label: 'Buns + Tiramisu + Rum Negroni · 3 cooks · mise en place', config: { recipes: ['buns', 'tiramisu', 'negroni'], cooks: 3, mise: true, seed: 1 } },
   { label: 'Tomato soup + Sandwich · 3 cooks · mise en place', config: { recipes: ['tomato-soup', 'sandwich'], cooks: 3, mise: true, seed: 1 } },
-  { label: 'Five-course dinner · 3 cooks · no mise en place', config: { recipes: ['gougeres', 'leeks-vinaigrette', 'scallops-beurre-blanc', 'coq-au-vin', 'pommes-puree', 'chocolate-fondant'], cooks: 3, mise: false, seed: 1, serve: ['18:00', '18:20', '18:45', '19:10', '19:10', '19:35'] } },
 ]
 
 const read = (id) => fs.readFileSync(path.join(recipesDir, `${id}.xml`), 'utf8')

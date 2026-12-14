@@ -280,7 +280,9 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
       const place = workPlace(next)
       if (place && busyAt(place, lane.participantId) >= placesOf.get(place)) continue
       if (toolInUse(next, lane.participantId)) continue
-      if (r() < lateStartProbability) { s.delayUntil = now + (60 + Math.floor(r() * 120)) * 1000; say(now, `${nameOf(lane.participantId)} dawdles before: ${next.title}`); continue }
+      // (a timer's follow-up is not dawdled over: the cook is there for the timer; the draw is kept so that the
+      // rest of the run's randomness stays as it was)
+      if (r() < lateStartProbability && next.kind !== 'appointment') { s.delayUntil = now + (60 + Math.floor(r() * 120)) * 1000; say(now, `${nameOf(lane.participantId)} dawdles before: ${next.title}`); continue }
       const plannedActive = ownActive(next)
       const noise = Math.max(0.4, 1 + speedNoise * gauss(r))
       const dur = Math.round(plannedActive * noise)
