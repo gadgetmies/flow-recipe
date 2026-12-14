@@ -454,6 +454,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     return cap ? Math.max(1, Math.ceil(task.units / cap)) : 1
   }
 
+  const foodTypes = new Set((session.inventory.tools || []).filter((x) => x.food).map((x) => x.type))
+  const isFood = (type) => foodTypes.has(type)
   const NEVER_SOIL = new Set(['kitchen-scale', 'precision-scale', 'towel', 'parchment-paper', 'cling-film', 'cover', 'cooling-rack', 'serving-plate'])
 
   function compatibleDirty(inst, task) {
@@ -1568,6 +1570,19 @@ export function dispatch(graph, session, windows, opts = {}) {
         }
       }
     }
+  }
+  // too few containers (decision A): measuring that had to wait for a free cup or bowl is simply done later, closer to
+  // its use; the plan says which container ran short and by how much
+  const short = new Map()
+  for (const r of rt.values()) {
+    const w = r.item?.waitedFor
+    if (!w || w.resource !== 'tool' || w.own || !isMeasuringTask(r.task) || !isFood(w.type)) continue
+    const cur = short.get(w.type) ?? { steps: 0, seconds: 0 }
+    short.set(w.type, { steps: cur.steps + 1, seconds: cur.seconds + Math.max(0, r.item.start - (r.item.setupSeconds || 0) - w.since) })
+  }
+  for (const [type, x] of [...short].sort((a, b) => byId(a[0], b[0]))) {
+    if (x.seconds < 60) continue
+    diagnostics.push({ code: 'CONTAINER_SHORT', tool: type, count: tools.all(type).length, steps: x.steps, seconds: Math.round(x.seconds), message: `Not enough ${type}s: the kitchen has ${tools.all(type).length}, and ${x.steps} measuring step${x.steps === 1 ? '' : 's'} waited ${Math.ceil(x.seconds / 60)} min in all for a free one. They are measured later, closer to their use.` })
   }
   function laneEndBefore(p, before) {
     let e = now0

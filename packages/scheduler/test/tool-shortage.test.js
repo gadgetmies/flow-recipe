@@ -43,3 +43,18 @@ test('finding another unit of the missing tool removes the wait for it', () => {
   const after = run(mergeInventory(defaultInventory(), { tools: [{ type: 'cake-mould', count: 2 }] })).report.toolShortages.find((x) => x.type === 'cake-mould')
   assert.ok(!after || after.minutes < before.minutes, `cake mould wait ${before.minutes} → ${after?.minutes}`)
 })
+
+// Decision A, too few containers: measuring that has to wait for a free cup is done later, and the plan says which
+// container ran short. (A rule that kept the last free cup back for the step that is next was tried and made a
+// one-cup kitchen deadlock; without it the measuring simply waits.)
+test('one cup: the cake is still planned on time, and the plan names the cup when measuring waited for it', async () => {
+  const { buildSession, planAndSimulate } = await import('../scripts/plan-audit.mjs')
+  const { buildGraph } = await import('../src/graph/index.js')
+  const built = buildSession({ dishes: [['layer-cake', '18:00']], cooks: 2, seed: 1, mise: true })
+  const inventory = { ...built.session.inventory, tools: built.session.inventory.tools.map((t) => (t.type === 'cup' ? { ...t, count: 1 } : t)) }
+  const session = { ...built.session, inventory }
+  const { draft } = planAndSimulate({ session, graph: buildGraph(session, built.catalogue) })
+  assert.ok(!draft.diagnostics.some((d) => ['DEADLOCK', 'INCOMPLETE', 'INVARIANT'].includes(d.code)), draft.diagnostics.map((d) => d.code).join(','))
+  assert.equal(draft.dishes[0].late, 0)
+  for (const d of draft.diagnostics.filter((x) => x.code === 'CONTAINER_SHORT')) assert.match(d.message, /^Not enough cups: the kitchen has 1, and \d+ measuring steps? waited \d+ min/)
+})
