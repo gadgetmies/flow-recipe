@@ -152,15 +152,17 @@
 
     <!-- ===== Heat ===== -->
 
+    <!-- Milk, cream with chocolate, butter and water on the hob: somebody looks at it while it heats, and comes soon
+         when it is hot (it boils over or catches otherwise). -->
     <operation name="heat" min-inputs="1" max-inputs="1" min-outputs="1"
-               attention="unattended" divisible="none" preemptible="never" soil="rinse" station="hob" tedium="1" requires="hot-pan">
+               attention="monitored" check-interval="120" check-duration="10" divisible="none" preemptible="never" soil="rinse" station="hob" tedium="1" requires="hot-pan">
         <title>Heat</title>
         <options>
             <option name="temperature" type="numeric" required="false" default-unit="celsius"/>
             <option name="duration" type="numeric" required="false" default-unit="seconds"/>
         </options>
         <timeline model="fixed" active="30" passive="0" passive-from="formula:heat"/>
-        <completion urgency="timed" early="0" late="300" duration="30"/>
+        <completion urgency="timed" early="0" late="120" duration="30"/>
     </operation>
 
     <operation name="soften" min-inputs="1" max-inputs="1" min-outputs="1" requires-tools="true"

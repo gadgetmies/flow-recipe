@@ -770,15 +770,19 @@ export function dispatch(graph, session, windows, opts = {}) {
     return r
   }
 
+  /** Whether `p` can be booked for the end of a timer: not holding too many, there, nothing else booked then, and free
+   *  in time to walk up (whoever starts the timer may come straight from it, not from other work). */
+  const canHold = (p, starterId, activeEnd, endTime, dur, lead) => p.timers.filter((x) => x.firesAt > activeEnd).length < p.maxTimers
+    && availableThrough(p, endTime - lead, endTime + dur) && !laneBlockOverlap(p, endTime - lead, endTime + dur)
+    && p.freeAt <= Math.max(endTime - lead, p.id === starterId ? activeEnd : -INF) + 1e-9
+  /** A step whose timer somebody has to come to when it ends (spec §6.2). */
+  const timerNeedsCook = (task) => !!task.completion && task.completion.urgency !== 'relaxed' && (task.passive || 0) >= (policy.minAppointmentPassiveSeconds ?? 180)
+
   function chooseHolder(r, endTime, dur, appointmentUuid = null, lead = policy.leadSeconds) {
     let best = null, bestCost = INF
     for (const p of participants) {
       p.timers = p.timers.filter((x) => x.firesAt > r.activeEnd)
-      if (p.timers.length >= p.maxTimers) continue
-      if (!availableThrough(p, endTime - lead, endTime + dur)) continue
-      if (laneBlockOverlap(p, endTime - lead, endTime + dur)) continue
-      // free in time to walk up; whoever placed the task may come straight from it, not from other work
-      if (p.freeAt > Math.max(endTime - lead, p.id === r.participant ? r.activeEnd : -INF) + 1e-9) continue
+      if (!canHold(p, r.participant, r.activeEnd, endTime, dur, lead)) continue
       const exp = Math.max(1, expected[p.id])
       let cost = policy.weights.fair * 60 * ((loads[p.id] || 0) - exp) / exp
       cost += 10 * p.timers.length
@@ -1294,6 +1298,8 @@ export function dispatch(graph, session, windows, opts = {}) {
         }
         place(r, p, Math.max(t, r.fixedStart), { fixed: true })
         placedAny = true
+        // a step pinned to one timer may start the next (off the heat and into the fridge): that one needs its cook too
+        if (task.passive > 0) placeAppointment(r)
         continue
       }
       // washing-up: not while the tool is in a step again (one last used on the same food is taken up dirty), and not
@@ -1472,6 +1478,13 @@ export function dispatch(graph, session, windows, opts = {}) {
           placedAny = true
           continue // r stays ready; its person comes back to it with time to spare
         }
+      }
+      // A timer starts when someone can be there at its end (decision C2): while its latest start allows, a step
+      // whose end nobody could come to waits for a moment when somebody can. Past that it starts all the same (on time
+      // comes first) and the plan says that its end will be an interruption.
+      if (timerNeedsCook(task) && t + 60 <= r.window.LS) {
+        const activeEnd = t + best.setup + best.a
+        if (!participants.some((p) => canHold(p, best.p.id, activeEnd, activeEnd + task.passive, task.completion.duration || 30, policy.leadSeconds))) { waitingTimes.push(t + 60); continue }
       }
       place(r, best.p, t)
       placedAny = true
