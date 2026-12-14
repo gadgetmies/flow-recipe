@@ -136,20 +136,31 @@ class Context {
     return input ? this.name(input.ref) : ''
   }
 
+  /** An input as the object of a sentence: "2 eggs" with an amount, otherwise "the dough". */
   input(i) {
     const input = this.inputs()[i]
     if (!input) return ''
     const name = this.name(input.ref)
-    return input.amount !== null && input.amount !== undefined ? `${input.amount} ${name}` : name
+    return input.amount !== null && input.amount !== undefined ? `${input.amount} ${plural(name, Number(input.amount))}` : the(name)
+  }
+
+  /** The first output as an object: "the buns" (the name in the plural when the step makes several). */
+  output(i) {
+    const output = (this.task.outputs || [])[i]
+    if (!output || !output.name) return ''
+    return the(Number(output.amount) > 1 ? plural(output.name, Number(output.amount)) : output.name)
   }
 
   inputList() {
     return this.inputs().map((_, i) => this.input(i))
   }
 
+  /** A tool as it is asked for: "a whisk", "an oven dish", "2 spoons". */
   tool(i) {
     const tool = (this.task.tools || [])[i]
-    return tool ? this.name(tool.ref) : ''
+    if (!tool) return ''
+    const name = this.name(tool.ref)
+    return Number(tool.qty) > 1 ? `${tool.qty} ${plural(name, Number(tool.qty))}` : a(name)
   }
 
   option(name) {
@@ -184,7 +195,7 @@ const TEMPLATES = {
     const amount = c.optionText('amount')
     const what = `${amount ? `${amount} ` : ''}${c.inputName(0)}`
     const container = c.inputName(1)
-    if (container) return `Measure ${what} into ${container}`
+    if (container) return `Measure ${what} into ${the(container)}`
     const tool = c.tool(0)
     const second = c.tool(1)
     return `Measure ${what}${tool ? ` into ${tool}${second ? ` using ${second}` : ''}` : ''}`
@@ -228,21 +239,21 @@ const TEMPLATES = {
   },
   'mix-in-steps': (c) => `Mix ${c.input(1)} to ${c.input(0)} in steps`,
   wait: (c) => `Wait for ${c.optionText('duration')}`,
-  raise: (c) => `Raise ${c.inputName(0)} for ${c.optionText('duration')}`,
+  raise: (c) => `Raise ${the(c.inputName(0))} for ${c.optionText('duration')}`,
   batch: () => 'Process in batches',
   fill: (c) => `Fill ${or(c.input(0), c.tool(0))}`,
   pour: (c) => `Pour ${c.input(0)} into ${or(c.tool(0), c.input(1))}`,
-  strain: (c) => `Strain ${c.inputName(0)} into ${or(c.tool(1), c.tool(0), c.input(1))}`,
+  strain: (c) => `Strain ${the(c.inputName(0))} into ${or(c.tool(1), c.tool(0), c.input(1))}`,
   express: (c) => `Express oils from ${c.input(0)} over ${or(c.input(1), c.tool(0))}`,
   spherify: (c) => `Roll ${c.input(0)} into balls`,
-  separate: (c) => `Separate ${c.inputName(0)}`,
-  grease: (c) => `Grease ${c.tool(0)} with ${c.inputName(0)}`,
+  separate: (c) => `Separate ${the(c.inputName(0))}`,
+  grease: (c) => `Grease ${c.tool(0)} with ${the(c.inputName(0))}`,
   stir: (c) => `Stir ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   muddle: (c) => `Muddle ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   peel: (c) => `Peel ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   soften: (c) => `Soften ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   ball: (c) => `Carve out balls from ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
-  enjoy: (c) => `Enjoy the ${c.input(0)}!`,
+  enjoy: (c) => `Enjoy ${c.input(0)}!`,
   decorate: (c) => `Decorate ${c.input(0)} with ${c.input(1)}`,
   cream: (c) => `Cream ${c.input(0)} and ${c.input(1)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   stack: (c) => `Stack ${c.input(0)} on top of ${c.input(1)}`,
@@ -259,10 +270,12 @@ const TEMPLATES = {
   },
   'bake-in-oven': (c) =>
     `Bake ${c.input(0)} at ${c.optionText('temperature')}${c.option('duration') ? ` for ${c.optionText('duration')}` : ''}`,
-  'put-into-oven': (c) => `Put ${c.input(0)} into oven`,
-  'take-out-of-oven': (c) => `Take ${c.input(0)} out of oven`,
+  'put-into-oven': (c) => `Put ${c.input(0)} into the oven`,
+  // named after what comes out ("the buns"), not after the input, which is called "baking …" while it is inside
+  'take-out-of-oven': (c) => `Take ${or(c.output(0), c.input(0))} out of the oven`,
   brush: (c) => `Brush ${c.input(0)} with ${c.input(1)}`,
-  sprinkle: (c) => `Sprinkle ${c.input(0)} on ${c.input(1)}`,
+  // inputs: what is sprinkled on, then what is sprinkled (like spoon, cover and add-on-top)
+  sprinkle: (c) => `Sprinkle ${c.input(1)} on ${c.input(0)}`,
   dust: (c) => `Dust ${c.input(0)} with ${c.input(1)}${c.tool(0) ? ` using ${c.tool(0)}` : ''}`,
   slice: (c) => {
     const parts = c.optionNumber('parts')
@@ -285,8 +298,8 @@ const TEMPLATES = {
     const material = c.tool(0) ? c.input(0) : c.tool(1)
     return material ? `Line ${target} with ${material}` : `Line ${target}`
   },
-  melt: (c) => `Melt ${c.inputName(0)}`,
-  fold: (c) => `Fold ${c.inputName(1)} into ${c.inputName(0)}`,
+  melt: (c) => `Melt ${the(c.inputName(0))}`,
+  fold: (c) => `Fold ${the(c.inputName(1))} into ${the(c.inputName(0))}`,
   boil: (c) => `Boil ${c.input(0)}`,
   soak: (c) =>
     `Soak ${c.input(0)}${c.input(1) ? ` in ${c.input(1)}` : ''}${c.option('duration') ? ` for ${c.optionText('duration')}` : ''}`,
@@ -331,9 +344,27 @@ function measuringText(c, m) {
 }
 
 function plural(name, n) {
-  if (n === 1 || /s$/.test(name)) return name
-  return /(sh|ch|x)$/.test(name) ? `${name}es` : `${name}s`
+  if (n === 1 || !Number.isFinite(n) || /s$/.test(name)) return name
+  if (/(sh|ch|x)$/.test(name)) return `${name}es`
+  if (/[^aeiou]y$/.test(name)) return `${name.slice(0, -1)}ies`
+  if (/(?:^|[^a-z])(half|loaf|leaf|knife|shelf)$/.test(name)) return name.replace(/fe?$/, 'ves')
+  return `${name}s`
 }
+
+const HAS_DETERMINER = /^(the|a|an|some|all|both|each|every|any|no|your|its|\d)/i
+
+/** "the dough"; a name that brings its own article or number stays as it is. */
+function the(name) {
+  return !name || HAS_DETERMINER.test(name) ? name : `the ${name}`
+}
+
+/** "a whisk", "an oven dish". */
+function a(name) {
+  return !name || HAS_DETERMINER.test(name) ? name : `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`
+}
+
+// A name right after a number is in the plural: "two of the <baking sheet>" reads "two of the baking sheets".
+const COUNT_BEFORE = /\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|[2-9]|\d{2,}|both|each of)( of)?( the)?\s*$/i
 
 function andList(list) {
   const uniq = [...new Set(list)]
@@ -342,17 +373,21 @@ function andList(list) {
 }
 
 function renderInstructions(c, items) {
+  let before = ''
   const pieces = items.map((item) => {
     if (!item) return ''
-    if (item.text !== undefined) return String(item.text)
-    if (item.input !== undefined) {
+    const counted = COUNT_BEFORE.test(before) ? 2 : 1
+    const named = (name) => plural(name, counted)
+    let piece = ''
+    if (item.text !== undefined) piece = String(item.text)
+    else if (item.input !== undefined) {
       const name = c.name(item.input)
-      return item.amount !== undefined && item.amount !== null ? `${item.amount} ${name}` : name
-    }
-    if (item.tool !== undefined) return c.name(item.tool)
-    if (item.output !== undefined) return c.name(item.output)
-    if (item.option !== undefined) return c.optionText(item.option) || String(item.option)
-    return ''
+      piece = item.amount !== undefined && item.amount !== null ? `${item.amount} ${plural(name, Number(item.amount))}` : named(name)
+    } else if (item.tool !== undefined) piece = named(c.name(item.tool))
+    else if (item.output !== undefined) piece = named(c.name(item.output))
+    else if (item.option !== undefined) piece = c.optionText(item.option) || String(item.option)
+    before = piece
+    return piece
   })
   return tidy(pieces.join(' '))
 }

@@ -2,7 +2,7 @@
 
 import { applyFreshChoice } from './fresh.js'
 import { defaultInventory, toolCapacity, toolCount } from '../inventory.js'
-import { expandTasks } from './expand.js'
+import { expandTasks, inputName } from './expand.js'
 import { propagateQuantities, streamUnit } from './quantities.js'
 import { computeTaskDurations, optionCelsius } from './timing.js'
 import { renderInstructions } from './instructions.js'
@@ -292,6 +292,12 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     const qi = q.tasks[task.id]
     const baseText = renderInstructions(task, recipe, catalogue, tasks, { prefs, measuring: measuring.get(task.id)?.context ?? null })
     const word = batchWord(record)
+    // a title names what the step is about ("Measure: sugar", "Take out of oven: buns"): a list of twelve steps all
+    // titled "Measure" tells a cook nothing
+    const about = task.operation === 'take-out-of-oven' ? task.outputs?.[0]?.name : task.inputs?.[0] ? inputName(task.inputs[0].ref, recipe, tasks) : null
+    const known = (ref) => recipe.ingredients?.some((i) => i.id === ref) || tasks.some((t) => (t.outputs ?? []).some((o) => o.id === ref && o.name))
+    const named = about && (task.operation === 'take-out-of-oven' || known(task.inputs[0].ref)) && !/^baking |^oven at |^hot oven$/.test(about)
+    const title = named ? `${op.title}: ${about}` : op.title
 
     for (let b = 0; b < batches; b++) {
       const range = ranges[b]
@@ -305,7 +311,7 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         dishId,
         recipeTaskId: task.id,
         operation: task.operation,
-        title: op.title,
+        title,
         instructions: batch ? `${baseText} (${word} ${batch.index} of ${batch.of})` : baseText,
         units: batchUnits,
         unitStream,

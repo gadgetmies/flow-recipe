@@ -26,6 +26,8 @@ export function frozenFromPlan(state, now) {
   const frozen = { done: [], running: [] }
   const paused = new Map()
   const tasks = { ...state.graph.tasks }
+  // the instances a task's items list: the planner replays them, so the re-plan knows which bowl holds what
+  const toolsOf = (list) => [...new Map(list.flatMap((it) => it.tools || []).map((t) => [t.instanceId, t])).values()]
   for (const [taskId, list] of byTask) {
     const task = state.graph.tasks[taskId]
     const started = list.filter((it) => it.status === 'started')
@@ -36,7 +38,7 @@ export function frozenFromPlan(state, now) {
     if (started.length) {
       const holder = started[0]
       const remaining = started.reduce((s, it) => s + remainingSeconds(state, it, now), 0) + planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0)
-      const entry = { taskId, participantId: holder.participantId, start: Math.min(...list.map((it) => it.actualStart ?? it.start)), remainingActive: remaining }
+      const entry = { taskId, participantId: holder.participantId, start: Math.min(...list.map((it) => it.actualStart ?? it.start)), remainingActive: remaining, tools: toolsOf([...list, ...planned]) }
       const chunks = chunksOf(state, list, planned, now)
       if (chunks) entry.chunks = chunks
       frozen.running.push(entry)
@@ -50,7 +52,7 @@ export function frozenFromPlan(state, now) {
     } else if (done.length) {
       if (planned.length) {
         // some chunks done, others not started: the rest stays with the first holder as running work
-        const entry = { taskId, participantId: done[0].participantId, start: Math.min(...done.map((it) => it.actualStart ?? it.start)), remainingActive: planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0) }
+        const entry = { taskId, participantId: done[0].participantId, start: Math.min(...done.map((it) => it.actualStart ?? it.start)), remainingActive: planned.reduce((s, it) => s + (it.end - it.start) / 1000, 0), tools: toolsOf([...list, ...planned]) }
         const chunks = chunksOf(state, list, planned, now, done[0].participantId)
         if (chunks) entry.chunks = chunks
         frozen.running.push(entry)
@@ -59,6 +61,7 @@ export function frozenFromPlan(state, now) {
           taskId, participantId: done[0].participantId,
           start: Math.min(...done.map((it) => it.actualStart ?? it.start)),
           end: Math.max(...done.map((it) => it.passiveUntil ?? it.actualEnd ?? it.end)),
+          tools: toolsOf(done),
         })
       }
     }
@@ -179,6 +182,11 @@ export function replan(state, now) {
   const { frozen, graph, paused } = frozenFromPlan(state, now)
   const appointments = pendingAppointments(state, frozen, now)
   frozen.appointments = appointments.held.map((it) => ({ uuid: it.uuid, participantId: it.participantId, start: it.start, end: it.end }))
+  // someone at a timer's follow-up that is not a task of the graph ("the dough has risen"), or at a check, is busy
+  // until it is done, like the holder of a due one
+  for (const it of allItems(prev)) {
+    if (it.status === 'started' && WORK_KINDS.has(it.kind) && !representsTask(it)) frozen.appointments.push({ uuid: it.uuid, participantId: it.participantId, start: now, end: now + remainingSeconds(state, it, now) * 1000 })
+  }
   const carried = allItems(prev).filter((it) => it.status === 'done' || it.status === 'started')
 
   // stability: who had what within the horizon
@@ -220,13 +228,14 @@ export function replan(state, now) {
   // carry the frozen items over (the planner only emits new work)
   const laneById = new Map(next.lanes.map((l) => [l.participantId, l]))
   const nextUuids = new Set(allItems(next).map((it) => it.uuid))
-  const appointmentHolder = new Map(allItems(next).filter((it) => it.kind === 'appointment').map((it) => [it.uuid, it.participantId]))
+  // the timer of a carried step points at the item that follows it in the new plan: the re-plan may have pinned
+  // another follow-up than the plan before it (a stale link made the timer look unattended for ever)
+  const followUpOf = new Map(allItems(next).filter((it) => it.kind === 'appointment').map((it) => [it.appointmentFor || it.taskId, it]))
   for (const it of carried) {
     if (nextUuids.has(it.uuid)) continue
     let item = it
-    if (item.timer && item.timer.appointmentUuid && appointmentHolder.has(item.timer.appointmentUuid)) {
-      item = { ...item, timer: { ...item.timer, holder: appointmentHolder.get(item.timer.appointmentUuid) } }
-    }
+    const followUp = item.timer && (item.kind === 'work' || item.kind === 'resume') ? followUpOf.get(item.taskId) : null
+    if (followUp) item = { ...item, timer: { ...item.timer, appointmentUuid: followUp.uuid, holder: followUp.participantId } }
     let lane = laneById.get(item.participantId)
     if (!lane) { lane = { participantId: item.participantId, items: [], report: { load: 0, expectedLoad: 0, switches: 0, longestLopsidedIdle: 0, timersHeld: 0 } }; next.lanes.push(lane); laneById.set(item.participantId, lane) }
     lane.items.push(item)
@@ -236,11 +245,9 @@ export function replan(state, now) {
   const ends = allItems(next).map((it) => it.passiveUntil || it.end)
   if (ends.length) next.endTime = Math.max(...ends)
 
-  // the planner checked its invariants before the frozen items were back in the lanes; check the whole plan.
-  // Tool usage of done items is history (two late starts may really have shared a bowl) and is not re-checked.
+  // the planner checked its invariants before the frozen items were back in the lanes; check the whole plan
   next.diagnostics = next.diagnostics.filter((d) => d.code !== 'INVARIANT')
-  const checkable = { ...next, lanes: next.lanes.map((l) => ({ ...l, items: l.items.map((it) => (it.status === 'done' ? { ...it, tools: [] } : it)) })) }
-  const violations = checkPlan(checkable, state.graph, { minPassive: policy.minAppointmentPassiveSeconds })
+  const violations = checkPlan(next, state.graph, { minPassive: policy.minAppointmentPassiveSeconds })
   if (violations.length) next.diagnostics.push({ code: 'INVARIANT', message: violations.slice(0, 5).join('; '), count: violations.length })
 
   const diff = diffPlans(prev, next, now, policy.stabilityHorizonSeconds, state.lastReason)

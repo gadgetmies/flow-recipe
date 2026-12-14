@@ -47,8 +47,8 @@ for (const ids of [['buns'], ['bday-cake'], ['buns', 'negroni']]) {
     assert.ok(sound(plan), codes(plan).join(','))
     for (const d of plan.dishes) assert.equal(d.late, 0, `${d.dishId} is ${d.late} s late`)
     assert.ok(!codes(plan).some((c) => c === 'LATE' || c === 'REPAIR_DELAY' || c === 'NEEDS_HELPER'), codes(plan).join(','))
-    const early = plan.diagnostics.find((d) => d.code === 'START_EARLIER')
-    assert.ok(early && /every dish is on time/.test(early.message), early?.message)
+    // on time: the plan simply shows its (earlier) start, with no START_EARLIER note
+    assert.ok(!codes(plan).includes('START_EARLIER'), codes(plan).join(','))
     const stale = staleness(plan, graph)
     assert.ok(stale <= OLD_STALENESS[ids.join('+')], `food waits ${stale} s past its holds`)
   })

@@ -7,6 +7,7 @@
 import { createState, applyEvent, replan, dueInterrupts } from '../online/index.js'
 import { fmt } from './render.js'
 import { defaultInventory } from '../inventory.js'
+import { sharedByDesign } from '../planner/check.js'
 
 /** Deterministic PRNG (mulberry32). */
 export function rng(seed) {
@@ -100,7 +101,8 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     }
     return true
   }
-  const depsDone = (item) => {
+  // `at`: the moment the step would start (a follow-up taken through an interrupt starts when its timer has ended)
+  const depsDone = (item, at = now) => {
     const streamed = streams.get(item.taskId)
     return (item.dependencies || []).every((taskId) => {
       const dep = itemsOf(taskId)
@@ -111,7 +113,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         return dep.some((d) => d.status === 'started' || d.status === 'done') && madeUpTo(taskId, e.units.from + 1)
       }
       // a predecessor with a passive phase is "done" for us only when its passive phase has elapsed
-      return dep.every((d) => d.status === 'done' && (!d.passiveUntil || (d.actualEnd || d.end) + ((d.passiveUntil - d.end) || 0) <= now))
+      return dep.every((d) => d.status === 'done' && (!d.passiveUntil || (d.actualEnd || d.end) + ((d.passiveUntil - d.end) || 0) <= at))
     })
   }
   // a streaming consumer cannot finish before its producers have made the units it needs (plus the lag)
@@ -177,15 +179,37 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
 
   /** Process the tick at `now` (finishes, interrupts, starts). */
   const processTick = () => {
+    // 0. someone who walked up to a timer before it ended starts the follow-up when it ends
+    for (const [pid, s] of sims) {
+      if (!s.current || !s.current.startsAt || s.current.startsAt > now) continue
+      const uuid = s.current.uuid
+      s.current.startsAt = null
+      if (hasItem(uuid)) apply({ type: 'taskStarted', at: now, participantId: pid, uuid })
+      else s.current = null
+    }
     // 1. finishes
     for (const [pid, s] of sims) {
-      if (s.current && s.current.finishAt <= now && !(s.current.taskId && streamHold(s.current.taskId))) {
+      if (s.current && !s.current.startsAt && s.current.finishAt <= now && !(s.current.taskId && streamHold(s.current.taskId))) {
         const uuid = s.current.uuid
         say(now, `${nameOf(pid)} done: ${s.current.title}`)
         s.current = null
         if (hasItem(uuid)) apply({ type: 'taskDone', at: now, participantId: pid, uuid })
       }
     }
+    // One cook per work place at a time (the planner's rule, planner/dispatch.js stationNeed): someone who would be one
+    // too many at the counter or the oven door waits for a place to free, a timed take-out included; trips that only
+    // drop things off do not wait.
+    const placesOf = new Map(((state.session?.inventory ?? session.inventory ?? defaultInventory()).stations ?? []).map((x) => [x.type, Math.max(1, Number(x.count) || 1)]))
+    const workPlace = (it) => {
+      const task = state.graph?.tasks?.[it.taskId]
+      if (!task || task.gather || task.setUp || task.putBack) return null
+      const st = it.context?.station
+      return st && placesOf.has(st) ? st : null
+    }
+    const busyAt = (st, except) => [...sims].filter(([id, x]) => id !== except && x.current && x.current.place === st).length
+    // and one cook per tool: a step waits while someone else works with a tool it takes (the scale, a knife)
+    const streamPairs = new Set([...streams].flatMap(([to, m]) => [...m.keys()].map((from) => `${from}>${to}`)))
+    const toolInUse = (it, except) => [...sims].some(([id, x]) => id !== except && x.current && x.current.item && !sharedByDesign(x.current.item, it, streamPairs) && (x.current.tools || []).some((t) => (it.tools || []).some((u) => u.instanceId === t.instanceId)))
     // 2. interrupts: ask again after every handled one, since its events may have re-planned (moved, replaced or
     // dropped the other due items, or changed who is free to take them)
     const handled = new Set()
@@ -207,25 +231,21 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
         // the holder keeps their item; the target takes the appointment. The pause above may have re-planned:
         // only act on the appointment while the plan still has it.
         if (!hasItem(due.item.uuid)) continue
+        const place = workPlace(due.item)
+        if (place && busyAt(place, target.participantId) >= placesOf.get(place)) continue // next tick
+        // a follow-up that also needs something else (the soaked gelatin for the hot glogg) waits for that too
+        if (!depsDone(due.item, Math.max(now, due.opensAt))) continue
         apply({ type: 'appointmentAcknowledged', at: now, participantId: target.participantId, uuid: due.item.uuid })
         if (!hasItem(due.item.uuid)) continue
-        apply({ type: 'taskStarted', at: now, participantId: target.participantId, uuid: due.item.uuid })
+        // the interrupt comes a lead time ahead: they walk up now and start when the timer has ended
+        const startsAt = Math.max(now, due.opensAt)
+        if (startsAt <= now) apply({ type: 'taskStarted', at: now, participantId: target.participantId, uuid: due.item.uuid })
         const dur = Math.max(5000, (due.item.end - due.item.start))
-        s.current = { uuid: due.item.uuid, title: due.item.title, finishAt: now + dur, unitsDone: () => null }
+        s.current = { uuid: due.item.uuid, title: due.item.title, startsAt: startsAt > now ? startsAt : null, finishAt: startsAt + dur, place, tools: due.item.tools || [], item: due.item, unitsDone: () => null }
         say(now, `${nameOf(target.participantId)} handles appointment: ${due.item.title}`)
       }
     }
-    // 3. starts (re-read the lane after every event: an apply() may have re-planned). One cook per work place at a
-    // time (the planner's rule, planner/dispatch.js stationNeed): someone who would be one too many at the counter
-    // waits for a place to free; trips that only drop things off and timed take-outs do not wait.
-    const placesOf = new Map(((state.session?.inventory ?? session.inventory ?? defaultInventory()).stations ?? []).map((x) => [x.type, Math.max(1, Number(x.count) || 1)]))
-    const workPlace = (it) => {
-      const task = state.graph?.tasks?.[it.taskId]
-      if (!task || task.gather || task.setUp || task.putBack || it.kind === 'appointment') return null
-      const st = it.context?.station
-      return st && placesOf.has(st) ? st : null
-    }
-    const busyAt = (st, except) => [...sims].filter(([id, x]) => id !== except && x.current && x.current.place === st).length
+    // 3. starts (re-read the lane after every event: an apply() may have re-planned)
     for (const laneId of state.plan.lanes.map((l) => l.participantId)) {
       const lane = state.plan.lanes.find((l) => l.participantId === laneId)
       if (!lane) continue
@@ -243,6 +263,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
       if (next.kind === 'appointment' && next.window && next.window.earliest > now) continue
       const place = workPlace(next)
       if (place && busyAt(place, lane.participantId) >= placesOf.get(place)) continue
+      if (toolInUse(next, lane.participantId)) continue
       if (r() < lateStartProbability) { s.delayUntil = now + (60 + Math.floor(r() * 120)) * 1000; say(now, `${nameOf(lane.participantId)} dawdles before: ${next.title}`); continue }
       const plannedActive = ownActive(next)
       const noise = Math.max(0.4, 1 + speedNoise * gauss(r))
@@ -250,7 +271,7 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
       apply({ type: 'taskStarted', at: now, participantId: lane.participantId, uuid: next.uuid })
       const units = next.units ? next.units.to - next.units.from + 1 : null
       const startedAt = now
-      s.current = { uuid: next.uuid, taskId: next.taskId, place, title: next.title, finishAt: now + dur, startedAt, dur, unitsDone: (t) => (units ? Math.min(units, Math.floor(units * (t - startedAt) / dur)) : null) }
+      s.current = { uuid: next.uuid, taskId: next.taskId, place, tools: next.tools || [], item: next, title: next.title, finishAt: now + dur, startedAt, dur, unitsDone: (t) => (units ? Math.min(units, Math.floor(units * (t - startedAt) / dur)) : null) }
       say(now, `${nameOf(lane.participantId)} starts: ${next.title} (${Math.round(dur / 60000)} min)`)
     }
   }
@@ -270,7 +291,9 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
   }
 
   const metrics = () => computeMetrics(state.plan, session, { interrupts, replans, events: eventsCount, simEnd: now })
-  const snapshot = () => ({ now, clock, state, log, entries, done, metrics: metrics() })
+  const snapshot = () => ({ now, clock, state, log, entries, done, finished: itemsDone(), metrics: metrics() })
+  /** What every cook is waiting at when the run stopped at the time limit: the first open item of each lane. */
+  const stuckAt = () => state.plan.lanes.map((l) => l.items.filter((it) => WORK_KINDS.has(it.kind) && it.status !== 'done').sort((a, b) => a.start - b.start)[0]).filter(Boolean).map((it) => `${nameOf(it.participantId)}: '${it.title}' (${it.uuid}, ${it.status}, planned ${fmt(it.start)})`)
 
   const sim = {
     /** Advance the caller's clock by `ms` and process every tick it passes (one tick per `tick` ms). */
@@ -287,12 +310,14 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
     },
     /** The `simulate` result shape for the current state. */
     result() {
-      return { events: state.events || [], finalPlan: state.plan, draftPlan: draft, metrics: metrics(), log }
+      return { events: state.events || [], finalPlan: state.plan, draftPlan: draft, metrics: metrics(), log, finished: itemsDone(), stuckAt: itemsDone() ? [] : stuckAt() }
     },
     get state() { return state },
     get now() { return now },
     get clock() { return clock },
     get done() { return done },
+    /** every item done; false when the run stopped at the time limit (`done` is true then, too) */
+    get finished() { return itemsDone() },
     get log() { return log },
     get entries() { return entries },
     get metrics() { return metrics() },
@@ -306,13 +331,18 @@ export function createSimulation(cfg, onTick = cfg.onTick) {
 
 /**
  * Run a whole simulation synchronously.
- * @param {object} cfg { session, catalogue, graph?, draft?, seed, speedNoise, lateStartProbability, tick, maxSimHours, verbose }
+ * @param {object} cfg { session, catalogue, graph?, draft?, seed, speedNoise, lateStartProbability, tick, maxSimHours, verbose,
+ *   allowUnfinished }  a run that hits the time limit throws unless `allowUnfinished` (the result then has
+ *   `finished: false` and `stuckAt`)
  * @param {function} onTick optional (now, state, log) → void
  */
 export function simulate(cfg, onTick) {
   const sim = createSimulation(cfg, onTick)
   sim.run()
-  return sim.result()
+  const res = sim.result()
+  // a run that stops at the time limit is a stuck session, not a result: fail loudly unless the caller asks for it
+  if (!res.finished && !cfg.allowUnfinished) throw new Error(`simulate: the session did not finish within ${cfg.maxSimHours ?? 8} h (seed ${cfg.seed ?? 42}). Waiting at: ${res.stuckAt.join('; ')}`)
+  return res
 }
 
 export function computeMetrics(plan, session, extra = {}) {

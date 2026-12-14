@@ -437,27 +437,27 @@
     </operation>
 
     <!-- Slow browning of large pieces (chicken thighs skin side down): left alone, looked at now and then. -->
+    <!-- Pan work over high heat is attended for its whole duration: the heat has to be watched and it is dangerous
+         to leave (user decision C). The duration option is hands-on time, with no timer to come back to. -->
     <operation name="brown" min-inputs="1" min-outputs="1" requires-tools="true"
-               attention="monitored" check-interval="120" check-duration="15" divisible="none" preemptible="never"
+               attention="attended" divisible="none" preemptible="never"
                soil="wash" station="hob" tedium="1" requires="hot-pan">
         <title>Brown</title>
         <options>
             <option name="duration" type="numeric" required="true" default-unit="minutes"/>
         </options>
-        <timeline model="fixed" active="60" passive="0" passive-from="duration"/>
-        <completion urgency="critical" early="0" late="60" duration="30"/>
+        <timeline model="fixed" active="0" passive="0" active-from="duration"/>
     </operation>
 
     <!-- Fry over medium heat with an occasional stir (bacon, mushrooms). -->
     <operation name="saute" min-inputs="1" min-outputs="1" requires-tools="true"
-               attention="monitored" check-interval="90" check-duration="15" divisible="none" preemptible="never"
+               attention="attended" divisible="none" preemptible="never"
                soil="wash" station="hob" tedium="1" requires="hot-pan">
         <title>Sauté</title>
         <options>
             <option name="duration" type="numeric" required="true" default-unit="minutes"/>
         </options>
-        <timeline model="fixed" active="30" passive="0" passive-from="duration"/>
-        <completion urgency="critical" early="0" late="60" duration="30"/>
+        <timeline model="fixed" active="0" passive="0" active-from="duration"/>
     </operation>
 
     <!-- Pour a liquid into the hot pan and scrape the browned bits loose. -->

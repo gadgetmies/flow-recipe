@@ -8,7 +8,7 @@ import { checkPlan } from './check.js'
 import { objectiveOf, objective } from './objective.js'
 import { detectChains, balanceChain, applyChainHints, sinkRate } from './pipeline.js'
 import { improve, initialState } from './search.js'
-import { repair, lateness as latenessOf } from './repair.js'
+import { repair, lateness as latenessOf, SPREAD_TOLERANCE, wholeMinutes } from './repair.js'
 import { withFreshChoice, freshVariants, fixFreshChoices } from '../graph/fresh.js'
 
 export { mergePolicy, normaliseParticipant, computeWindows, dispatch, checkPlan, shoppingList, objective, objectiveOf, detectChains, balanceChain, applyChainHints, sinkRate, improve, repair }
@@ -128,7 +128,7 @@ function planOne(graph, session, options = {}) {
   // ---- Phase G: repair ladder, only when a dish is still late or the critical path does not fit -------------
   const repairs = []
   if (cooks.length && (latenessOf(d, graph, t0) > 0 || win.criticalPathInfeasible)) {
-    const rep = repair({ graph, session: s, windows: win.windows, dispatchOpts, result: d, policy, slack, frozenWindows: frozen ? frozenWindows(frozen, graph) : undefined, balances, participantIds, windowOpts, criticalPathInfeasible: win.criticalPathInfeasible, criticalShortfall: Math.max(0, -(win.suggestedStart || 0)) })
+    const rep = repair({ graph, session: s, windows: win.windows, dispatchOpts, result: d, policy, slack, frozenWindows: frozen ? frozenWindows(frozen, graph) : undefined, balances, participantIds, windowOpts, criticalPathInfeasible: win.criticalPathInfeasible, criticalShortfall: win.criticalShortfall })
     d = rep.result
     planGraph = rep.graph || graph
     repairs.push(...rep.diagnostics)
@@ -178,8 +178,8 @@ function planOne(graph, session, options = {}) {
     const plannedServe = dd.plannedServeRel !== null && dd.plannedServeRel !== undefined ? ms(dd.plannedServeRel) : null
     const late = plannedServe !== null ? Math.max(0, (plannedServe - (gd.serveTime + (gd.lateTolerance || 0))) / 1000) : null
     const hold = Number.isFinite(gd.hold) ? gd.hold : null
-    if (plannedServe !== null && late > 0) diagnostics.push({ code: 'LATE', message: `${gd.title} is planned ${Math.round(late / 60)} min after its serve window.`, dish: gd.id, delta: late })
-    if (hold !== null && dd.spread > hold) diagnostics.push({ code: 'SPREAD', message: `${gd.title}: portions finish ${Math.round(dd.spread / 60)} min apart, more than the ${Math.round(hold / 60)} min hold.`, dish: gd.id, delta: dd.spread - hold })
+    if (plannedServe !== null && late > 0) diagnostics.push({ code: 'LATE', message: `${gd.title} is planned ${wholeMinutes(late)} min after its serve window.`, dish: gd.id, delta: late })
+    if (hold !== null && dd.spread - hold >= SPREAD_TOLERANCE) diagnostics.push({ code: 'SPREAD', message: `${gd.title}: portions finish ${Math.round(dd.spread / 60)} min apart, more than the ${Math.round(hold / 60)} min hold.`, dish: gd.id, delta: dd.spread - hold })
     // `behind`: how long after the serve time itself the dish is ready (the planner aims at 0); `late` counts only what
     // is past the late tolerance and is what gets reported
     const behind = plannedServe !== null ? Math.max(0, Math.round((plannedServe - gd.serveTime) / 1000)) : null
@@ -296,8 +296,9 @@ function planOne(graph, session, options = {}) {
       const left = lateOf(best)
       const cooks = s.participants.filter((p) => p.role !== 'spectator').length
       const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16)
-      if (derivedStart && best.startTime < t0) {
-        best.diagnostics.push({ code: 'START_EARLIER', message: `Start at ${hhmm(best.startTime)} UTC, ${Math.round((t0 - best.startTime) / 60000)} min earlier than the minimum, so ${left > 0 ? 'lateness is reduced' : 'every dish is on time'}.`, delta: Math.round((t0 - best.startTime) / 1000) })
+      // (when every dish is on time there is nothing to say: the plan simply shows its start)
+      if (derivedStart && best.startTime < t0 && left > 0) {
+        best.diagnostics.push({ code: 'START_EARLIER', message: `Start at ${hhmm(best.startTime)} UTC, ${Math.round((t0 - best.startTime) / 60000)} min earlier than the minimum, so lateness is reduced.`, delta: Math.round((t0 - best.startTime) / 1000) })
       }
       if (left > 0 && derivedStart) {
         // the real reason: starting earlier is free here, so what is left is the people. The steps that must follow

@@ -150,17 +150,20 @@ export function dispatch(graph, session, windows, opts = {}) {
   // completion appointment is (re)placed so the follow-up stays pinned (spec §6.2, "near-future appointments").
   const frozen = opts.frozen || { done: [], running: [] }
   const frozenStillEnding = []
+  const frozenCleaning = [] // washing-up of the past and the present: not in the graph, see replayFrozenTools
   for (const d of frozen.done || []) {
     const r = rt.get(d.taskId || d.uuid)
-    if (!r) continue
-    r.status = 'done'; r.start = d.start; r.activeEnd = d.end - (r.task.passive || 0); r.end = d.end; r.participant = d.participantId
+    if (!r) { frozenCleaning.push({ ...d, done: true }); continue }
+    // (a done step whose timer still runs is over only when the timer ends: the loop finishes it then)
+    r.start = d.start; r.activeEnd = d.end - (r.task.passive || 0); r.end = d.end; r.participant = d.participantId
+    r.status = r.end > now0 + 1e-9 ? 'placed' : 'done'
     r.frozenItem = d
     if (r.end > now0 + 1e-9) frozenStillEnding.push(r)
     else if (r.task.operation === 'preheat-oven' && r.task.appliance && r.task.appliance.mode) appliances.setMode(r.task.appliance.type, r.task.appliance.mode)
   }
   for (const d of frozen.running || []) {
     const r = rt.get(d.taskId || d.uuid)
-    if (!r) continue
+    if (!r) { frozenCleaning.push(d); continue }
     const p = pById.get(d.participantId)
     r.status = 'placed'; r.start = d.start; r.participant = d.participantId
     r.activeEnd = now0 + Math.max(0, d.remainingActive || 0)
@@ -194,25 +197,17 @@ export function dispatch(graph, session, windows, opts = {}) {
     const p = pById.get(a.participantId)
     if (p && a.end > now0) p.blocked.push({ start: a.start, end: a.end, uuid: a.uuid })
   }
+  // what a done step left in an appliance is still there until the step that takes it out: the slot stays taken and
+  // the take-out gets it handed over (heldForUs). Without this a re-plan saw a free slot, put the next sheet in, and
+  // the overdue take-out waited for a slot of its own while the buns kept baking.
+  for (const r of rt.values()) if (r.frozenItem && r.status === 'done' && keepsAppliance(r, applianceNeed(r.task))) frozenStillEnding.push(r)
   for (const r of frozenStillEnding) {
     const an = applianceNeed(r.task)
     if (!an) continue
-    const slot = appliances.freeSlot(an.type, now0, an.mode) || appliances.get(an.type).slots[0]
+    const slot = appliances.freeSlot(an.type, now0, an.mode) || appliances.get(an.type).slots.find((x) => x.busyUntil !== INF) || appliances.get(an.type).slots[0]
     appliances.acquire(an.type, slot, { until: keepsAppliance(r, an) ? INF : r.end, holder: r.id, mode: an.mode })
     if (r.task.operation === 'preheat-oven' && an.mode) r.setsMode = an
   }
-  // food whose timer has run out but which nobody has taken out yet is still inside: its slot stays taken until the
-  // take-out, which gets it handed over (heldForUs). Without this a re-plan saw a free slot, put the next sheet in, and
-  // the overdue take-out waited for a slot of its own while the buns kept baking.
-  for (const d of frozen.done || []) {
-    const r = rt.get(d.taskId || d.uuid)
-    if (!r || r.end > now0 + 1e-9 || !(r.task.passive > 0)) continue
-    const an = applianceNeed(r.task)
-    if (!an || !keepsAppliance(r, an)) continue
-    const slot = appliances.freeSlot(an.type, now0, an.mode) || appliances.get(an.type).slots.find((x) => x.busyUntil !== INF) || appliances.get(an.type).slots[0]
-    appliances.acquire(an.type, slot, { until: INF, holder: r.id, mode: an.mode })
-  }
-
   // Stability (spec §4.2 term C, §6.2): uuid/taskId → participantId the previous plan had within the stability
   // horizon. The dispatcher subtracts W_stable × 60 from that participant's assignment cost (and from the
   // appointment-holder cost), so small drifts keep near-future work with the same person.
@@ -467,14 +462,38 @@ export function dispatch(graph, session, windows, opts = {}) {
     return !!u.feeds && (succ.get(task.id) || []).some((e) => e.kind !== 'maxlag' && u.feeds.includes(e.to))
   }
 
+  function soilOf(need, task) {
+    return NEVER_SOIL.has(need.type) ? 'none' : (need.soil || task.soil || 'rinse')
+  }
+
+  /** The bindings of a step already done or under way: the instances it really took (`used`: [{ type, instanceId }]). */
+  function recordedBindings(r, used) {
+    const keys = predKeys(r)
+    const bindings = []
+    for (const need of r.task.tools || []) {
+      for (const u of used) {
+        const instance = u.type === need.type ? tools.all(need.type).find((i) => i.id === u.instanceId) : null
+        if (!instance || bindings.some((b) => b.instance === instance)) continue
+        bindings.push({ instance, type: need.type, mode: need.mode || 'active', soil: soilOf(need, r.task), reserved: need.mode === 'reserved', inherited: !!instance.binding && keys.has(instance.binding) })
+      }
+    }
+    return bindings
+  }
+
   function requiredToolBindings(r, t) {
     // Returns { ok, bindings: [{instance, type, mode, soil, reserved}], missingType, needsCleaning, waitUntil }
     const task = r.task
     const bindings = []
     const keys = predKeys(r)
     for (const need of task.tools || []) {
-      const soil = NEVER_SOIL.has(need.type) ? 'none' : (need.soil || task.soil || 'rinse')
+      const soil = soilOf(need, task)
       const reserved = need.mode === 'reserved'
+      // 0. a step divided between cooks: the food's container that an earlier part took is the one they all work at
+      const ours = r.boundTools.filter((b) => b.type === need.type && (b.reserved || b.returned))
+      if (ours.length) {
+        for (const b of ours) if (!bindings.some((x) => x.instance === b.instance)) bindings.push({ instance: b.instance, type: need.type, mode: need.mode || 'active', soil, reserved: true, inherited: true, again: true })
+        continue
+      }
       // 1. every instance that physically holds one of our inputs (reserved containers, carriers) comes with the input
       let holding = tools.all(need.type).filter((i) => i.binding && keys.has(i.binding) && !bindings.some((b) => b.instance === i))
       if (holding.length) {
@@ -562,6 +581,21 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
     }
     return { ok: true, bindings }
+  }
+
+  /**
+   * How many cooks can work on a task at once as far as its tools go: the food's containers and carriers are shared
+   * (`bindings` that stay with the result), every other tool is in one cook's hands, so each cook needs a set.
+   */
+  function toolSets(task, bindings, t) {
+    let sets = Infinity
+    for (const need of task.tools || []) {
+      const shared = bindings.some((b) => b.type === need.type && (b.reserved || b.inherited || carrierTypes.has(b.type)))
+      if (shared) continue
+      const free = tools.all(need.type).filter((i) => i.binding === null && i.busyUntil <= t + 1e-9 && (i.state === 'clean' || compatibleDirty(i, task))).length
+      sets = Math.min(sets, Math.floor(free / Math.max(1, need.qty || 1)))
+    }
+    return sets
   }
 
   function applianceNeed(task) {
@@ -658,10 +692,9 @@ export function dispatch(graph, session, windows, opts = {}) {
     return hits.reduce((a, b) => (b.start < a.start ? b : a))
   }
 
-  function makeCleaningTask(instance, needingTask, t) {
+  function makeCleaningTask(instance, needingTask, t, id = `clean:${instance.id}:${++seq}`) {
     const level = instance.state === 'wash' ? 'wash' : 'rinse'
     const active = cleanSeconds[level]
-    const id = `clean:${instance.id}:${++seq}`
     const task = {
       id, dishId: needingTask ? needingTask.dishId : null, recipeTaskId: null, operation: 'clean',
       title: `Wash ${instance.type}`, instructions: `${level === 'wash' ? 'Wash' : 'Rinse'} the ${instance.type} (${instance.id})${needingTask ? ` so it is ready for ${needingTask.title.toLowerCase()}` : ''}`,
@@ -691,7 +724,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (p.timers.length >= p.maxTimers) continue
       if (!availableThrough(p, endTime - lead, endTime + dur)) continue
       if (laneBlockOverlap(p, endTime - lead, endTime + dur)) continue
-      if (p.freeAt > endTime - lead + 1e-9 && p.id !== r.participant) continue
+      // free in time to walk up; whoever placed the task may come straight from it, not from other work
+      if (p.freeAt > Math.max(endTime - lead, p.id === r.participant ? r.activeEnd : -INF) + 1e-9) continue
       const exp = Math.max(1, expected[p.id])
       let cost = policy.weights.fair * 60 * ((loads[p.id] || 0) - exp) / exp
       cost += 10 * p.timers.length
@@ -722,21 +756,24 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (e.from === r.id) return true
       const p = rt.get(e.from)
       if (!p || p.status === 'pending') return false
-      return e.kind === 'stream' ? streamStartAt(e, p) <= r.end + 1e-9 : p.end <= r.end + 1e-9
+      return (e.kind === 'stream' ? streamStartAt(e, p) : p.end) <= Math.max(r.end, now0) + 1e-9
     })
     const follow = fsSucc.filter((s) => s.task.kind !== 'sink' && !s.task.putBack && (s.task.active || 0) <= APPOINTMENT_MAX_ACTIVE && waitsOnlyForUs(s)).sort((a, b) => byId(a.id, b.id))[0] || null
+    // a timer that ended before now (a re-plan): its follow-up is due now; without one there is nothing left to pin
+    if (r.end <= now0 && !follow) return
+    const due = Math.max(r.end, now0)
     const dur = follow ? (follow.task.active || c.duration || 30) : (c.duration || 30)
     const uuidFor = follow ? follow.id : `${r.id}@done`
-    let holder = chooseHolder(r, r.end, dur, uuidFor)
-    let at = r.end
-    let lead = policy.leadSeconds
+    let lead = Math.min(policy.leadSeconds, due - now0)
+    let holder = chooseHolder(r, due, dur, uuidFor, lead)
+    let at = due
     if (!holder) {
       // another take-out at about the same moment (two sheets put in a minute apart by one cook): a shorter walk-up,
       // or this one right after it within the completion's late tolerance, rather than leaving it to an interrupt
       const late = c.late ?? 60
-      const ends = [...new Set(participants.flatMap((p) => p.blocked.filter((b) => b.end > r.end - policy.leadSeconds && b.end <= r.end + late + 1e-9).map((b) => b.end)))].sort((a, b) => a - b)
+      const ends = [...new Set(participants.flatMap((p) => p.blocked.filter((b) => b.end > due - policy.leadSeconds && b.end <= due + late + 1e-9).map((b) => b.end)))].sort((a, b) => a - b)
       for (const e of ends) {
-        const tryAt = Math.max(r.end, e)
+        const tryAt = Math.max(due, e)
         const tryLead = Math.max(0, tryAt - e)
         holder = chooseHolder(r, tryAt, dur, uuidFor, tryLead)
         if (holder) { at = tryAt; lead = tryLead; break }
@@ -762,12 +799,20 @@ export function dispatch(graph, session, windows, opts = {}) {
         const d = r.task.checkDuration || 10
         if (holder.freeAt > k + 1e-9 || laneBlockOverlap(holder, k, k + d)) continue
         holder.blocked.push({ start: k, end: k + d, uuid: `${r.id}@check${Math.round(k)}` })
-        items.push(itemFor({ uuid: `${r.id}@check${Math.round(k)}`, taskId: r.id, kind: 'check', participantId: holder.id, start: k, end: k + d, title: `Check ${r.task.title.toLowerCase()}`, instructions: `Check on ${r.task.title.toLowerCase()}`, task: r.task, window: { earliest: k - r.task.checkInterval / 2, latest: k + r.task.checkInterval / 2 }, urgency: 'timed' }))
+        items.push(itemFor({ uuid: `${r.id}@check${Math.round(k)}`, taskId: r.id, kind: 'check', participantId: holder.id, start: k, end: k + d, title: `Check: ${r.task.title}`, instructions: `Have a look: ${r.task.instructions || r.task.title}`, task: r.task, window: { earliest: k - r.task.checkInterval / 2, latest: k + r.task.checkInterval / 2 }, urgency: 'timed' }))
       }
     }
     if (r.appointment.synthetic) {
-      items.push(itemFor({ uuid: r.appointment.uuid, taskId: r.id, kind: 'appointment', participantId: holder.id, start: r.end, end: r.end + dur / holder.speed, title: `Finish: ${r.task.title}`, instructions: `${r.task.title} is done; take care of it.`, task: r.task, window: { earliest: r.end - (c.early || 0), latest: r.end + (c.late || 60) }, urgency: c.urgency, timer: { title: r.task.title, durationSeconds: r.task.passive, firesAt: r.end } }))
+      items.push(itemFor({ uuid: r.appointment.uuid, taskId: r.id, kind: 'appointment', participantId: holder.id, start: at, end: at + dur / holder.speed, title: `Finish: ${r.task.title}`, instructions: doneText(r), task: r.task, window: { earliest: r.end - (c.early || 0), latest: r.end + (c.late || 60) }, urgency: c.urgency, timer: { title: r.task.title, durationSeconds: r.task.passive, firesAt: r.end } }))
     }
+  }
+
+  /** What to do when a timer ends and no short follow-up step is pinned to it: say what is over and what comes next. */
+  function doneText(r) {
+    const next = (succ.get(r.id) || []).filter((e) => e.kind === 'fs').map((e) => rt.get(e.to)).filter((x) => x && x.task.kind !== 'sink' && !x.task.putBack).sort((a, b) => byId(a.id, b.id))[0]
+    const serves = (succ.get(r.id) || []).some((e) => rt.get(e.to)?.task.kind === 'sink')
+    const then = next ? ` Next: ${next.task.instructions || next.task.title}` : serves ? ' It is ready to serve.' : ''
+    return `The time is up: ${r.task.title}.${then}`
   }
 
   /** A chunk's instructions name the units it covers, so the cook handles that part only ("… (buns 1–32 of 64)"). */
@@ -788,44 +833,29 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
   }
 
-  function place(r, p, t, { units = null, chunkIndex = null, chunkOf = null, fixed = false } = {}) {
+  /**
+   * Take the tool instances of a step that runs from `start` (hands-on until `activeEnd`, over at `end`): the chosen
+   * `bindings`, and the containers its inputs are in. Returns the item's tool list. Used when a step is placed and when
+   * the steps already done or under way are replayed for a re-plan.
+   */
+  function bindTools(r, bindings, start, activeEnd, end) {
     const task = r.task
-    const setup = fixed ? 0 : switchSeconds(p.lastContext, contextOf(task), policy.switchMatrix)
-    const s = fixed ? t : t + setup
-    const unitsHere = units ?? task.units
-    let active = task.active || 0
-    if (units !== null && task.units > 0 && task.timeModel === 'per-unit') active = (task.perUnit || 0) * units
-    else if (units !== null && task.units > 0) active = active * (units / task.units)
-    const a = active / p.speed
-    let activeEnd = s + a
-    let end = activeEnd + (task.passive || 0)
-    // stream finish-to-finish lag
-    for (const e of pred.get(r.id) || []) {
-      if (e.kind === 'stream') {
-        const pr = rt.get(e.from)
-        if (pr && pr.end !== null) {
-          const minEnd = streamEndAt(e, pr)
-          if (activeEnd < minEnd) { activeEnd = minEnd; end = activeEnd + (task.passive || 0) }
-        }
-      }
-    }
-    // resources
-    const bind = requiredToolBindings(r, t)
     const toolRefs = []
     const firstOut = task.outputs && task.outputs[0] ? task.outputs[0].id : null
     const myKey = firstOut ? bindKey(task, firstOut) : carrierKey(task, 'x')
     const returns = new Set(task.returnsTools || [])
-    for (const b of bind.bindings || []) {
+    for (const b of bindings || []) {
       const inst = b.instance
       const isCarrier = carrierTypes.has(b.type)
       let binding = null
       if ((b.reserved || b.inherited || isCarrier) && !returns.has(b.type)) binding = myKey
       const until = binding ? end : activeEnd
       tools.acquire(inst, { until, binding })
+      if (binding) inst.filledBy = task
       // a tool this task returns (empties) is no longer bound to the input it held
       if (!binding) inst.binding = null
       inst.lastUse = { dishId: task.dishId, recipeTaskId: task.recipeTaskId, unitStream: task.unitStream || null, station: task.context?.station || null, feeds: (succ.get(r.id) || []).filter((e) => e.kind !== 'maxlag').map((e) => e.to) }
-      r.boundTools.push({ instance: inst, soil: b.soil, binding, reserved: !!binding, type: b.type, returned: returns.has(b.type) })
+      if (!b.again) r.boundTools.push({ instance: inst, soil: b.soil, binding, reserved: !!binding, type: b.type, returned: returns.has(b.type) })
       toolRefs.push({ type: b.type, instanceId: inst.id })
     }
     // tools bound to our inputs that we do not list: carriers travel with the food; other reserved tools are freed now
@@ -858,9 +888,49 @@ export function dispatch(graph, session, windows, opts = {}) {
         r.boundTools.push({ instance: inst, soil: 'none', binding: myKey, reserved: true, type: inst.type, carried: true })
         toolRefs.push({ type: inst.type, instanceId: inst.id })
       } else {
-        tools.release(inst, s, inst.state === 'clean' ? 'rinse' : 'none', { unbind: true })
+        // The scheduler follows the food (a container is occupied from the step that fills it until a step empties it
+        // or the dish is served). This step takes from a container it does not name:
+        // - other steps still take from it too: it stays as it is, whoever empties it is the last of them;
+        // - a measured amount is poured in, and a step that names a container of its own moves the food there: the
+        //   old one is empty (and dirty) when this step is over;
+        // - otherwise the step works on the food where it is, and its result is in that container.
+        const shared = [...rt.values()].some((x) => x !== r && x.status === 'pending' && x.task.kind !== 'sink' && predKeys(x).has(inst.binding))
+        const emptied = isMeasuringTask(inst.filledBy) || (task.tools || []).some((x) => x.mode === 'reserved')
+        toolRefs.push({ type: inst.type, instanceId: inst.id })
+        if (shared) tools.acquire(inst, { until: activeEnd })
+        else if (emptied) tools.release(inst, activeEnd, inst.state === 'clean' ? 'rinse' : 'none', { unbind: true })
+        else {
+          tools.acquire(inst, { until: end, binding: myKey })
+          inst.filledBy = task
+          r.boundTools.push({ instance: inst, soil: 'none', binding: myKey, reserved: true, type: inst.type, carried: true })
+        }
       }
     }
+    return toolRefs
+  }
+
+  function place(r, p, t, { units = null, chunkIndex = null, chunkOf = null, fixed = false } = {}) {
+    const task = r.task
+    const setup = fixed ? 0 : switchSeconds(p.lastContext, contextOf(task), policy.switchMatrix)
+    const s = fixed ? t : t + setup
+    const unitsHere = units ?? task.units
+    let active = task.active || 0
+    if (units !== null && task.units > 0 && task.timeModel === 'per-unit') active = (task.perUnit || 0) * units
+    else if (units !== null && task.units > 0) active = active * (units / task.units)
+    const a = active / p.speed
+    let activeEnd = s + a
+    let end = activeEnd + (task.passive || 0)
+    // stream finish-to-finish lag
+    for (const e of pred.get(r.id) || []) {
+      if (e.kind === 'stream') {
+        const pr = rt.get(e.from)
+        if (pr && pr.end !== null) {
+          const minEnd = streamEndAt(e, pr)
+          if (activeEnd < minEnd) { activeEnd = minEnd; end = activeEnd + (task.passive || 0) }
+        }
+      }
+    }
+    const toolRefs = bindTools(r, requiredToolBindings(r, t).bindings, s, activeEnd, end)
     const an = applianceNeed(task)
     if (an) {
       const held = heldForUs(r, an)
@@ -897,10 +967,11 @@ export function dispatch(graph, session, windows, opts = {}) {
       // measured from the timer, not from a take-out that follows another one
       window: fixed && r.appointmentFor ? { earliest: rt.get(r.appointmentFor).end - (rt.get(r.appointmentFor).task.completion.early || 0), latest: rt.get(r.appointmentFor).end + (rt.get(r.appointmentFor).task.completion.late || 60) } : null,
       timer: null,
-      setupSeconds: setup, waitedFor: r.waitedFor,
+      setupSeconds: setup, waitedFor: r.waited || null,
     })
     if (setup > 0) item.setupSeconds = setup
     item.preemptible = task.preemptible || 'never'
+    if (fixed && r.appointmentFor) item.appointmentFor = r.appointmentFor // the timed task this step follows
     // Hand-over at a storage place: nobody marks "done at the drawer", so a step that follows someone else there says
     // to go when they have finished (spec §3.10). `after.until` is when they are expected to leave.
     const after = handOverFor(task, p.id, s, activeEnd - s)
@@ -922,8 +993,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     return r._siblings
   }
 
-  function finish(r, t) {
-    // release resources at the task's end (called when the clock passes r.end)
+  /** Release a step's tools at its end; a container stays with the result while a later step needs it. */
+  function releaseTools(r) {
     const task = r.task
     const returns = new Set(task.returnsTools || [])
     const hasSuccessors = (succ.get(r.id) || []).some((e) => { const s = rt.get(e.to); return s && s.task.kind !== 'sink' })
@@ -943,6 +1014,11 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
       tools.release(inst, b.reserved ? r.end : r.activeEnd, b.soil, { unbind: true })
     }
+  }
+
+  function finish(r, t) {
+    // release resources at the task's end (called when the clock passes r.end)
+    releaseTools(r)
     if (r.setsMode) appliances.setMode(r.setsMode.type, r.setsMode.mode)
     if (r.isCleaning && r.cleans) tools.markCleaned(r.cleans, r.activeEnd)
     r.status = 'done'
@@ -958,11 +1034,53 @@ export function dispatch(graph, session, windows, opts = {}) {
   function releaseDueTasks(t) {
     for (const r of rt.values()) {
       if (r.status === 'placed' && r.end <= t + 1e-9) finish(r, t)
-      else if (r.status === 'placed' && r.activeEnd <= t + 1e-9 && !r.activeReleased) {
-        r.activeReleased = true
-        for (const b of r.boundTools) if (!b.reserved) tools.release(b.instance, r.activeEnd, b.soil, { unbind: true })
-      }
+      else if (r.status === 'placed' && r.activeEnd <= t + 1e-9 && !r.activeReleased) releaseActive(r)
     }
+  }
+  /** The hands-on part is over: the tools that do not stay with the result are free (and dirty). */
+  function releaseActive(r) {
+    r.activeReleased = true
+    for (const b of r.boundTools) if (!b.reserved) tools.release(b.instance, r.activeEnd, b.soil, { unbind: true })
+  }
+
+  /**
+   * Tools of the past and the present (spec §6.2): the steps already done or under way are replayed in the order they
+   * happened, with the instances they really took (`tools` of the frozen entries; chosen afresh when a caller gives
+   * none), through the same rules as a planned step. The re-plan then starts from the kitchen as it is: which bowl
+   * holds what, what is dirty, what is being washed.
+   */
+  function replayFrozenTools() {
+    const steps = [...rt.values()].filter((r) => r.frozenItem)
+    const real = new Map(steps.map((r) => [r, r.status]))
+    for (const r of steps) r.status = 'pending' // as it was when the steps before it took their tools
+    const events = [] // releases before takes at the same moment, except a step's own
+    for (const r of steps) {
+      events.push({ at: r.start, order: 2, run: () => {
+        r.status = real.get(r)
+        const used = r.frozenItem.tools
+        bindTools(r, used ? recordedBindings(r, used) : requiredToolBindings(r, r.start).bindings, r.start, r.activeEnd, r.end)
+      } })
+      if (r.activeEnd <= now0 + 1e-9) events.push({ at: r.activeEnd, order: r.activeEnd > r.start ? 0 : 3, run: () => releaseActive(r) })
+      if (r.end <= now0 + 1e-9) events.push({ at: r.end, order: r.end > r.start ? 1 : 4, run: () => releaseTools(r) })
+    }
+    for (const d of frozenCleaning) {
+      const m = /^clean:(.+):(\d+)$/.exec(d.taskId || d.uuid || '')
+      if (!m) continue
+      seq = Math.max(seq, Number(m[2])) // new washing-up never takes the id of one that happened
+      const inst = tools.all(m[1].split('#')[0]).find((i) => i.id === m[1])
+      if (!inst) continue
+      if (d.done) { events.push({ at: d.end, order: 1, run: () => tools.markCleaned(inst, d.end) }); continue }
+      events.push({ at: d.start, order: 2, run: () => {
+        // somebody is washing it: they are busy and it is not free until they are done
+        const r = makeCleaningTask(inst, null, d.start, m[0])
+        const p = pById.get(d.participantId)
+        r.status = 'placed'; r.start = d.start; r.activeEnd = r.end = now0 + Math.max(0, d.remainingActive || 0); r.participant = d.participantId
+        tools.acquire(inst, { until: r.end })
+        if (p) { p.freeAt = Math.max(p.freeAt, r.activeEnd); p.lastContext = contextOf(r.task) }
+      } })
+    }
+    events.sort((a, b) => a.at - b.at || a.order - b.order)
+    for (const e of events) e.run()
   }
 
   /**
@@ -971,7 +1089,7 @@ export function dispatch(graph, session, windows, opts = {}) {
    */
   function containerShortages(stuckRt) {
     const out = []
-    const types = [...new Set(stuckRt.map((r) => r.blockedOn).filter((type) => type && tools.all(type).length))].sort(byId)
+    const types = [...new Set(stuckRt.map((r) => r.waitedFor?.type).filter((type) => type && tools.all(type).length))].sort(byId)
     for (const type of types) {
       const list = tools.all(type)
       if (!list.every((i) => i.binding !== null)) continue
@@ -979,7 +1097,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         const filler = [...rt.values()].find((x) => x.boundTools.some((b) => b.instance === i && b.binding === i.binding))
         return `${i.id} from ${filler ? filler.id : i.binding}`
       })
-      const waiting = stuckRt.filter((r) => r.blockedOn === type).map((r) => r.id)
+      const waiting = stuckRt.filter((r) => r.waitedFor?.type === type).map((r) => r.id)
       out.push({
         code: 'TOOL_SHORTAGE', tool: type, count: list.length, tasks: waiting,
         message: `Not enough ${type}: the kitchen has ${list.length} and every one holds food that is waiting for a later step (${holders.join('; ')}), while ${waiting.join(', ')} still need${waiting.length === 1 ? 's' : ''} one. Add a ${type}${graph.dishes.length > 1 ? ', or plan fewer dishes at the same time' : ''}.`,
@@ -988,8 +1106,10 @@ export function dispatch(graph, session, windows, opts = {}) {
     return out
   }
 
-  // frozen tasks whose passive phase is still running need their completion appointment (take-out) pinned
-  for (const r of frozenStillEnding) if (r.task.passive > 0) placeAppointment(r)
+  replayFrozenTools()
+  // frozen tasks whose passive phase is still running, or over with the follow-up not started, need their completion
+  // appointment (take-out) pinned
+  for (const r of rt.values()) if (r.frozenItem && r.task.passive > 0) placeAppointment(r)
 
   // ---- main loop ------------------------------------------------------------------------------------------
   let t = now0
@@ -1011,6 +1131,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (pr === null) continue
       if (pr > t + 1e-9) { waitingTimes.push(pr); continue }
       if (r.readySince === null) r.readySince = Math.max(pr, t)
+      r.inputsAt = pr
       // cold ingredients go back soon after their last use (graph/mise.js): due from the moment that use is over
       if (r.task.putBack && Number.isFinite(r.task.backWithin) && !Number.isFinite(r.window.LS)) r.window = { ...r.window, LS: pr + r.task.backWithin, LF: pr + r.task.backWithin + r.window.duration }
       if (r.fixedStart !== null) {
@@ -1045,9 +1166,16 @@ export function dispatch(graph, session, windows, opts = {}) {
     for (const r of ready) {
       const task = r.task
       if (r.status !== 'pending') continue // placed earlier in this round as a filler
+      // What a step waits for is what holds it back in this round. `waited` is the wait that ends if it is placed now:
+      // only that one is shown to the cook ("waiting for a free sieve"), not a tool it once waited for before it
+      // waited for somebody to be free.
+      r.waited = r.waitedFor
+      r.waitedFor = null
+      const waitFor = (type, resource) => { r.waitedFor = { type, resource, since: r.waited && r.waited.type === type ? r.waited.since : t, beingCleaned: resource === 'tool' && tools.all(type).some((i) => i.cleaningScheduled) } }
       if (task.kind === 'sink') {
-        const earliest = task.serveWindow ? (task.serveWindow.earliest - session.t0) / 1000 : t
-        const st = Math.max(t, earliest)
+        // served when its last steps are over, which in a re-plan after the meal was before now
+        const earliest = task.serveWindow ? (task.serveWindow.earliest - session.t0) / 1000 : r.inputsAt
+        const st = Math.max(r.inputsAt, earliest)
         r.status = 'placed'; r.start = st; r.activeEnd = st; r.end = st; r.participant = null
         dishServe[task.dishId] = st
         // the dish is served: the containers that held its finished food are free (dirty) from the serve on
@@ -1069,25 +1197,31 @@ export function dispatch(graph, session, windows, opts = {}) {
         if (!p) continue
         const bind = requiredToolBindings(r, t)
         if (!bind.ok && bind.needsCleaning) { makeCleaningTask(bind.needsCleaning, task, t); continue }
-        if (!bind.ok) { r.waitedFor = { type: bind.missingType, resource: 'tool', since: r.readySince }; r.blockedOn = bind.missingType; continue }
+        if (!bind.ok) { waitFor(bind.missingType, 'tool'); continue }
+        // at its booked time the holder's lane is kept free for it; a follow-up that missed that time (it waited for
+        // a tool) goes when its holder is free again, never on top of their other work
+        if (t > r.fixedStart + 1e-9) {
+          const other = laneBlockOverlap(p, t, t + (task.active || 0) / p.speed, { soft: task.preemptible === 'anywhere' })
+          const freeAt = Math.max(p.freeAt, other && other.uuid !== r.id ? other.end : -INF)
+          if (freeAt > t + 1e-9) { waitingTimes.push(freeAt); continue }
+        }
         place(r, p, Math.max(t, r.fixedStart), { fixed: true })
         placedAny = true
         continue
       }
       // resources other than people
       const an = applianceNeed(task)
-      if (an && !applianceSlotsFor(r, an, t)) { r.waitedFor = r.waitedFor || { type: an.type, resource: 'appliance', since: r.readySince }; r.blockedOn = an.type; waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
+      if (an && !applianceSlotsFor(r, an, t)) { waitFor(an.type, 'appliance'); waitingTimes.push(appliances.nextFreeTime(an.type, t)); continue }
       const hn = holdingNeed(task)
-      if (hn && !stations.freeSlot(hn, t)) { r.waitedFor = { type: hn, resource: 'holding', since: r.readySince }; r.blockedOn = hn; waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
+      if (hn && !stations.freeSlot(hn, t)) { waitFor(hn, 'holding'); waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
       const sn = stationNeed(task)
-      if (sn && freeStationPlaces(task, t, r) < 1) { r.waitedFor = { type: sn, resource: 'station', since: r.readySince }; r.blockedOn = sn; waitingTimes.push(stationRetryAt(task, t)); continue }
+      if (sn && freeStationPlaces(task, t, r) < 1) { waitFor(sn, 'station'); waitingTimes.push(stationRetryAt(task, t)); continue }
       const pc = task.access ? placeConflict(task, t) : null
-      if (pc) { r.waitedFor = { type: pc.place, resource: 'storage', since: r.readySince }; r.blockedOn = pc.place; waitingTimes.push(pc.retry); continue }
+      if (pc) { waitFor(pc.place, 'storage'); waitingTimes.push(pc.retry); continue }
       const bind = requiredToolBindings(r, t)
       if (!bind.ok) {
         if (bind.needsCleaning && policy.cleaning !== 'never') { makeCleaningTask(bind.needsCleaning, task, t); placedAny = true }
-        r.waitedFor = r.waitedFor || { type: bind.missingType, resource: 'tool', since: r.readySince }
-        r.blockedOn = bind.missingType
+        waitFor(bind.missingType, 'tool')
         if (Number.isFinite(bind.waitUntil)) waitingTimes.push(bind.waitUntil)
         continue
       }
@@ -1126,7 +1260,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       // chunking of divisible per-unit work: a chunk is placed in one go, so only people with no appointment in the
       // way take one (someone with an appointment ahead may still do the whole task, split around it, below)
       // as many people as there are free places at the task's station (two counter places: two cooks roll at once)
-      const chunkCands = cands.filter((c) => !c.block).slice(0, Math.max(1, freeStationPlaces(task, t, r)))
+      // ... and as there are sets of the tools each of them works with (one pastry brush: one cook brushes)
+      const chunkCands = cands.filter((c) => !c.block).slice(0, Math.max(1, Math.min(freeStationPlaces(task, t, r), toolSets(task, bind.bindings, t))))
       const canChunk = task.divisible === 'units' && task.units > 1 && chunkCands.length > 1 && (task.perUnit || 0) > 0
       const planned = canChunk && Array.isArray(chunkPlan[r.id]) && chunkPlan[r.id].length ? chunkPlan[r.id] : null
       let chunks = null // [{ from, to, cand }]
@@ -1164,9 +1299,11 @@ export function dispatch(graph, session, windows, opts = {}) {
           const per = Math.floor(task.units / k)
           let from = 1
           chunks = []
+          // whoever is at it first takes the first units: the next step is waiting for those
+          const first = chunkCands.slice(0, k).sort((a, b) => a.setup - b.setup)
           for (let i = 0; i < k; i++) {
             const n = i === k - 1 ? task.units - per * (k - 1) : per
-            chunks.push({ from, to: from + n - 1, cand: chunkCands[i] })
+            chunks.push({ from, to: from + n - 1, cand: first[i] })
             from += n
           }
         }
@@ -1205,7 +1342,10 @@ export function dispatch(graph, session, windows, opts = {}) {
         const p = best.p
         const total = best.a
         const ratio = Math.min(1, firstLen / total)
-        const unitsFirst = task.units > 1 ? Math.max(1, Math.floor(task.units * ratio)) : null
+        const unitsFirst = task.units > 1 ? Math.floor(task.units * ratio) : null
+        // the first part must be over when the appointment starts: at least one whole unit fits, and the step is not
+        // one that waits for its supply (its end would be pushed past the appointment); otherwise it waits
+        if (unitsFirst !== null && (unitsFirst < 1 || stretchOf(r, p, t, best.setup) > 1e-9)) continue
         // first segment
         const item1 = place(r, p, t, unitsFirst !== null ? { units: unitsFirst, chunkIndex: 1, chunkOf: { from: 1, to: unitsFirst } } : {})
         if (unitsFirst === null) { item1.end = best.block.start; r.activeEnd = best.block.start }
@@ -1295,7 +1435,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       const stuck = stuckRt.map((r) => r.id)
       const why = stuckRt.slice(0, 20).map((r) => {
         const unmet = (pred.get(r.id) || []).map((e) => rt.get(e.from)).filter((p) => p && p.status !== 'done').map((p) => p.id)
-        const on = r.blockedOn || r.waitedFor?.type
+        const on = r.waitedFor?.type
         return `${r.id}: ${unmet.length ? 'waits for ' + unmet.join(', ') : on ? 'no free ' + on : 'ready but unassignable'}`
       })
       diagnostics.push(...containerShortages(stuckRt))
@@ -1314,12 +1454,15 @@ export function dispatch(graph, session, windows, opts = {}) {
   // ---- blocked items --------------------------------------------------------------------------------------
   for (const r of rt.values()) {
     if (r.status === 'done' || r.status === 'placed') {
-      if (r.waitedFor && r.item && r.participant) {
+      const waited = r.item?.waitedFor
+      if (waited && r.participant) {
         const p = pById.get(r.participant)
-        const since = r.waitedFor.since
+        const since = waited.since
         const gapStart = Math.max(since, laneEndBefore(p, r.item.start))
-        if (r.item.start - gapStart >= 60) {
-          items.push(itemFor({ uuid: `${r.id}@blocked`, taskId: r.id, kind: 'blocked', participantId: p.id, start: gapStart, end: r.item.start, title: `Waiting for ${r.waitedFor.type}`, instructions: `Waiting for a free ${r.waitedFor.type} before: ${r.task.title}`, task: r.task, waitedFor: { type: r.waitedFor.type, resource: r.waitedFor.resource || 'tool' } }))
+        // the wait ends when the step is given out; walking over and setting up after that is not waiting
+        const gapEnd = r.item.start - (r.item.setupSeconds || 0)
+        if (gapEnd - gapStart >= 60) {
+          items.push(itemFor({ uuid: `${r.id}@blocked`, taskId: r.id, kind: 'blocked', participantId: p.id, start: gapStart, end: gapEnd, title: `Waiting for ${waited.type}`, instructions: `Waiting for a ${waited.beingCleaned ? 'clean' : 'free'} ${waited.type} before: ${r.task.title}`, task: r.task, waitedFor: { type: waited.type, resource: waited.resource || 'tool' } }))
         }
       }
     }
