@@ -341,7 +341,8 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         // `in`: the tool type the result is in, for a step with several results in several containers
         outputs: qi.outputs.map((o) => {
           const where = (task.outputs ?? []).find((x) => x.id === o.id)?.in ?? null
-          return { id: o.id, amount: o.amount != null ? o.amount * share : null, unit: o.unit, ...(where ? { in: recipe.tools?.find((x) => x.id === where)?.type ?? where } : {}) }
+          const src = (task.outputs ?? []).find((x) => x.id === o.id)
+          return { id: o.id, amount: o.amount != null ? o.amount * share : null, unit: o.unit, ...(where ? { in: recipe.tools?.find((x) => x.id === where)?.type ?? where } : {}), ...(src?.leftover ? { leftover: src.leftover, name: src.name ?? o.id } : {}) }
         }),
         inputs: qi.inputs.map((i) => ({ ref: i.ref, amount: i.amount != null ? i.amount * share : null })),
         kind: 'work',

@@ -111,7 +111,7 @@ test('with mise en place every take-out of a pack has a put-back after the last 
   const single = Object.values(graph.tasks).filter((x) => x.gather && x.packs === 0)
   assert.deepEqual(single.map((x) => x.instructions).sort(), ['Gather the orange from the fruit bowl and set it out on the counter.', 'Take the ice cubes out of the freezer.', 'Take the large ice cube out of the freezer.'])
   const trips = Object.values(graph.tasks).filter((x) => x.gather && x.packs > 0)
-  const backs = Object.values(graph.tasks).filter((x) => x.putBack)
+  const backs = Object.values(graph.tasks).filter((x) => x.putBack && x.takenOutBy) // (not the put-away of the peeled orange)
   assert.equal(backs.length, trips.length)
   for (const g of trips) {
     assert.doesNotMatch(g.instructions, /put back|use within/i)

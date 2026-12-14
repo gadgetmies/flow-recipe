@@ -96,7 +96,7 @@ export function checkReferences(model) {
   }
 
   // Final outputs: explicit, or inferred as unconsumed.
-  const finals = tasks.flatMap((t) => t.outputs.filter((o) => o.final || !consumedBy.has(o.id)))
+  const finals = tasks.flatMap((t) => t.outputs.filter((o) => o.final || (!consumedBy.has(o.id) && !o.leftover)))
   if (tasks.length > 0 && finals.length === 0) errors.push('No final output: every output is consumed by a later task')
 
   // Unit streams: an output with a unit consumed by a task whose own outputs are in a different unit.

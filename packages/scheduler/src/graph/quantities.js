@@ -96,9 +96,10 @@ export function propagateQuantities(recipe, scale = 1) {
   }
   const declaredOf = (id) => declared.get(id) ?? 1
 
-  // Final outputs: explicit `final` plus every output nobody consumes.
+  // Final outputs: explicit `final` plus every output nobody consumes, but for the by-products that are thrown away
+  // or put away (`leftover`): those are not served.
   const finalOutputs = []
-  for (const t of tasks) for (const o of t.outputs ?? []) if (o.final || !consumers.has(o.id)) finalOutputs.push(o.id)
+  for (const t of tasks) for (const o of t.outputs ?? []) if (o.final || (!consumers.has(o.id) && !o.leftover)) finalOutputs.push(o.id)
 
   // Backward pass.
   const demand = new Map()

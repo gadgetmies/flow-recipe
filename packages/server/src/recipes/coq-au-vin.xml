@@ -247,7 +247,7 @@
         <task operation="trim" id="skin-chicken">
             <inputs><input ref="cooked-thigh"/></inputs>
             <tools><tool ref="tray" reserved="true" soil="wash"/></tools>
-            <outputs><output id="skinned-thigh" amount="12" unit="piece" hold="15" hold-unit="minutes">skinned chicken thigh</output></outputs>
+            <outputs><output id="skinned-thigh" amount="12" unit="piece" hold="15" hold-unit="minutes">skinned chicken thigh</output><output id="chicken-skin" leftover="discard">chicken skin</output></outputs>
             <instructions>Pull the skin off each <input ref="cooked-thigh"/> and discard it.</instructions>
         </task>
         <task operation="incorporate" id="return-chicken">

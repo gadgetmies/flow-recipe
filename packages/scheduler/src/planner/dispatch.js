@@ -902,7 +902,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       const isCarrier = carrierTypes.has(b.type)
       let binding = null
       const held = (task.outputs || []).find((o) => o.in === b.type) // the result this container holds, when the step says
-      if ((b.reserved || b.inherited || isCarrier) && !returns.has(b.type)) binding = held ? bindKey(task, held.id) : myKey
+      // (a by-product that is thrown or put away takes nothing with it: its container is free when the step ends)
+      if ((b.reserved || b.inherited || isCarrier) && !returns.has(b.type) && !held?.leftover) binding = held ? bindKey(task, held.id) : myKey
       const until = binding ? end : activeEnd
       tools.acquire(inst, { until, binding })
       inst.user = r.id

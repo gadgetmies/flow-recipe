@@ -155,6 +155,8 @@ function parseOutput(el) {
     final: booleanAttr(el, 'final', false),
     // the tool (of this task) the result is in, when a step has several results in several containers
     ...(attr(el, 'in') ? { in: attr(el, 'in') } : {}),
+    // a by-product nobody uses: 'discard', or the place it is put away in (fridge, fruit-bowl, ...)
+    ...(attr(el, 'leftover') ? { leftover: attr(el, 'leftover').trim().toLowerCase() } : {}),
   }
 }
 

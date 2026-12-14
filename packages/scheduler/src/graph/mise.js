@@ -415,6 +415,29 @@ export function applyIngredientHandling(graph, session, policy, opFor) {
     addEdge({ from: trip.g.id, to: pb.id, kind: 'fs' })
     for (const id of new Set(back.map((u) => u.task.id))) addEdge({ from: id, to: pb.id, kind: 'fs' })
   }
+
+  // 5. by-products that are put away (`leftover="<place>"` on an output: the peeled orange, a zested lime) go with
+  // the put-back step for that place, after the step that leaves them; a place nothing else goes back to gets a step
+  // of its own. A discarded one needs no step.
+  const stored = new Map() // place → [{ name, from }]
+  for (const t of Object.values(graph.tasks)) for (const o of t.outputs ?? []) {
+    if (!o.leftover || o.leftover === 'discard') continue
+    if (!stored.has(o.leftover)) stored.set(o.leftover, [])
+    stored.get(o.leftover).push({ name: o.name, from: t.id })
+  }
+  for (const [place, list] of stored) {
+    const what = names([...new Set(list.map((x) => x.name))])
+    const backs = Object.values(graph.tasks).filter((t) => t.putBack && t.storage === place)
+    let pb = backs[backs.length - 1]
+    if (pb) {
+      pb.instructions = `${pb.instructions.replace(/\.$/, '')}, and put the ${what} there too.`
+      pb.units += list.length
+      pb.active += (opFor('put-back').time?.perUnit ?? 8) * list.length
+    } else {
+      pb = make({ id: `mise:put-back:leftover:${place}`, operation: 'put-back', units: list.length, title: `Put away ${placePrep(place)} ${placeName(place)}`, text: `Put the ${what} ${placePrep(place)} ${placeName(place)}.`, hold: Infinity, extra: { putBack: true, backWithin: null, storage: place, takenOutBy: null, access: [{ place, name: placeName(place), items: list.length }] } })
+    }
+    for (const x of list) addEdge({ from: x.from, to: pb.id, kind: 'fs' })
+  }
 }
 
 function placePrep(place) {

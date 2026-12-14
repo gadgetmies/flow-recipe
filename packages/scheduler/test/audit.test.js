@@ -18,7 +18,9 @@ const SESSIONS = [
     name: 'buns + negroni, 2 cooks',
     dishes: [['buns', '18:00'], ['negroni', '18:10']], cooks: 2, mise: true, simSeed: 1,
     draft: { TEXT_MULTI: 'N13', TEXT_UNTIL: 'N13', NO_SWITCH_OFF: 'N11', NO_PUT_AWAY: 'N14', TOOL_NOT_LISTED: 'N14', STATION_TEXT: 'N15', DURATION: 'N15', TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', PING_PONG: 'N18' },
-    sim: { TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15' },
+    // (TRIPS: the vermouth comes out, is measured and goes back within a minute; SIM_DIAG: an early re-plan forecasts
+    // the sheets 11 min apart, hold 10, and a later one mends it. Both come and go with the run.)
+    sim: { TOOL_COUNT: 'N14', AGE_AT_SERVE: 'N3', LONG_WAIT: 'N16', OVEN: 'N11', HOB: 'N15', TRIPS: 'N9', SIM_DIAG: 'N3' },
   },
   {
     name: 'five-course menu, 3 cooks, no mise en place',
@@ -111,7 +113,7 @@ test('the audit ran every check without an internal error', () => {
 test('single units: the negroni has no put-back for the orange or the ice; the five-course menu puts back no leeks, eggs, lemon or chicken', () => {
   for (const dishes of [[['negroni', '18:00']], FIVE_COURSE]) {
     const built = buildSession({ dishes, cooks: 2, seed: 1, mise: true })
-    const backs = Object.values(built.graph.tasks).filter((t) => t.putBack).map((t) => t.instructions)
+    const backs = Object.values(built.graph.tasks).filter((t) => t.putBack && t.takenOutBy).map((t) => t.instructions) // (not the put-away of a leftover)
     for (const text of backs) assert.doesNotMatch(text, /\b(orange(?! bitters)|ice cubes?|leeks|eggs?|lemon|chicken thighs|scallops|shallot)\b/, text)
     assert.ok(backs.length > 0, 'the packs still go back')
     assert.deepEqual(audit({ ...built, plan: planAndSimulate(built).draft, phase: 'draft' }).filter((v) => v.check === 'PUT_BACK_USED' || v.check === 'NO_PUT_BACK').map((v) => v.detail), [])
@@ -124,4 +126,17 @@ test('a measured amount is never weighed into a hand tool', () => {
   const t = built.graph.tasks['gougeres:measure-flour']
   assert.doesNotMatch(t.instructions, /spatula/)
   assert.ok(t.tools.some((k) => built.session.inventory.tools.find((x) => x.type === k.type)?.food), t.instructions)
+})
+
+// Decision E, by-products: an output nobody uses is served unless the recipe says what happens to it (`leftover`)
+test('leftovers: the peeled orange is put away in the fruit bowl and not served; the chicken skin is discarded with no step', () => {
+  const negroni = buildSession({ dishes: [['negroni', '18:00']], cooks: 1, seed: 1, mise: true })
+  const sink = Object.values(negroni.graph.tasks).find((t) => t.kind === 'sink')
+  assert.ok(!sink.inputs.some((i) => i.ref === 'peeled-orange'), 'the peeled orange is not part of the drink')
+  const away = Object.values(negroni.graph.tasks).find((t) => t.putBack && t.storage === 'fruit-bowl')
+  assert.equal(away.instructions, 'Put the peeled orange in the fruit bowl.')
+  assert.ok(negroni.graph.edges.some((e) => e.from === 'negroni:peel-orange' && e.to === away.id), 'after the peeling')
+  const coq = buildSession({ dishes: [['coq-au-vin', '19:10']], cooks: 2, seed: 1, mise: true })
+  assert.ok(!Object.values(coq.graph.tasks).some((t) => /chicken skin/.test(t.instructions || '')))
+  assert.ok(!Object.values(coq.graph.tasks).find((t) => t.kind === 'sink').inputs.some((i) => i.ref === 'chicken-skin'))
 })

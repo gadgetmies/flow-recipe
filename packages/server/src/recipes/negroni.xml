@@ -50,6 +50,7 @@
             </tools>
             <outputs>
                 <output id="orange-peel" amount="1" unit="drink">strip of orange peel</output>
+                <output id="peeled-orange" leftover="fruit-bowl">peeled orange</output>
             </outputs>
         </task>
         <task operation="measure" id="measure-rum">

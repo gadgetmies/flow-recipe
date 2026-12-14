@@ -169,6 +169,10 @@
         <!-- The tool of this task the result is in. For a step with several results (by-products): the grated cucumber
              is in the sieve, its juice in the bowl. Default: every reserved tool holds the first output. -->
         <xs:attribute name="in" type="xs:string"/>
+        <!-- A by-product that is not served: "discard" (thrown away; its container is free at once), or the storage
+             place it is put away in ("fridge", "fruit-bowl", "pantry", ...): the planner adds it to the put-back step
+             for that place. Without it an output nobody consumes is part of the served dish. -->
+        <xs:attribute name="leftover" type="xs:string"/>
         <!-- Marks a result that is served. Default: an output nobody consumes. -->
         <xs:attribute name="final" type="xs:boolean"/>
     </xs:complexType>
