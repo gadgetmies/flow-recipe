@@ -648,7 +648,8 @@ check('CHUNKS', (x, out) => {
     const parts = list.filter((it) => it.units).sort((a, b) => a.units.from - b.units.from)
     if (parts.length < 2 || new Set(parts.map((p) => p.participantId)).size < 2) continue
     const t = x.graph.tasks[taskId]
-    for (let i = 1; i < parts.length; i++) if (x.S(parts[i]) < x.S(parts[i - 1]) - 1000) out(`order: ${taskId} units ${parts[i].units.from}–${parts[i].units.to} (${parts[i].who} ${clock(x.S(parts[i]))}) start before units ${parts[i - 1].units.from}–${parts[i - 1].units.to} (${parts[i - 1].who} ${clock(x.S(parts[i - 1]))})`, { task: taskId, kind: 'order' })
+    // (two cooks who start within a minute of each other work side by side: no order to speak of)
+    for (let i = 1; i < parts.length; i++) if (x.S(parts[i]) < x.S(parts[i - 1]) - 60000) out(`order: ${taskId} units ${parts[i].units.from}–${parts[i].units.to} (${parts[i].who} ${clock(x.S(parts[i]))}) start before units ${parts[i - 1].units.from}–${parts[i - 1].units.to} (${parts[i - 1].who} ${clock(x.S(parts[i - 1]))})`, { task: taskId, kind: 'order' })
     const bare = parts.filter((p) => !(p.tools || []).length)
     if ((t?.tools || []).length && bare.length && bare.length < parts.length) out(`tools: ${taskId} is split between ${[...new Set(parts.map((p) => p.who))].join(' and ')}; ${bare.map((p) => p.who).join(', ')}'s part lists no tools, the other lists {${parts.find((p) => (p.tools || []).length).tools.map((k) => k.instanceId).join(', ')}}`, { task: taskId, kind: 'tools' })
   }

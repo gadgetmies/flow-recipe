@@ -81,6 +81,17 @@ test('buns + negroni, simulated: after the meal the plan still says when each di
   }
 })
 
+// N10: the cooks who share a divided step all work from the container the food is in, and a step is divided among
+// no more cooks than there are sets of the tools each of them holds
+test('tomato soup + sandwich, 3 cooks: every part of a divided step lists the pot the soup is in', () => {
+  const built = buildSession({ dishes: [['tomato-soup', '18:00'], ['sandwich', '18:10']], cooks: 3, seed: 3, mise: true })
+  const { draft } = planAndSimulate(built)
+  assert.deepEqual(audit({ ...built, plan: draft, phase: 'draft' }).filter((v) => v.check === 'CHUNKS').map((v) => v.detail), [])
+  const parts = draft.lanes.flatMap((l) => l.items).filter((it) => it.taskId === 'tomato-soup:portion-soup')
+  assert.ok(parts.length > 1, 'ladling the soup is divided between cooks in this plan')
+  assert.deepEqual([...new Set(parts.map((it) => it.tools.map((t) => t.instanceId).sort().join()))].length, 1, 'all parts list the same tools')
+})
+
 // N8: "waiting for a free kitchen scale" was the reason a step once had, shown for a gap in which the cook stood by
 // the microwave; a wait is named after what holds the step back when it is given out, and ends there
 test('buns + negroni, 1 cook: nobody is told to wait for a tool that is free', () => {

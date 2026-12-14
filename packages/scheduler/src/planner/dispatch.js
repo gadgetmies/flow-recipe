@@ -488,6 +488,12 @@ export function dispatch(graph, session, windows, opts = {}) {
     for (const need of task.tools || []) {
       const soil = soilOf(need, task)
       const reserved = need.mode === 'reserved'
+      // 0. a step divided between cooks: the food's container that an earlier part took is the one they all work at
+      const ours = r.boundTools.filter((b) => b.type === need.type && (b.reserved || b.returned))
+      if (ours.length) {
+        for (const b of ours) if (!bindings.some((x) => x.instance === b.instance)) bindings.push({ instance: b.instance, type: need.type, mode: need.mode || 'active', soil, reserved: true, inherited: true, again: true })
+        continue
+      }
       // 1. every instance that physically holds one of our inputs (reserved containers, carriers) comes with the input
       let holding = tools.all(need.type).filter((i) => i.binding && keys.has(i.binding) && !bindings.some((b) => b.instance === i))
       if (holding.length) {
@@ -575,6 +581,21 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
     }
     return { ok: true, bindings }
+  }
+
+  /**
+   * How many cooks can work on a task at once as far as its tools go: the food's containers and carriers are shared
+   * (`bindings` that stay with the result), every other tool is in one cook's hands, so each cook needs a set.
+   */
+  function toolSets(task, bindings, t) {
+    let sets = Infinity
+    for (const need of task.tools || []) {
+      const shared = bindings.some((b) => b.type === need.type && (b.reserved || b.inherited || carrierTypes.has(b.type)))
+      if (shared) continue
+      const free = tools.all(need.type).filter((i) => i.binding === null && i.busyUntil <= t + 1e-9 && (i.state === 'clean' || compatibleDirty(i, task))).length
+      sets = Math.min(sets, Math.floor(free / Math.max(1, need.qty || 1)))
+    }
+    return sets
   }
 
   function applianceNeed(task) {
@@ -825,7 +846,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       // a tool this task returns (empties) is no longer bound to the input it held
       if (!binding) inst.binding = null
       inst.lastUse = { dishId: task.dishId, recipeTaskId: task.recipeTaskId, unitStream: task.unitStream || null, station: task.context?.station || null, feeds: (succ.get(r.id) || []).filter((e) => e.kind !== 'maxlag').map((e) => e.to) }
-      r.boundTools.push({ instance: inst, soil: b.soil, binding, reserved: !!binding, type: b.type, returned: returns.has(b.type) })
+      if (!b.again) r.boundTools.push({ instance: inst, soil: b.soil, binding, reserved: !!binding, type: b.type, returned: returns.has(b.type) })
       toolRefs.push({ type: b.type, instanceId: inst.id })
     }
     // tools bound to our inputs that we do not list: carriers travel with the food; other reserved tools are freed now
@@ -1207,7 +1228,8 @@ export function dispatch(graph, session, windows, opts = {}) {
       // chunking of divisible per-unit work: a chunk is placed in one go, so only people with no appointment in the
       // way take one (someone with an appointment ahead may still do the whole task, split around it, below)
       // as many people as there are free places at the task's station (two counter places: two cooks roll at once)
-      const chunkCands = cands.filter((c) => !c.block).slice(0, Math.max(1, freeStationPlaces(task, t, r)))
+      // ... and as there are sets of the tools each of them works with (one pastry brush: one cook brushes)
+      const chunkCands = cands.filter((c) => !c.block).slice(0, Math.max(1, Math.min(freeStationPlaces(task, t, r), toolSets(task, bind.bindings, t))))
       const canChunk = task.divisible === 'units' && task.units > 1 && chunkCands.length > 1 && (task.perUnit || 0) > 0
       const planned = canChunk && Array.isArray(chunkPlan[r.id]) && chunkPlan[r.id].length ? chunkPlan[r.id] : null
       let chunks = null // [{ from, to, cand }]
@@ -1245,9 +1267,11 @@ export function dispatch(graph, session, windows, opts = {}) {
           const per = Math.floor(task.units / k)
           let from = 1
           chunks = []
+          // whoever is at it first takes the first units: the next step is waiting for those
+          const first = chunkCands.slice(0, k).sort((a, b) => a.setup - b.setup)
           for (let i = 0; i < k; i++) {
             const n = i === k - 1 ? task.units - per * (k - 1) : per
-            chunks.push({ from, to: from + n - 1, cand: chunkCands[i] })
+            chunks.push({ from, to: from + n - 1, cand: first[i] })
             from += n
           }
         }
