@@ -361,7 +361,8 @@ export function dispatch(graph, session, windows, opts = {}) {
     for (const x of rt.values()) {
       if (x === r || x.status !== 'pending' || !x.task.batch || x.isCleaning || x.fixedStart !== null) continue
       const task = x.task
-      if (task.kind === 'sink' || (task.passive || 0) > 0 || applianceNeed(task) || holdingNeed(task) || stationNeed(task) || task.access) continue
+      if (task.kind === 'sink' || (task.passive || 0) > 0 || applianceNeed(task) || holdingNeed(task) || task.access) continue
+      if (freeStationPlaces(task, t, x) < 1) continue
       if (task.requires && task.requires.length && p.caps && !task.requires.every((c) => p.caps.has(c))) continue
       const at = predsSatisfiedAt(x)
       if (at === null || at > t + 1e-9) continue
@@ -577,10 +578,54 @@ export function dispatch(graph, session, windows, opts = {}) {
     if (st === 'fridge' && stations.has('fridge') && (task.passive || 0) > 0) return 'fridge'
     return null
   }
+  /**
+   * The work place a task occupies while its hands-on part runs (spec §3.4): one cook per place, as many places as the
+   * kitchen has of the station (inventory.stations: two counter places, one sink, one bar, one hob).
+   * Trips that fetch, bring or put back things (gathering, getting tools out, putting back) only drop things off at a
+   * station and occupy none. A station the kitchen does not list is not limited.
+   */
   function stationNeed(task) {
     const st = task.context?.station
-    if (st === 'sink' && stations.has('sink')) return 'sink'
-    return null
+    if (!st || !stations.has(st) || stations.isHolding(st)) return null
+    if (isGatheringTask(task) || isSettingUpTask(task) || task.putBack) return null
+    return st
+  }
+  /**
+   * How many places of a task's station are free from t for its hands-on part (Infinity when it needs none): free now,
+   * less the steps pinned to a timer (take-outs) that will stand there before it would be done. Those cannot move.
+   */
+  function freeStationPlaces(task, t, self = null) {
+    const sn = stationNeed(task)
+    if (!sn) return Infinity
+    const until = t + (task.active || 0) + (policy.switchMatrix?.otherStation ?? 30)
+    let pinned = 0
+    for (const x of rt.values()) {
+      if (x === self || x.status !== 'pending' || x.fixedStart === null || x.fixedStart === undefined) continue
+      if (x.fixedStart < until && x.fixedStart + (x.task.active || 0) > t && stationNeed(x.task) === sn) pinned++
+    }
+    // (not the timer of a step this one follows: "the dough has risen" is the cue to start splitting it, not a cook
+    // standing in the way)
+    const own = new Set((pred.get(self?.id) || []).map((e) => `${e.from}@done`))
+    for (const b of pinnedDone(sn)) if (b.start < until && b.end > t && !own.has(b.uuid)) pinned++
+    return stations.freeCount(sn, t) - pinned
+  }
+  /** Timer acknowledgements ("the soak is done; take care of it") booked at a station, from the holders' lanes. */
+  function pinnedDone(sn) {
+    const out = []
+    for (const p of participants) for (const b of p.blocked) {
+      if (!String(b.uuid).endsWith('@done')) continue
+      const task = graph.tasks[String(b.uuid).slice(0, -5)]
+      if (task && stationNeed(task) === sn) out.push(b)
+    }
+    return out
+  }
+  /** When to look again at a task held back by its station: a place frees, or a pinned step there is over. */
+  function stationRetryAt(task, t) {
+    const sn = stationNeed(task)
+    let at = stations.nextFreeTime(sn, t)
+    for (const x of rt.values()) if (x.status === 'pending' && x.fixedStart !== null && x.fixedStart !== undefined && stationNeed(x.task) === sn && x.fixedStart + (x.task.active || 0) > t) at = Math.min(at, x.fixedStart + (x.task.active || 0))
+    for (const b of pinnedDone(sn)) if (b.end > t) at = Math.min(at, b.end)
+    return at
   }
 
   function laneBlockOverlap(p, s, e, { soft = false } = {}) {
@@ -996,7 +1041,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       const hn = holdingNeed(task)
       if (hn && !stations.freeSlot(hn, t)) { r.waitedFor = { type: hn, resource: 'holding', since: r.readySince }; r.blockedOn = hn; waitingTimes.push(stations.nextFreeTime(hn, t)); continue }
       const sn = stationNeed(task)
-      if (sn && !stations.freeSlot(sn, t)) { r.waitedFor = { type: sn, resource: 'station', since: r.readySince }; r.blockedOn = sn; waitingTimes.push(stations.nextFreeTime(sn, t)); continue }
+      if (sn && freeStationPlaces(task, t, r) < 1) { r.waitedFor = { type: sn, resource: 'station', since: r.readySince }; r.blockedOn = sn; waitingTimes.push(stationRetryAt(task, t)); continue }
       const pc = task.access ? placeConflict(task, t) : null
       if (pc) { r.waitedFor = { type: pc.place, resource: 'storage', since: r.readySince }; r.blockedOn = pc.place; waitingTimes.push(pc.retry); continue }
       const bind = requiredToolBindings(r, t)
@@ -1041,7 +1086,8 @@ export function dispatch(graph, session, windows, opts = {}) {
 
       // chunking of divisible per-unit work: a chunk is placed in one go, so only people with no appointment in the
       // way take one (someone with an appointment ahead may still do the whole task, split around it, below)
-      const chunkCands = cands.filter((c) => !c.block)
+      // as many people as there are free places at the task's station (two counter places: two cooks roll at once)
+      const chunkCands = cands.filter((c) => !c.block).slice(0, Math.max(1, freeStationPlaces(task, t, r)))
       const canChunk = task.divisible === 'units' && task.units > 1 && chunkCands.length > 1 && (task.perUnit || 0) > 0
       const planned = canChunk && Array.isArray(chunkPlan[r.id]) && chunkPlan[r.id].length ? chunkPlan[r.id] : null
       let chunks = null // [{ from, to, cand }]
@@ -1171,6 +1217,7 @@ export function dispatch(graph, session, windows, opts = {}) {
         const m = policy.switchMatrix
         const cleanDur = cleanSeconds[inst.state === 'wash' ? 'wash' : 'rinse'] / p.speed + m.any + (m.otherStation ?? 30) + m.afterCleaning
         if (laneBlockOverlap(p, t, t + cleanDur)) continue
+        if (stations.has('sink') && !stations.freeSlot('sink', t)) continue
         const cr = makeCleaningTask(inst, null, t)
         cr.window.LS = t + 3600 * 4
         place(cr, p, t)

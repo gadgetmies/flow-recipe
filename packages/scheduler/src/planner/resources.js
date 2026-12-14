@@ -167,6 +167,14 @@ export class StationPool {
 
   has(type) { return this.stations.has(type) }
 
+  isHolding(type) { return !!this.stations.get(type)?.holding }
+
+  freeCount(type, t) {
+    const s = this.stations.get(type)
+    if (!s) return Number.POSITIVE_INFINITY
+    return s.slots.filter((x) => x.busyUntil <= t).length
+  }
+
   freeSlot(type, t) {
     const s = this.stations.get(type)
     if (!s) return { busyUntil: 0, virtual: true }
