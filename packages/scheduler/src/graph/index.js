@@ -37,3 +37,4 @@ export function graphToDot(graph) {
   return lines.join('\n')
 }
 export { applyIngredientHandling, ingredientStorage, DEFAULT_STORAGE_HOLD_SECONDS, MEASURING_OPERATIONS } from './mise.js'
+export { freshFinals, applyFreshChoice, withFreshChoice, freshVariants, fixFreshChoices } from './fresh.js'

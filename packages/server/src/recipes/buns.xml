@@ -34,6 +34,7 @@
             </properties>
         </ingredient>
         <ingredient id="cardamom">cardamom<properties>
+                <property name="storage" value="spice-rack"/>
                 <property name="type" value="ground"/>
             </properties>
         </ingredient>

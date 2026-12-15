@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Gougeres (French cheese puffs), the amuse-bouche of the five-course menu (docs/five-course-menu.md).
+  Source: https://www.kingarthurbaking.com/recipes/gougeres-recipe (King Arthur Baking; about 30 puffs on two sheets),
+  on its linked choux paste (https://www.kingarthurbaking.com/recipes/pate-a-choux-recipe; that page was not fetched:
+  the paste amounts are the standard 1 cup water : 113 g butter : 150 g flour : 4 eggs). Instruction text is our own.
+  Modelling:
+  - the source starts the bake hot (220 C, 15 min) and finishes lower (175 C, 20-25 min). The oven operation has one
+    temperature, so this is one bake of 28 minutes at 200 C;
+  - the unit stream is called "bun" because the kitchen's baking sheet states its capacity in buns (16): 32 puffs on
+    two sheets. A sheet capacity in the recipe is ignored when the inventory has one.
+-->
+<recipe xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="recipe.xsd"
+        version="2" id="gougeres">
+    <title>Gougères</title>
+    <serving temperature="hot" hold="10" hold-unit="minutes"/>
+    <ingredients>
+        <ingredient id="butter">unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="salt">salt</ingredient>
+        <ingredient id="flour">plain flour</ingredient>
+        <ingredient id="egg">egg<properties><property name="storage" value="fridge"/></properties></ingredient>
+        <ingredient id="gruyere">Gruyère<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="90" unit="minutes"/></property></properties></ingredient>
+    </ingredients>
+    <tools>
+        <tool id="saucepan">saucepan<properties><property name="capacity"><numeric-value number="2" unit="l"/></property></properties></tool>
+        <tool id="bowl">bowl<properties><property name="capacity"><numeric-value number="4" unit="l"/></property></properties></tool>
+        <tool id="spatula">spatula</tool>
+        <tool id="spoon">spoon</tool>
+        <tool id="grater">grater</tool>
+        <tool id="plate">plate</tool>
+        <tool id="parchment-paper">parchment paper</tool>
+        <tool id="baking-sheet">baking sheet<properties><property name="capacity"><numeric-value number="16" unit="bun"/></property></properties></tool>
+        <tool id="serving-plate">serving plate</tool>
+    </tools>
+    <tasks>
+        <task operation="measure" id="measure-butter">
+            <options><option name="amount"><numeric-value number="113" unit="g"/></option></options>
+            <inputs><input ref="butter"/></inputs>
+            <outputs><output id="butter-for-choux">butter</output></outputs>
+        </task>
+        <task operation="measure" id="measure-flour">
+            <options><option name="amount"><numeric-value number="150" unit="g"/></option></options>
+            <inputs><input ref="flour"/></inputs>
+            <outputs><output id="flour-for-choux">flour</output></outputs>
+        </task>
+        <task operation="measure" id="measure-eggs">
+            <options><option name="amount"><numeric-value number="4" unit="pieces"/></option></options>
+            <inputs><input ref="egg"/></inputs>
+            <outputs><output id="eggs-for-choux">eggs</output></outputs>
+        </task>
+        <task operation="grate" id="grate-gruyere">
+            <outputs><output id="grated-gruyere" amount="8">grated Gruyère</output></outputs>
+            <instructions>Grate 115 g of the <input ref="gruyere"/> on a <tool ref="grater" soil="wash"/> onto a <tool ref="plate" reserved="true" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="line" id="line-sheets">
+            <inputs><input ref="parchment-paper"/></inputs>
+            <tools><tool ref="baking-sheet" reserved="true"/></tools>
+            <outputs><output id="lined-sheet" amount="2" unit="sheet">lined baking sheet</output></outputs>
+            <instructions>Line two of the <tool ref="baking-sheet" reserved="true"/> with <input ref="parchment-paper"/>.</instructions>
+        </task>
+        <task operation="incorporate" id="fill-saucepan">
+            <outputs><output id="butter-and-water">water, butter and salt</output></outputs>
+            <instructions>
+                Pour 225 ml of water into a <tool ref="saucepan" reserved="true"/> and add the
+                <input ref="butter-for-choux"/> and half a teaspoon of <input ref="salt"/>.
+            </instructions>
+        </task>
+        <task operation="heat" id="boil-butter-water" requires="hot-pan">
+            <options><option name="temperature"><numeric-value number="100" unit="celsius"/></option></options>
+            <inputs><input ref="butter-and-water"/></inputs>
+            <tools><tool ref="saucepan" reserved="true"/></tools>
+            <outputs><output id="boiling-butter-water" hold="2" hold-unit="minutes">boiling butter and water</output></outputs>
+            <instructions>Bring the <input ref="butter-and-water"/> to a rolling boil over medium heat, so the butter is melted when it boils.</instructions>
+        </task>
+        <task operation="incorporate" id="add-flour">
+            <inputs><input ref="boiling-butter-water"/><input ref="flour-for-choux"/></inputs>
+            <tools><tool ref="saucepan" reserved="true"/><tool ref="spatula" reserved="true" soil="wash"/></tools>
+            <outputs><output id="rough-paste" hold="1" hold-unit="minutes">flour paste</output></outputs>
+            <instructions>
+                Take the <input ref="boiling-butter-water"/> off the heat, tip in the <input ref="flour-for-choux"/>
+                all at once and stir hard with a <tool ref="spatula" reserved="true" soil="wash"/> until no dry flour is left.
+            </instructions>
+        </task>
+        <task operation="cook-stirring" id="dry-paste" requires="hot-pan">
+            <inputs><input ref="rough-paste"/></inputs>
+            <tools><tool ref="saucepan" reserved="true"/><tool ref="spatula" reserved="true" soil="wash"/></tools>
+            <outputs><output id="panade" hold="5" hold-unit="minutes">cooked paste</output></outputs>
+            <instructions>
+                Stir the <input ref="rough-paste"/> over medium heat with the <tool ref="spatula" reserved="true" soil="wash"/>
+                until it comes together in a smooth ball and leaves a film on the bottom of the pan.
+            </instructions>
+        </task>
+        <task operation="transfer" id="paste-to-bowl">
+            <outputs>
+                <output id="paste-in-bowl">paste in the bowl</output>
+                <tool ref="saucepan"/>
+            </outputs>
+            <instructions>Scrape the <input ref="panade"/> into a <tool ref="bowl" reserved="true"/>.</instructions>
+        </task>
+        <task operation="rest" id="cool-paste">
+            <options><option name="duration"><numeric-value number="5" unit="minutes"/></option></options>
+            <inputs><input ref="paste-in-bowl"/></inputs>
+            <tools><tool ref="bowl" reserved="true"/></tools>
+            <outputs><output id="cooled-paste" hold="20" hold-unit="minutes">cooled paste</output></outputs>
+            <instructions>Leave the <input ref="paste-in-bowl"/> for <option name="duration"/> so it will not cook the eggs.</instructions>
+        </task>
+        <task operation="beat-in" id="beat-in-eggs">
+            <inputs><input ref="cooled-paste"/><input ref="eggs-for-choux"/></inputs>
+            <tools><tool ref="bowl" reserved="true"/><tool ref="spatula" reserved="true" soil="wash"/></tools>
+            <outputs><output id="choux-paste">choux paste</output></outputs>
+            <instructions>
+                Beat the <input ref="eggs-for-choux"/> into the <input ref="cooled-paste"/> one at a time with a
+                <tool ref="spatula" reserved="true" soil="wash"/>, each until fully absorbed, until the paste is smooth and glossy.
+            </instructions>
+        </task>
+        <task operation="fold" id="fold-in-cheese">
+            <inputs><input ref="choux-paste"/><input ref="grated-gruyere" amount="7"/></inputs>
+            <tools><tool ref="bowl" reserved="true"/><tool ref="spatula" reserved="true" soil="wash"/><tool ref="plate" reserved="true" soil="rinse"/></tools>
+            <outputs><output id="cheese-choux" hold="30" hold-unit="minutes">cheese choux paste</output></outputs>
+            <instructions>
+                Stir all but a small handful of the <input ref="grated-gruyere"/> into the
+                <input ref="choux-paste"/> with the <tool ref="spatula" reserved="true" soil="wash"/>.
+            </instructions>
+        </task>
+        <task operation="split" id="portion-choux">
+            <options><option name="parts"><numeric-value number="32"/></option></options>
+            <inputs><input ref="cheese-choux"/></inputs>
+            <tools><tool ref="bowl" reserved="true"/></tools>
+            <outputs>
+                <output id="choux-mound" amount="32" unit="bun">heaped tablespoon of choux paste</output>
+                <tool ref="spatula"/>
+            </outputs>
+            <instructions>Plan on 32 heaped tablespoons from the <input ref="cheese-choux"/>, sixteen to a sheet.</instructions>
+        </task>
+        <task operation="pipe" id="shape-gougeres">
+            <inputs><input ref="choux-mound"/><input ref="lined-sheet"/></inputs>
+            <tools><tool ref="baking-sheet" reserved="true"/><tool ref="spoon" qty="2" soil="wash"/></tools>
+            <outputs>
+                <output id="shaped-gougere" amount="32" unit="bun">mound of choux</output>
+                <tool ref="bowl"/>
+            </outputs>
+            <instructions>
+                Drop each <input ref="choux-mound"/> onto a <input ref="lined-sheet"/> with two
+                <tool ref="spoon" qty="2" soil="wash"/>, about 5 cm apart.
+            </instructions>
+        </task>
+        <task operation="sprinkle" id="top-with-cheese">
+            <inputs><input ref="shaped-gougere"/><input ref="grated-gruyere" amount="1"/></inputs>
+            <outputs>
+                <output id="topped-gougere" amount="32" unit="bun" hold="20" hold-unit="minutes">oven-ready gougère</output>
+                <tool ref="plate"/>
+            </outputs>
+            <instructions>Put a pinch of the remaining <input ref="grated-gruyere"/> on each <input ref="shaped-gougere"/>.</instructions>
+        </task>
+        <task operation="bake-in-oven" id="bake-gougeres" requires="oven">
+            <options><option name="temperature"><numeric-value number="200" unit="celsius"/></option><option name="duration"><numeric-value number="28" unit="minutes"/></option></options>
+            <tools><tool ref="baking-sheet" reserved="true" soil="none"/></tools>
+            <inputs><input ref="topped-gougere"/></inputs>
+            <outputs><output id="baked-gougere" amount="32" unit="bun" hold="5" hold-unit="minutes">baked gougère</output></outputs>
+            <instructions>
+                Bake the <input ref="topped-gougere"/> at <option name="temperature"/> for <option name="duration"/>
+                without opening the door, until puffed and deep golden.
+            </instructions>
+        </task>
+        <task operation="transfer" id="pile-on-plates">
+            <outputs>
+                <output id="gougeres-on-plate" amount="32" unit="bun" hold="10" hold-unit="minutes" final="true">warm gougères</output>
+                <tool ref="baking-sheet"/>
+            </outputs>
+            <instructions>Pile the <input ref="baked-gougere"/> onto a <tool ref="serving-plate" reserved="true" soil="none"/> to pass around warm.</instructions>
+        </task>
+    </tasks>
+</recipe>

@@ -29,11 +29,12 @@ function fallback(task, recipe, catalogue, tasks) {
  * @param {object} recipe RecipeModel
  * @param {object} catalogue Catalogue
  * @param {Array} [tasks] the expanded task list used to resolve output names (defaults to recipe.tasks)
+ * @param {object} [opts] { prefs: { units }, measuring } passed to the templates (catalogue/instructions.js)
  */
-export function renderInstructions(task, recipe, catalogue, tasks = recipe?.tasks ?? []) {
+export function renderInstructions(task, recipe, catalogue, tasks = recipe?.tasks ?? [], opts = {}) {
   if (external) {
     try {
-      const text = external(task, { ...recipe, tasks }, catalogue)
+      const text = external(task, { ...recipe, tasks }, catalogue, opts)
       if (typeof text === 'string' && text.trim()) return text
     } catch {
       // fall through to the local renderer

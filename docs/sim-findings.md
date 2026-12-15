@@ -1,0 +1,460 @@
+# Simulation issue hunt
+
+Plans and simulated runs of `packages/scheduler`, read step by step as a cook and checked mechanically.
+No scheduler code or recipe was changed. Branch `claude/sim-issue-hunt`, from `claude/five-course-recipes` (`21b6db1`).
+
+- Audit script: [`packages/scheduler/scripts/plan-audit.mjs`](../packages/scheduler/scripts/plan-audit.mjs)
+  (checks in `plan-audit-checks.mjs`, sweep in `plan-audit-sweep.mjs`).
+- Tests: `packages/scheduler/test/audit.test.js` (86 pass, 68 `todo`, one per open check and session).
+- Sessions × all checks: [`sim-findings-sessions.tsv`](sim-findings-sessions.tsv).
+
+## Outcome
+
+The drafts are on time and most simulated runs end on time, but the plans are not ones a cook could follow.
+The largest problems are about where things are, not about minutes.
+
+| What was run | |
+|---|---|
+| Planned sessions | 282 (15 recipes alone, 3 pairs, the five-course menu, the menu less one course) |
+| Simulated runs | 618 (564 default noise, 54 with noise 0.4 and late starts 0.25) |
+| Runs that never finish | 7 |
+| Runs with `INVARIANT` or `DEADLOCK` at some point | 362 of 618 |
+| Runs where a step names another tool than the one the food is in | 323 of 618 |
+| Drafts where a container is washed or reused with food in it | 173 of 291 |
+| Drafts with a hot dish older than its hold at the serve | 175 of 291 |
+
+(291 audit runs: 9 drafts were planned a second time for the high-noise sweep.)
+
+Top five:
+
+1. **A re-plan forgets which bowl, sheet or cup holds what.** After the first re-plan the steps list other instances:
+   sheet 2 goes in "on `baking-sheet#1`", all 64 buns go to one rack, butter is weighed into the cup of sugar.
+2. **A container is freed as soon as one step that does not name it has used its contents.** The plate under the
+   sandwich, the bowl with the last quarter of the vinaigrette, the cup of pancetta and the tray of browned chicken
+   are washed or reused while full.
+3. **"On time" means the last touch is near the serve, not the cooking.** Five courses, 2 cooks: scallops seared at
+   18:14, garnished at 18:43, served at 18:45, 3 min hold, no diagnostic.
+4. **Simulated runs break the plan's own rules in 59 % of runs and 7 never finish**, also with 2 and 4 cooks.
+5. **A timer ends and nobody is planned to come in time.** The third pan of chicken (critical, 60 s) waits 3.6 min,
+   the braise 7.6 min; nothing is reported.
+
+## Ranked findings
+
+Sev: High = wrong food or a stuck session; Med = a cook has to improvise; Low = reads wrong.
+Kind: S scheduler, C catalogue (operations, inventory, text templates), R recipe.
+"Drafts" are out of 291 (150 with mise en place), "runs" out of 618.
+
+| # | Sev | Check id | Finding | How often | Kind | New? |
+|---|---|---|---|---|---|---|
+| N1 | High | `CONTAINER` (sim), `TOOL_DOUBLE` | Re-plans lose the tool instances | 323 runs; scale or bowl double-booked in 205 | S | New |
+| N2 | High | `CONTAINER` (draft) | Full containers washed or reused | 173 drafts | S, R | L1 extended |
+| N3 | High | `AGE_AT_SERVE`, `HOLD_EXCEEDED`, `READY_EARLY` | Food cooked long before the serve; hold exceeded silently | 175 / 85 / 36 drafts | S | Known (7, menu 4); new cases |
+| N4 | High | `SIM_DIAG`, `ORDER`, `SIM_STUCK`, `SIM_INVERSION`, `LANE_OVERLAP` | Runs break invariants, run out of order, hang | 362 / 137 / 7 runs | S | Known (1, 2); new numbers and kinds |
+| N5 | High | `TIMER`, `DIAG_BROKEN` | Timer ends, nobody in time; appointment on a busy cook | hob timers: 19 drafts, 169 runs; `INVARIANT` in 16 drafts | S | New (late); menu 1 (overlap) |
+| N6 | Med | `PUT_BACK_USED`, `TEXT_ODD` | "Put back" what is used up | 95 of 150 mise drafts | S, C | New |
+| N7 | Med | `NO_CONTAINER` | Measured or cooked amounts with no container, or a wrong one | 158 drafts | S, R | L5, menu 7; still there |
+| N8 | Med | `BLOCKED_FREE` | A cook waits for a tool that is free | 99 drafts | S | New |
+| N9 | Med | `TRIPS`, `TRIPS_REPEAT`, `PUT_BACK_LATE`, `COLD_OUT_LONG` | Fridge trips repeat; cold food out too long | 63 / 21 / 51 / 42 of 150 | S | L7 relative; new |
+| N10 | Med | `CHUNKS` | A step shared by two cooks: one tool, wrong order | 34 / 22 drafts | S | New |
+| N11 | Med | `OVEN`, `NO_SWITCH_OFF` | Door opened mid-bake, two cooks at the door, oven hot and empty | 51 / 37 / 45 drafts | S, R | L2, 12 partly; new |
+| N12 | Med | `DIAG_FALSE_ALARM`, `SIM_DIAG` | Diagnostics contradict the plan | 59 drafts, 401 runs | S | Known (9), menu 5; new numbers |
+| N13 | Med | `TEXT_MULTI`, `TEXT_ODD`, `TEXT_UNTIL`, `TEXT_TITLE` | Instruction text | 267 drafts | C, R | L10, L11 partly |
+| N14 | Low | `TOOL_COUNT`, `FETCH_MISMATCH`, `TOOL_NOT_LISTED`, `NO_PUT_AWAY` | Tool counts; fetched and not used; never put away | 128 / 98 / 207 / 150 drafts | S, R | L4, L6 known |
+| N15 | Low | `STATION_TEXT`, `HOB`, `DURATION` | Place or length does not fit the text | 157 / 89 / 147 drafts | R, C | New |
+| N16 | Med | `LONG_WAIT`, `DIAG_OTHER` | Prepared long ahead; bowls run out | 136 drafts; cook blocked in 140 | S, R | L3 known; new consequence |
+| N17 | Info | `SIM_LATE` | Lateness per seed | 83 runs over 5 min | S | Known |
+| N18 | Low | `PING_PONG`, `IDLE_WAIT` | Walking back and forth; idle while hot food waits | 63 / 29 drafts | S | L8 known |
+
+Numbers in the "New?" column refer to `docs/scheduler-review.md` (L1–L11, 1–20) and to "Scheduler problems" in
+`docs/five-course-menu.md` (menu 1–9).
+
+## Details
+
+Commands run from `packages/scheduler`. `--print` adds the full listing; `--only <ids>` filters.
+
+### N1. A re-plan forgets the tool instances
+
+`node scripts/plan-audit.mjs --recipes buns,negroni --sim --print --only CONTAINER,TOOL_DOUBLE`
+
+Buns + negroni, 2 cooks, simulated seed 1 (9 re-plans). Final plan:
+
+| Time | Step | Lists |
+|---|---|---|
+| 17:25:28 | sheet 1 into the oven | `baking-sheet#1` |
+| 17:25:43 | sheet 2 into the oven | `baking-sheet#1` |
+| 17:40:53 | sheet 1 out | `baking-sheet#2` |
+| 17:57:08, 17:57:43 | sheets 3 and 4 out | `baking-sheet#1`, `baking-sheet#1` |
+| 17:43:38, 17:58:53 | racks "1 of 2", "2 of 2" | `cooling-rack#1` both: 64 buns on a rack for 32 |
+| 16:37:38 | weigh butter "into a cup" | `cup#1`, which holds the sugar and cardamom until 16:40 |
+| 17:30:23 | weigh vermouth "into the cup with the rum and Campari" | `cup#1`; the rum is in `cup#2` |
+
+- The draft of the same session has none of this. It appears after the first re-plan.
+- Five-course menu: 54 of 54 runs. Examples: the chopped chocolate is in `bowl#2`, the melt step takes `bowl#1`;
+  wine in `bowl#3`, stock "into the bowl with the wine" in `bowl#1`.
+- Consequences seen: one tool in two steps at once, mostly the kitchen scale (205 runs); 3 sheets in an oven with 2
+  shelves (25 runs); `DEADLOCK` "no free jug" in layer cake (7 of 12 two-cook runs).
+- Where (by reading): `dispatch.js:146-200` restores the cook, the times and the appliance slot of done and running
+  steps, not their tools. `tools.acquire` is only called from `place()` (`dispatch.js:768-801`), so every re-plan
+  starts with all tools clean and free. `replan.js:242` drops the tools of done items before the invariant check, so
+  `checkPlan` cannot see it.
+- Fix: carry instance bindings of done and running steps into the dispatch (who holds what, what is dirty), and keep
+  the instance of a step whose predecessor is done.
+
+### N2. Full containers are washed or reused
+
+`node scripts/plan-audit.mjs --recipes tomato-soup,sandwich --only CONTAINER`
+`node scripts/plan-audit.mjs --menu five --cooks 3 --only CONTAINER`
+
+| Session (draft, seed 1) | What happens |
+|---|---|
+| soup + sandwich, 2 cooks | Sandwich base on `plate#2` at 17:23; plate washed 17:27; sandwich served 18:10 |
+| five courses, 3 cooks | `bowl#1` holds the vinaigrette; three quarters used 16:56; bowl washed 16:57, choux paste in it 17:00; "the rest of the vinaigrette" is spooned at 18:01 |
+| five courses, 3 cooks | Crisp pancetta lifted into `cup#1` 17:06; cup washed 17:59; butter weighed into it 18:10; pancetta needed 19:04 |
+| five courses, 3 cooks | Browned chicken on `tray#1`; tray washed 17:56; chicken "with the juices from the tray" needed 17:59 |
+| five courses, 3 cooks | Chicken lifted onto `tray#3` 18:40; the skinning step lists `tray#1` |
+| five courses, 3 cooks | Butter and flour weighed into `cup#1`, mashed with a fork (no container named); cup washed 18:25; paste used 18:42 |
+| five courses, 3 cooks | Egg whites separated "over a cup": `cup#2`, which holds the 150 g sugar |
+
+- L1 (the dish's last container) is fixed: the rocks glass, the soup bowl and the racks are kept in drafts.
+  This is the same rule one step earlier.
+- Where: `dispatch.js:776-805` and `finish()` (`866-889`). A reserved tool stays with a result until "a consumer
+  takes it"; a consumer that does not list the tool frees it. A result with two consumers (the vinaigrette) is freed by
+  the first.
+- Recipe side: `docs/five-course-menu.md` decisions 5 and 6 work around it by naming the plate or casserole on every
+  step. The sandwich, the pancetta cup and the beurre manié do not.
+- Fix: a container is occupied from the step that fills it until a step empties it (names another container, or
+  returns it) or the serve; with several consumers, until the last.
+
+### N3. Cooked long before the serve
+
+`node scripts/plan-audit.mjs --menu five --cooks 2 --only AGE_AT_SERVE,HOLD_EXCEEDED,READY_EARLY`
+
+| Session (draft) | Last heat | Served | Age | Hold |
+|---|---|---|---|---|
+| five courses, 2 cooks: scallops | 18:16:32 (pan 1) | 18:45 | 28 min | 3 min |
+| five courses, 3 cooks: scallops | 18:33:45 | 18:45 | 11 min | 3 min |
+| five courses, 3 cooks: fondants | 19:23:20 | 19:35 | 12 min | 3 min |
+| buns + negroni, 2 cooks: sheets 1–2 | 17:40:00 | 18:00 | 20 min | 10 min |
+| five courses, 2 cooks, no mise: gougères | done 17:33:51 | 18:00 | 26 min | 10 min |
+
+- 2 cooks, five courses: seared 18:14–18:19, plated 18:24, sauced 18:28, chives at 18:42:57. Only the garnish is
+  near the serve. `late 0, behind 0`, no diagnostic.
+- Per-edge holds exceeded with no diagnostic: 85 drafts. Example: first pan of scallops waits 4.6 min for its plates
+  (hold 3).
+- In simulated runs the scallops are finished 15–26 min early in 10 of 54 runs.
+- Known as finding 7 (freshness restarts at every hand-over) and menu problem 4. The 2-cook case is new.
+- Fix: measure from the last heat step to the serve; report every exceeded hold.
+
+### N4. Simulated runs break rules or hang
+
+`node scripts/plan-audit.mjs --recipes buns --sim-seeds 4 --only SIM_STUCK,SIM_INVERSION,SIM_DIAG`
+
+| | Runs |
+|---|---|
+| `INVARIANT` at some point | 362 of 618 (five-course menu: 54 of 54) |
+| A step starts before what it needs has ended | 137 |
+| Lane items overlap in actual times | 77 |
+| Never finishes | 7 |
+| `DEADLOCK`, `INCOMPLETE` | 7 (layer cake, 2 cooks) |
+
+Runs that never finish:
+
+| Session | Seed | Stops at |
+|---|---|---|
+| buns + negroni, 1 cook | 1 | rack 2 at 18:04:18 ahead of "sheet 4 out" at 18:04:43 |
+| buns, 2 cooks | 4 | split dough 17:00:03 ahead of "dough is done" 17:00:13 |
+| buns, 2 cooks, no mise | 1 | rack 2 ahead of "sheet 4 out" |
+| gougères, 1 cook | 3 | plates ahead of "sheet 2 out" |
+| buns + negroni, 4 cooks, high noise | 5 | 53 items open from 17:05 |
+| menu without leeks, 2 cooks | 1 | 28 items open from 18:41 |
+| menu without gougères, 4 cooks, no mise | 1 | 149 items open from 16:53 |
+
+- The first four are finding 1 of the review (a shifted take-out lands behind the step that needs it). It is not a
+  1-cook problem: buns alone with 2 cooks hangs.
+- Out of order, new: leeks go into the water at 16:10 and the water boils at 16:22 (five courses, 3 cooks, seed 1);
+  the chicken goes into the wine 15 min before the reduction ends (2 cooks, high noise, seed 1); a take-out starts
+  10–60 s before its timer ends (1 cook).
+- Most frequent `INVARIANT` messages: two items of one lane overlap (152 runs), one tool used twice (about 125).
+  The second follows from N1.
+- A fridge trip of 76 min: "take out of the fridge" runs 16:59:53–18:15:33 over six other steps (buns + negroni,
+  1 cook, high noise, seed 1). Not investigated.
+
+### N5. A timer ends and nobody comes in time
+
+`node scripts/plan-audit.mjs --menu five --cooks 3 --only TIMER,LANE_OVERLAP,DIAG_BROKEN`
+
+| Timer (five courses, 3 cooks, draft) | Ends | Allowed | Someone comes |
+|---|---|---|---|
+| third pan of chicken (critical) | 17:28:32 | 60 s | 17:32:05, as "soften onions" |
+| braise (timed) | 18:33:15 | 5 min | 18:40:50 |
+| melted chocolate cooling (timed) | 17:35:22 | 2 min | 17:43:25 |
+
+- No diagnostic. 80 drafts have a late timer; in 61 of them it is only a cooling or chilling rest (chocolate, cake in
+  its mould, ganache), where late is harmless. Hob timers are late in 19 drafts, all with coq au vin or the purée.
+- Simulated: 200 runs, 169 with a hob or oven timer. Most often the chicken pans (47), the onions (29), the mushrooms
+  (18), the wine reduction (16), the scallop reduction (13).
+- Full menu, 21 drafts: chicken pan 3 late in 6, braise 4, onions 4, potatoes 5. Menu less coq au vin: only the
+  chocolate. Menu less the fondants: none in 6 drafts.
+- Coq au vin alone, 1 cook, has `INVARIANT` in the draft (two "done" appointments overlap).
+- `INVARIANT` in drafts (menu problem 1): 7 of 18 full-menu drafts (2 cooks 5 of 6, 3 cooks 2 of 6, 4 cooks 0),
+  4 of 36 with a course removed (without leeks, scallops twice, purée), 0 of 6 without coq au vin.
+- Also: the follow-up of a timer is "Brown is done; take care of it." while the real instruction ("lift them back
+  onto the tray") is inside the browning text (N13).
+
+### N6. Put back what is used up
+
+`node scripts/plan-audit.mjs --menu five --cooks 3 --only PUT_BACK_USED,TEXT_ODD`
+
+- 16:17 "Put the leeks, unsalted butter, Dijon mustard and egg back in the fridge." The leeks are in the pot.
+- 17:27 "Put the lemon back in the fruit bowl." It was halved at 17:24 and is squeezed at 17:32.
+- 17:43 "Put the bone-in, skin-on chicken thighs … back in the fridge." All twelve are browned.
+- Negroni: "Put the orange back" after peeling; "Put the large ice cube back in the freezer" after the drink is
+  strained over it.
+- "Put the onion, garlic and tomato back in the counter."
+- Where: `mise.js:362-376` makes one put-back per trip for every name the trip took out. Nothing says whether an
+  ingredient is a packet or used whole.
+- The check lists ingredients used directly by a cutting, peeling, rinsing, filling or drying step. It cannot tell a
+  whole item from a packet, so read it as a list to review. Suggested fix: a `whole` property on the ingredient, or a
+  put-back only for measured ingredients.
+
+### N7. No container, or the wrong one
+
+`node scripts/plan-audit.mjs --menu five --cooks 3 --only NO_CONTAINER`
+
+- "Weigh 150 g plain flour into the spatula for the flour paste" (gougères; menu problem 7 fixed two other steps).
+- "Measure 2 dashes of orange bitters." 80 min before the drink, into nothing. "Count out 4 eggs." 51 min ahead.
+- "Weigh 200 g cold water into the plate". "Boil glogg" in `cup#1` on the hob; the boiled glogg then has no container
+  (the step returns the cup) and `cup#1` is weighed into again 2 min before the glogg is used.
+- Where: `measuring.js:65-68` takes the consumer's first reserved tool that is in the inventory. A spatula qualifies.
+- Fix: an inventory flag for "holds food"; a diagnostic when a result with a later consumer has no container.
+
+### N8. A cook waits for a free tool
+
+`node scripts/plan-audit.mjs --recipes buns,negroni --cooks 1 --seed 2 --print --only BLOCKED_FREE`
+
+- One cook: milk weighed into the large bowl at 16:11, into the microwave 16:13:24, then "Waiting for a free
+  kitchen-scale" 16:13:54–16:16:14. Nobody else exists. 99 drafts.
+- Five courses, 2 cooks: "Waiting for a free knife" for 70 s while neither knife is in any step.
+- Cause not confirmed. It looks as if the scale stays bound to the bowl that stood on it until that bowl's next step
+  ends.
+
+### N9. Fridge trips
+
+`node scripts/plan-audit.mjs --menu five --cooks 3 --only TRIPS,TRIPS_REPEAT,PUT_BACK_LATE,COLD_OUT_LONG`
+
+- Five courses, 3 cooks: 7 trips out and 7 back. Butter comes out four times.
+- Butter out at 16:52 (back 17:43) and taken out again at 17:03.
+- 17:43:00 put trip 3 back; 17:43:48 take milk out; 17:46:58 put trip 4 back; 17:47:52 put the milk back. Same cook.
+- Chicken trip out 49.5 min, 30 allowed. Ice cream out 6.7 min in the draft, 9–11 min simulated, 5 allowed.
+- Where: `mise.js:215-250` groups by time of use only; put-backs are one per trip.
+
+### N10. A step shared by two cooks
+
+`node scripts/plan-audit.mjs --recipes buns,negroni --cooks 4 --seed 3 --only CHUNKS`
+
+- "Brush sheet 3" is split between Ada and Cal. There is one pastry brush; Cal's part lists no tools.
+- Split dough: units 33–64 start before units 1–32.
+- Gougères: "Plan on 32 heaped tablespoons…" (a step that only decides) is split between two cooks, second half first.
+
+### N11. Oven
+
+`node scripts/plan-audit.mjs --menu five --cooks 3 --only OVEN,NO_SWITCH_OFF`
+
+- Gougères bake "for 28 minutes without opening the door". Sheet 2 goes in 76 s after sheet 1; sheet 1 comes out
+  76 s before sheet 2 is done. 51 drafts. Recipe text against two sheets; the planner has no door.
+- Two cooks at the oven in the same 30 s: sheet 3 in and sheet 2 out at 17:40:10 (buns + negroni, draft). 37 drafts.
+- Oven empty 17:52–19:10 between gougères and fondants; a second "Set the oven to 200 °C" at 18:44. Nothing says
+  switch it off or leave it on. No step switches the oven or a hob ring off in any plan.
+- Sheet 2 goes in first: 9 drafts, 41 runs (known, finding 12).
+- Shaped buns wait 9–18 min for the oven while the preheat is held back (known, finding 5 and 12).
+
+### N12. Diagnostics that contradict the plan
+
+| Diagnostic | Where |
+|---|---|
+| `START_EARLIER` on a draft with every dish on time | 59 drafts |
+| `SPREAD`: "10 min apart, more than the 10 min hold" | 16 drafts |
+| `CRITICAL_PATH`, `REPAIR_START` on an on-time draft | 12 drafts (coq au vin alone, every seed; menu 5) |
+| `REPAIR_START` in a run that ends within 5 min | 401 runs; "Start 99 min earlier" in the final plan of an on-time run |
+| `LATE` "planned 88 min after its serve window" in a run that ends early | 114 runs |
+| No diagnostic: hold exceeded, timer unattended, container washed | N2, N3, N5 |
+
+### N13. Instruction text
+
+`node scripts/plan-audit.mjs --menu five --cooks 3 --only TEXT_MULTI,TEXT_ODD,TEXT_UNTIL,TEXT_TITLE`
+
+| Kind | Example | Drafts | Kind |
+|---|---|---|---|
+| Second action inside | "Brown four of the … thigh … for 5 minutes, lifting them back onto the tray with tongs once the skin is deep golden." | not counted apart | R |
+| No action | "Brown is done; take care of it." (L10) | 212 | S |
+| A step that only plans | "Plan on a sixth of the batter…", "Count two thighs … for each of the six plates." | 93 | R |
+| Singular after a number | "Line two of the baking sheet", "with two spoon", "Set three of the seared scallop" | 105 | C |
+| Output name as object | "Take baking oven-ready gougère out of oven" (L11) | 121 | C |
+| Missing article | "bring pot to the counter", "Slice cucumber into 6 parts with knife" | 165 | C |
+| Check without the food | "Check on boil", eleven times | 143 | C |
+| Warm plate nobody warms | "onto a warm dinner plate", "a warm serving bowl" | 81 | R |
+| "until …" with a fixed length | "until the onion is soft and translucent" | 230 | R |
+| One title for many steps | 12 steps titled "Measure", 7 "Sprinkle" | 255 | C |
+| Two lists in one step | "bring spoon to the hob; 2 spoons to the counter" | mise | S |
+
+"until" is listed for review, not as an error: the plan gives seconds, the text gives a state.
+
+### N14. Tools
+
+- One sheet listed for two or four lined (L6). Soup: 4 portions ladled into `bowl#1`.
+- Fetched and not used: 98 of 150 mise drafts ("3 plates", 2 used). Used and not fetched: the fondants' baking sheet.
+- Named in the text, not listed or fetched: parchment paper, cling film, a ladle, a scale for "pieces of 30 g".
+- No step puts a tool away. Washed tools stay at the sink.
+
+### N15. Place and length against the text
+
+- "Heat the milk in the microwave" is planned at the hob, in the 8 l bowl. "Boil glogg" and "Melt the butter" in a
+  cup at the hob.
+- "…over medium heat" and "…over low heat" at the counter (coq au vin paste, purée liquid). The purée then counts as
+  23 min off the heat at the serve.
+- Add 900 g flour "a deciliter at a time": 10 s. 64 pieces of 30 g: 3.5 s each. Skin 12 thighs: 15 s. Plate 18
+  scallops: 20 s. Spread butter on 2 slices: 8.5 min.
+
+### N16. Long ahead, and the bowls run out
+
+`node scripts/plan-audit.mjs --menu five --cooks 3 --only LONG_WAIT,DIAG_OTHER`
+
+- Onions chopped 72 min ahead, garlic 73, carrots 54. Browned chicken up to 46 min at room temperature before the braise.
+  Pancetta 118 min. Orange peel 58 min (L3).
+- Wine and stock weighed into an open bowl 95 min ahead; three other bowls hold vinegar, chocolate and onions. At
+  16:56 the cooked choux paste (hold 5 min) waits 3.6 min in the hot pan: "Waiting for a free bowl".
+- Without mise en place a cook still waits for a bowl once in each of the three seeds (3 cooks).
+
+### N17. Lateness in simulated runs
+
+Worst dish per run, seconds after its serve time (negative = early), seeds 1–6, mise en place.
+
+| Session | Default noise | Noise 0.4, late starts 0.25 |
+|---|---|---|
+| buns + negroni, 1 cook | hangs, 668, 1038, 558, 963, 1513 | 1218 to 3293 |
+| buns + negroni, 2 cooks | 23 to 123 | 198 to 1388 |
+| buns + negroni, 3 cooks | −252 to 68 | 43 to 903 |
+| buns + negroni, 4 cooks | −272 to 128 | −207 to 298, one hangs |
+| five courses, 2 cooks | −714 to 96 | 256 to 2106 |
+| five courses, 3 cooks | −99 to 1336 | 216 to 1126 |
+| five courses, 4 cooks | −209 to −4 | −99 to 486 |
+
+- 3 and 4 cooks start the menu at the same time, 15:55 (finding 20).
+- Planning time: full menu 23–29 s for 2 cooks, 10–15 s for 3 and 4; without purée or scallops up to 34 s.
+
+### Seen by reading only
+
+No check for these; each needs a recipe decision.
+
+- Browned chicken is lifted "back onto the tray" where the raw thighs lay.
+- Ice cream is scooped beside the hot fondants at 19:28–19:31 and served at 19:35.
+- Mould butter is weighed from the fridge and brushed on "soft" 90 s later.
+- Filled fondant moulds stand 18 min on the counter before the 1 h chill, with a cook free.
+- Negroni: built on ice 3.5 min before stirring, strained 2.7 min after, on the large cube 13 min before the serve (L9).
+- Soaked gelatin for the glaze waits 25 min; "boiling" glogg is mixed 2 min after it left the heat.
+
+## Sessions × checks
+
+Plans (draft or simulated) with at least one violation. A row with 7 plans counts the seed-1 draft twice (it was
+planned again for the high-noise runs). All checks: [`sim-findings-sessions.tsv`](sim-findings-sessions.tsv).
+
+Drafts:
+
+| Session | Plans | N2 washed or reused | N5 timer late | N3 too old | N6 put back | N8 waits | `INVARIANT` |
+|---|---|---|---|---|---|---|---|
+| Each recipe alone, 1 cook | 90 | 27 | 17 | 35 | 21 | 25 | 3 |
+| Each recipe alone, 2 cooks | 90 | 57 | 12 | 42 | 21 | 25 | 0 |
+| buns + negroni, 1 cook | 7 | 0 | 0 | 7 | 4 | 5 | 0 |
+| buns + negroni, 2 cooks | 7 | 5 | 0 | 7 | 4 | 3 | 0 |
+| buns + negroni, 3 cooks | 7 | 7 | 0 | 7 | 4 | 0 | 0 |
+| buns + negroni, 4 cooks | 7 | 7 | 0 | 7 | 4 | 0 | 0 |
+| soup + sandwich, 2 cooks | 7 | 7 | 0 | 7 | 4 | 0 | 0 |
+| soup + sandwich, 3 cooks | 6 | 6 | 0 | 6 | 3 | 5 | 0 |
+| cheese cake + tiramisu, 2 cooks | 7 | 0 | 0 | 0 | 0 | 4 | 0 |
+| cheese cake + tiramisu, 3 cooks | 6 | 0 | 0 | 0 | 0 | 2 | 0 |
+| Five courses, 2 cooks | 7 | 7 | 7 | 7 | 4 | 7 | 6 |
+| Five courses, 3 cooks | 7 | 7 | 7 | 7 | 4 | 7 | 3 |
+| Five courses, 4 cooks | 7 | 7 | 7 | 7 | 4 | 1 | 0 |
+| Menu less one course (6 × 6) | 36 | 36 | 30 | 36 | 18 | 15 | 4 |
+
+Simulated runs:
+
+| Session | Runs | N1 wrong tool | `INVARIANT`, `DEADLOCK` | Out of order | Hangs | Over 5 min late | False alarm |
+|---|---|---|---|---|---|---|---|
+| Each recipe alone, 1 cook | 180 | 56 | 60 | 21 | 1 | 32 | 106 |
+| Each recipe alone, 2 cooks | 180 | 55 | 85 | 13 | 2 | 0 | 111 |
+| buns + negroni, 1 cook | 18 | 17 | 16 | 6 | 1 | 16 | 2 |
+| buns + negroni, 2 cooks | 18 | 18 | 12 | 2 | 0 | 5 | 13 |
+| buns + negroni, 3 cooks | 18 | 14 | 10 | 1 | 0 | 2 | 16 |
+| buns + negroni, 4 cooks | 18 | 13 | 10 | 1 | 1 | 0 | 18 |
+| soup + sandwich, 2 cooks | 18 | 0 | 10 | 0 | 0 | 0 | 8 |
+| soup + sandwich, 3 cooks | 12 | 0 | 7 | 0 | 0 | 0 | 4 |
+| cheese cake + tiramisu, 2 cooks | 18 | 16 | 16 | 3 | 0 | 5 | 12 |
+| cheese cake + tiramisu, 3 cooks | 12 | 10 | 11 | 6 | 0 | 0 | 9 |
+| Five courses, 2 cooks | 18 | 18 | 18 | 12 | 0 | 5 | 13 |
+| Five courses, 3 cooks | 18 | 18 | 18 | 14 | 0 | 7 | 11 |
+| Five courses, 4 cooks | 18 | 18 | 18 | 14 | 0 | 2 | 16 |
+| Menu less one course | 72 | 70 | 71 | 44 | 2 | 9 | 62 |
+
+Which course causes what (menu less one course, drafts, seed 1, 2–4 cooks, mise on and off):
+
+| Removed | Draft `INVARIANT` | Late timer | A full container reused | Hangs (of 12 runs) |
+|---|---|---|---|---|
+| gougères | 0 of 6 | 6 | 1 | 1 |
+| leeks | 1 | 6 | 0 | 1 |
+| scallops | 2 | 6 | 6 | 0 |
+| coq au vin | 0 | 6 (chocolate only) | 0 | 0 |
+| purée | 1 | 6 | 5 | 0 |
+| fondants | 0 | 0 | 6 | 0 |
+
+## What the checks do
+
+| Check id | Rule |
+|---|---|
+| `TEXT_MULTI`, `TEXT_UNTIL`, `TEXT_ODD`, `TEXT_TITLE` | Patterns in the instruction text and titles |
+| `NO_PUT_BACK`, `PUT_BACK_LATE`, `PUT_BACK_USED`, `COLD_OUT_LONG` | Every gathering trip has a return, after the last use, within 5 min (cold) or 30 min; cold items inside their out-of-storage time |
+| `NO_SWITCH_OFF`, `NO_PUT_AWAY` | Something is switched on or fetched and no step undoes it |
+| `FETCH_MISMATCH`, `TOOL_NOT_LISTED` | Instances fetched against instances used; aids named in the text against tools listed |
+| `CONTAINER` | A reserved container holds its contents until a step empties it or the serve; no wash, no other use, the next step names the same instance |
+| `NO_CONTAINER`, `TOOL_COUNT`, `TOOL_DOUBLE` | Measured amounts and results have a container; one instance per unit handled; one instance, one step at a time |
+| `AGE_AT_SERVE`, `READY_EARLY`, `HOLD_EXCEEDED`, `LONG_WAIT` | Age from the last heat step (oldest batch); last step against the serve; each declared hold; waits over 45 min with none |
+| `OVEN`, `HOB` | Hot and empty, food waiting, shelves, temperatures, the door, sheet order; rings and vessels |
+| `LANE_OVERLAP`, `TRIPS`, `TRIPS_REPEAT`, `CHUNKS`, `PING_PONG`, `IDLE_WAIT` | One cook in one place; mergeable or repeated trips; divided steps; walking; idle while hot food waits |
+| `TIMER` | Every timer has a taker inside its allowed lateness, not before its end, with a real instruction |
+| `DIAG_BROKEN`, `DIAG_FALSE_ALARM`, `DIAG_OTHER`, `BLOCKED_FREE`, `LATE` | Diagnostics against the plan |
+| `ORDER`, `SIM_STUCK`, `SIM_DIAG`, `SIM_LATE`, `SIM_INVERSION` | Simulated runs: order by actual times, end of run, diagnostics during the run, lateness |
+| `STATION_TEXT`, `DURATION` | The place and the length against the text |
+
+Thresholds are in `LIMITS` at the top of `plan-audit-checks.mjs`.
+
+## Verified and inferred
+
+- **Verified by running:** every count, time and example above, from the sweep output and printed plans.
+- **Inferred from reading the code, not confirmed by a change:** the causes of N1 (`dispatch.js:146-200`), N2
+  (`dispatch.js:776-805`), N6 (`mise.js:362-376`), N7 (`measuring.js:65-68`), N9 (`mise.js:215-250`).
+- **Cause unknown:** N8, N10, the late timers of N5, the 76-minute fridge trip, the three hangs with many open items.
+- **Heuristic checks**, to be read as lists for review: `TEXT_UNTIL`, `PUT_BACK_USED`, `TOOL_NOT_LISTED`,
+  `CONTAINER` kind `shared` (two measured amounts in one cup can be intended) and `second-batch`, `DURATION`,
+  `AGE_AT_SERVE` (it trusts the station of each step).
+
+## Not covered
+
+- Planner seeds 2 and 3: drafts only. Simulated runs use the seed-1 draft, simulation seeds 1–6.
+- Menu less one course: planner seed 1, simulation seeds 1–2, default noise.
+- High noise: only buns + negroni (1–4 cooks), soup + sandwich and cheese cake + tiramisu (2 cooks), the full menu
+  (2–4 cooks).
+- The full menu with 1 cook; scaled recipes; cleaning policies other than `shared`; `setUpBy` and `gatherSplit`
+  settings; the serve times moved by 5 minutes (the menu doc's workaround).
+- The client's rendering of the plan, and events a real cook sends (pause, skip, hand over).
+- `checkPlan` itself was not changed; the new checks live in the script only.
+
+## Open questions
+
+1. Should the dispatcher own "what is in which container" (N1, N2, N7), as proposal S4 of the review suggests, or
+   should recipes keep naming the container on every step?
+2. Is a dish "on time" when its last step ends at the serve, or when its last heat step is inside the hold (N3)?
+3. An unattended timer past its allowed lateness: a diagnostic, or a reason to re-plan (N5)?
+4. Who says an ingredient is used up: the recipe (a property) or the operation (N6)?
+5. Should the oven door, and a tool inside a divided step, be resources (N10, N11)?
+6. Should a simulated run that hits the time limit throw (review question 9)? Today 7 of 618 end silently.
+7. Which of the heuristic checks should become `checkPlan` invariants, and which stay review lists?

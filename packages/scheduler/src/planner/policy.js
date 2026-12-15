@@ -1,8 +1,8 @@
 // Session policy defaults (spec §11) and merge helper.
 
 export const DEFAULT_POLICY = Object.freeze({
-  weights: { fair: 10, idle: 8, switch: 3, interrupt: 5, robust: 2, span: 1, stable: 4, late: 10, violation: 1000 }, // late: per second past the serve window; violation: per hard-constraint violation (spec §5.6)
-  switchMatrix: { sameContext: 0, sameDishSameStation: 15, sameDishOtherStation: 30, otherDish: 60, afterCleaning: 30, any: 10, measuring: 10 },
+  weights: { fair: 10, idle: 8, switch: 3, interrupt: 5, robust: 2, span: 1, stable: 4, fresh: 2, late: 10, violation: 1000 }, // late: per second past the serve window; violation: per hard-constraint violation (spec §5.6)
+  switchMatrix: { sameContext: 0, any: 10, otherTool: 15, otherStation: 30, afterCleaning: 30, measuring: 10 },
   minChunkSeconds: 180,
   maxIdleStretchSeconds: 480,
   slackBufferFraction: 0.1,
@@ -12,6 +12,9 @@ export const DEFAULT_POLICY = Object.freeze({
   cleaning: 'shared',
   endOfSessionCleaning: true,
   miseEnPlace: false,
+  // Floating work that would tie something up by starting early (a container of its own, an appliance or a timer) starts
+  // no earlier than this before its latest start; other work whose result keeps starts as soon as its inputs are ready
+  // and someone is free (dispatch.js). A hold (the result spoils) delays any start (release times, spec §5.3).
   floatWindowSeconds: 3600,
   // Measuring (spec §3.7, §5.5): one person measures, for any number of dishes. Another person takes over only a whole
   // dish nobody has started (when they would otherwise be idle) or when the measurer is over their fair share by more
@@ -24,8 +27,15 @@ export const DEFAULT_POLICY = Object.freeze({
   storageHoldSeconds: { fridge: 3600, freezer: 600 },
   // With mise en place, fridge and freezer items are taken out at most this long before their latest start.
   gatherLeadSeconds: 900,
+  gatherSplit: 'auto',
+  setUpBy: 'auto',
+  // Cold ingredients go back to the fridge or freezer at most this long after their last use (mise en place).
+  putBackSeconds: 60,
+  // Amounts in instructions (spec §3.10): 'grams' (weigh everything that has a known density), 'metric', 'imperial'.
+  units: 'grams',
   minAppointmentPassiveSeconds: 180,
   leadSeconds: 30,
+  preheatMarginSeconds: 120, // an oven (or other preheated appliance) is planned hot this long before its first use (spec §5.5)
   reactionSeconds: 30,
   ackTimeoutSeconds: 15,
   replanThresholdSeconds: 90,

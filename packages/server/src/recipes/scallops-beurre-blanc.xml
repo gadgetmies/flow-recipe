@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Seared scallops with lemon beurre blanc, the fish course of the five-course menu (docs/five-course-menu.md).
+  Source: https://www.williams-sonoma.com/recipe/sauteed-scallops-with-lemon-beurre-blanc.html (Williams Sonoma,
+  serves 6 with 30 scallops as a main). As a small fish course this uses 18 scallops, three a plate; the sauce is the
+  source's. The source keeps seared batches warm in a low oven; here the pan holds nine, both batches go straight to
+  the plates and the hold is three minutes. Instruction text is our own.
+-->
+<recipe xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="recipe.xsd"
+        version="2" id="scallops-beurre-blanc">
+    <title>Seared scallops with lemon beurre blanc</title>
+    <serving temperature="hot" hold="3" hold-unit="minutes"/>
+    <ingredients>
+        <ingredient id="scallops">large sea scallops<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="20" unit="minutes"/></property><property name="quantity"><numeric-value number="18" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="salt">sea salt</ingredient>
+        <ingredient id="white-pepper">ground white pepper<properties><property name="storage" value="spice-rack"/></properties></ingredient>
+        <ingredient id="oil">grapeseed oil</ingredient>
+        <ingredient id="lemon">lemon<properties><property name="storage" value="fruit-bowl"/></properties></ingredient>
+        <ingredient id="vermouth">dry white vermouth<properties><property name="storage" value="bar"/></properties></ingredient>
+        <ingredient id="shallot">shallot<properties><property name="storage" value="counter"/></properties></ingredient>
+        <ingredient id="butter">cold unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="15" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="chives">chives<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property></properties></ingredient>
+    </ingredients>
+    <tools>
+        <tool id="knife">knife</tool>
+        <tool id="cup">cup<properties><property name="capacity"><numeric-value number="0.3" unit="l"/></property></properties></tool>
+        <tool id="saucepan">saucepan<properties><property name="capacity"><numeric-value number="2" unit="l"/></property></properties></tool>
+        <tool id="whisk">whisk</tool>
+        <tool id="kitchen-paper">kitchen paper</tool>
+        <tool id="tray">tray</tool>
+        <!-- nine scallops fit a large pan with room between them: this is what makes the searing rounds -->
+        <tool id="pan">large frying pan<properties><property name="capacity"><numeric-value number="9" unit="scallop"/></property></properties></tool>
+        <tool id="tongs">tongs</tool>
+        <tool id="spoon">spoon</tool>
+        <tool id="plate">plate</tool>
+    </tools>
+    <tasks>
+        <task operation="slice" id="mince-shallot" requires="knife">
+            <options><option name="parts"><numeric-value number="30"/></option></options>
+            <outputs><output id="minced-shallot">minced shallot</output></outputs>
+            <instructions>Peel the <input ref="shallot"/> and mince it very finely with a <tool ref="knife" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="slice" id="halve-lemon" requires="knife">
+            <options><option name="parts"><numeric-value number="2"/></option></options>
+            <outputs><output id="lemon-halves" hold="60" hold-unit="minutes">lemon halves</output></outputs>
+            <instructions>Cut the <input ref="lemon"/> in half with a <tool ref="knife" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="incorporate" id="build-reduction">
+            <outputs><output id="reduction-base">shallot, lemon juice and vermouth</output></outputs>
+            <instructions>
+                Put the <input ref="minced-shallot"/>, a tablespoon of <input ref="vermouth"/> and a tablespoon of
+                juice squeezed from the <input ref="lemon-halves"/> into a <tool ref="saucepan" reserved="true"/>.
+            </instructions>
+        </task>
+        <task operation="measure" id="measure-butter">
+            <options><option name="amount"><numeric-value number="170" unit="g"/></option></options>
+            <inputs><input ref="butter"/></inputs>
+            <outputs><output id="butter-for-sauce" hold="15" hold-unit="minutes">cold butter</output></outputs>
+        </task>
+        <task operation="slice" id="cube-butter" requires="knife">
+            <options><option name="parts"><numeric-value number="12"/></option></options>
+            <inputs><input ref="butter-for-sauce"/></inputs>
+            <outputs><output id="butter-cubes" hold="10" hold-unit="minutes">cold butter pieces</output></outputs>
+            <instructions>Cut the <input ref="butter-for-sauce"/> into twelve pieces with a <tool ref="knife" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="slice" id="snip-chives" requires="knife">
+            <options><option name="parts"><numeric-value number="16"/></option></options>
+            <outputs><output id="minced-chives" hold="30" hold-unit="minutes">minced chives</output></outputs>
+            <instructions>Mince the <input ref="chives"/> with a <tool ref="knife" soil="rinse"/> into a <tool ref="cup" reserved="true" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="reduce" id="reduce-base" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="3" unit="minutes"/></option></options>
+            <inputs><input ref="reduction-base"/></inputs>
+            <tools><tool ref="saucepan" reserved="true"/></tools>
+            <outputs><output id="reduction" hold="5" hold-unit="minutes">reduction</output></outputs>
+            <instructions>
+                Boil the <input ref="reduction-base"/> gently over medium-low heat for about
+                <option name="duration"/>, until only a teaspoon of syrupy liquid is left.
+            </instructions>
+        </task>
+        <task operation="mount-butter" id="mount-sauce" requires="hot-pan">
+            <inputs><input ref="reduction"/><input ref="butter-cubes"/></inputs>
+            <tools><tool ref="saucepan" reserved="true"/><tool ref="whisk" reserved="true" soil="wash"/></tools>
+            <outputs><output id="unseasoned-beurre-blanc" hold="5" hold-unit="minutes">beurre blanc</output></outputs>
+            <instructions>
+                Whisk the <input ref="butter-cubes"/> into the <input ref="reduction"/> one piece at a time over
+                the lowest heat with a <tool ref="whisk" reserved="true" soil="wash"/>, adding the next piece as
+                the last one disappears, until the sauce is pale and creamy.
+            </instructions>
+        </task>
+        <task operation="sprinkle" id="season-sauce">
+            <inputs><input ref="unseasoned-beurre-blanc"/><input ref="salt"/><input ref="white-pepper"/></inputs>
+            <tools><tool ref="saucepan" reserved="true"/><tool ref="whisk" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="beurre-blanc" hold="15" hold-unit="minutes">lemon beurre blanc</output>
+                <tool ref="whisk"/>
+            </outputs>
+            <instructions>
+                Take the <input ref="unseasoned-beurre-blanc"/> off the heat and whisk in <input ref="salt"/> and
+                <input ref="white-pepper"/> to taste.
+            </instructions>
+        </task>
+        <task operation="pat-dry" id="dry-scallops">
+            <inputs><input ref="scallops"/></inputs>
+            <tools><tool ref="kitchen-paper" soil="none"/><tool ref="tray" reserved="true" soil="wash"/></tools>
+            <outputs><output id="dry-scallop" amount="18" unit="scallop" hold="15" hold-unit="minutes">dry scallop</output></outputs>
+            <instructions>
+                Pat each of the <input ref="scallops"/> dry on both sides with <tool ref="kitchen-paper" soil="none"/>
+                and set it in a <tool ref="tray" reserved="true" soil="wash"/>.
+            </instructions>
+        </task>
+        <task operation="sprinkle" id="season-scallops">
+            <inputs><input ref="dry-scallop"/><input ref="salt"/><input ref="white-pepper"/></inputs>
+            <tools><tool ref="tray" reserved="true" soil="wash"/></tools>
+            <outputs><output id="seasoned-scallop" amount="18" unit="scallop" hold="10" hold-unit="minutes">seasoned scallop</output></outputs>
+            <instructions>Season each <input ref="dry-scallop"/> on both sides with <input ref="salt"/> and <input ref="white-pepper"/>.</instructions>
+        </task>
+        <task operation="sear" id="sear-scallops" requires="hot-pan">
+            <inputs><input ref="seasoned-scallop"/><input ref="oil"/></inputs>
+            <tools><tool ref="pan" reserved="true" soil="wash"/><tool ref="tongs" soil="wash"/></tools>
+            <outputs><output id="seared-scallop" amount="18" unit="scallop" hold="3" hold-unit="minutes">seared scallop</output></outputs>
+            <instructions>
+                Sear the <input ref="seasoned-scallop"/> in a film of shimmering <input ref="oil"/> in a
+                <tool ref="pan" reserved="true" soil="wash"/> over medium-high heat for about a minute a side,
+                turning each once with <tool ref="tongs" soil="wash"/>, until golden.
+            </instructions>
+        </task>
+        <task operation="plate" id="plate-scallops">
+            <inputs><input ref="seared-scallop"/></inputs>
+            <tools><tool ref="plate" reserved="true" qty="6" soil="none"/></tools>
+            <outputs>
+                <output id="plated-scallops" amount="6" unit="portion" hold="3" hold-unit="minutes">three scallops on a plate</output>
+                <tool ref="pan"/>
+                <tool ref="tray"/>
+            </outputs>
+            <instructions>Set three of the <input ref="seared-scallop"/> on each <tool ref="plate" reserved="true" qty="6" soil="none"/>.</instructions>
+        </task>
+        <task operation="spoon" id="sauce-scallops">
+            <inputs><input ref="plated-scallops"/><input ref="beurre-blanc"/></inputs>
+            <tools><tool ref="plate" reserved="true" qty="6" soil="none"/><tool ref="spoon" soil="rinse"/></tools>
+            <outputs>
+                <output id="sauced-scallops" amount="6" unit="portion" hold="3" hold-unit="minutes">scallops with beurre blanc</output>
+                <tool ref="saucepan"/>
+            </outputs>
+            <instructions>Spoon the <input ref="beurre-blanc"/> over the <input ref="plated-scallops"/> with a <tool ref="spoon" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="sprinkle" id="garnish-scallops">
+            <inputs><input ref="sauced-scallops"/><input ref="minced-chives"/></inputs>
+            <tools><tool ref="plate" reserved="true" qty="6" soil="none"/></tools>
+            <outputs>
+                <output id="scallops-plate" amount="6" unit="portion" hold="3" hold-unit="minutes" final="true">seared scallops with lemon beurre blanc</output>
+                <tool ref="cup"/>
+            </outputs>
+            <instructions>Scatter the <input ref="minced-chives"/> over the <input ref="sauced-scallops"/>.</instructions>
+        </task>
+    </tasks>
+</recipe>

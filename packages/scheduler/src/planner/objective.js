@@ -1,4 +1,4 @@
-// Objective (spec §4.2): W_fair·F + W_idle·I + W_switch·S + W_interrupt·N + W_robust·R + W_span·M + W_stable·C,
+// Objective (spec §4.2): W_fair·F + W_idle·I + W_switch·S + W_interrupt·N + W_robust·R + W_span·M + W_stable·C + W_fresh·Q,
 // plus a large penalty per second of serve-window lateness and per hard-constraint violation (spec §5.6).
 // Works directly on a dispatch() result (relative seconds); plan() converts nothing, it just stores the terms.
 // All loads and durations are normalised to minutes before weighting.
@@ -182,19 +182,36 @@ export function objectiveOf(d, graph, session, policy, opts = {}) {
     if (!dd || dd.plannedServeRel === null || dd.plannedServeRel === undefined) { late += 3600; continue }
     late += Math.max(0, dd.plannedServeRel - latestRel)
   }
+  // ---- fresh: food served fresh that waits past its hold before the serve (spec §3.8, §4.2) -----------------
+  // over the holds into the serve of the dishes that say how many servings are served fresh (`freshServings`): only
+  // the batches that carry them. Other dishes keep their release times as the only freshness pull, as before.
+  let fresh = 0
+  if (d.runtime) {
+    for (const gd of (graph.dishes || []).filter((x) => x.fresh)) {
+      const dd = (d.dishes || []).find((x) => x.dishId === gd.id)
+      if (!dd || dd.plannedServeRel === null || dd.plannedServeRel === undefined) continue
+      for (const e of graph.edges || []) {
+        if (e.to !== gd.sinkId || e.kind !== 'maxlag' || !Number.isFinite(e.hold)) continue
+        const r = d.runtime.get(e.from)
+        if (r && r.end !== null && r.end !== undefined) fresh += Math.max(0, dd.plannedServeRel - r.end - e.hold) / 60
+      }
+    }
+  }
+
   let violations = 0
-  if (d.runtime) for (const r of d.runtime.values()) if (r.status === 'pending' && !r.isCleaning) violations++
-  else if (d.done === false) violations++
+  if (d.runtime) {
+    for (const r of d.runtime.values()) if (r.status === 'pending' && !r.isCleaning) violations++
+  } else if (d.done === false) violations++
   violations += (d.diagnostics || []).filter((x) => x.code === 'DEADLOCK').length
   violations += opts.extraViolations || 0
 
   const terms = {
     fair: round(fair), idle: round(idle), switch: round(switchTerm), interrupt, robust: round(robust), span: round(span), stable,
-    late: round(late), violations,
+    fresh: round(fresh), late: round(late), violations,
   }
   const weighted = {
     fair: w.fair * terms.fair, idle: w.idle * terms.idle, switch: w.switch * terms.switch, interrupt: w.interrupt * terms.interrupt,
-    robust: w.robust * terms.robust, span: w.span * terms.span, stable: w.stable * terms.stable,
+    robust: w.robust * terms.robust, span: w.span * terms.span, stable: w.stable * terms.stable, fresh: (w.fresh ?? 0) * terms.fresh,
     late: w.late * terms.late, violations: w.violation * terms.violations,
   }
   const total = round(Object.values(weighted).reduce((a, b) => a + b, 0))

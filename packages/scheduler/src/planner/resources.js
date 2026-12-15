@@ -34,11 +34,6 @@ export class ToolPool {
     return this.all(type).find((i) => i.binding === key) || null
   }
 
-  /** A clean, unbound instance free at t. */
-  freeClean(type, t) {
-    return this.all(type).find((i) => i.binding === null && i.busyUntil <= t && i.state === 'clean') || null
-  }
-
   /** A free dirty instance that nobody is cleaning yet, dirtiest-longest first. */
   dirtyCandidate(type, t) {
     const list = this.all(type).filter((i) => i.binding === null && i.busyUntil <= t && i.state !== 'clean' && !i.cleaningScheduled)
@@ -132,6 +127,18 @@ export class AppliancePool {
     if (a.modes && mode) a.mode = mode
   }
 
+  /** Slots of `type` that `holder` still occupies (food left inside until a later task takes it out). */
+  heldBy(type, holder) {
+    const a = this.appliances.get(type)
+    return a ? a.slots.filter((s) => s.holder === holder && s.busyUntil > 0) : []
+  }
+
+  /** Give a held slot to the task that takes the food out: it is busy until `until`, whatever it was before. */
+  handOver(slot, { until, holder }) {
+    slot.busyUntil = until
+    slot.holder = holder
+  }
+
   setMode(type, mode) {
     const a = this.appliances.get(type)
     if (a) a.mode = mode
@@ -154,6 +161,14 @@ export class StationPool {
   }
 
   has(type) { return this.stations.has(type) }
+
+  isHolding(type) { return !!this.stations.get(type)?.holding }
+
+  freeCount(type, t) {
+    const s = this.stations.get(type)
+    if (!s) return Number.POSITIVE_INFINITY
+    return s.slots.filter((x) => x.busyUntil <= t).length
+  }
 
   freeSlot(type, t) {
     const s = this.stations.get(type)

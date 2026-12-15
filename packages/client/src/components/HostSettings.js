@@ -310,7 +310,11 @@ function ParticipantsEditor({ session, ownParticipantId, isHost, name, onNameCha
 
 // ---------- inventory ----------
 
-function InventoryEditor({ inventory, onChange }) {
+function toolsWaitedForFirst(tools, shortages) {
+  return tools.map((t) => ({ t, wait: shortages.find((x) => x.type === t.type) })).sort((a, b) => (b.wait?.minutes ?? -1) - (a.wait?.minutes ?? -1))
+}
+
+function InventoryEditor({ inventory, shortages = [], onChange }) {
   const [local, setLocal] = useState(inventory)
   useEffect(() => setLocal(inventory), [inventory])
   const emit = useDebounced(onChange)
@@ -387,9 +391,17 @@ function InventoryEditor({ inventory, onChange }) {
           </TableRow>
         </TableHead>
         <TableBody>
-          {(local.tools || []).map((t) => (
-            <TableRow key={t.type}>
-              <TableCell>{t.type}</TableCell>
+          {/* tools the plan waits for first, most waiting first (spec §6.3.1) */}
+          {toolsWaitedForFirst(local.tools || [], shortages).map(({ t, wait }) => (
+            <TableRow key={t.type} sx={wait ? { bgcolor: 'warning.light' } : undefined}>
+              <TableCell>
+                {t.type}
+                {wait && (
+                  <Typography variant="caption" display="block" color="text.secondary">
+                    waited for {Math.round(wait.minutes)} min
+                  </Typography>
+                )}
+              </TableCell>
               <TableCell align="right">
                 <TextField size="small" type="number" inputProps={{ min: 0, 'aria-label': `${t.type} count` }} value={t.count} onChange={(e) => updateTool(t.type, { count: num(e.target.value) })} sx={{ width: 80 }} />
               </TableCell>
@@ -586,7 +598,7 @@ export default function HostSettings({
               <Typography variant="h6">Inventory</Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <InventoryEditor inventory={inventory} onChange={onUpdateInventory} />
+              <InventoryEditor inventory={inventory} shortages={plan?.report?.toolShortages || []} onChange={onUpdateInventory} />
             </AccordionDetails>
           </Accordion>
         )}

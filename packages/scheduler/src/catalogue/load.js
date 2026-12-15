@@ -80,6 +80,8 @@ function parseTime(operationElement) {
     perUnit: timeline ? numberAttr(timeline, 'per-unit', 0) : 0,
     passive: timeline ? numberAttr(timeline, 'passive', 0) : 0,
     passiveFrom,
+    // hands-on for the whole of the task's duration option (pan work nobody may walk away from)
+    activeFrom: timeline ? enumAttr(timeline, 'active-from', new Set(['duration']), null) : null,
   }
 }
 

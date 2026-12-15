@@ -1,6 +1,8 @@
 // One plan item as a card: title, dish chip, instructions, planned window, hand-offs, tools, units, and the action
 // buttons that emit events (taskStarted / taskDone / taskPaused / taskProgress / appointmentAcknowledged).
 // `readOnly` hides the buttons (the demo), `now` replaces the wall clock for countdowns (the demo's simulated clock).
+// A wait for a tool or a station opens the kitchen list with the missing ones first (`onShowTools(type)`), where a
+// count can be changed when another unit turns up (spec §6.3.1).
 
 import { useEffect, useState } from 'react'
 import { Box, Button, Card, CardContent, Chip, LinearProgress, Stack, Typography } from '@mui/material'
@@ -9,8 +11,10 @@ import PauseIcon from '@mui/icons-material/Pause'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import AlarmIcon from '@mui/icons-material/Alarm'
 import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty'
+import BuildIcon from '@mui/icons-material/Build'
 import { fmtClock, fmtCountdown, fmtMinutes } from '../utils/time'
 import { dishTitle, itemColor, kindLabel, participantName, unitsLeft } from '../utils/plan'
+import { toolLabel } from './ToolsDialog'
 
 function StatusChip({ status }) {
   const color = status === 'done' ? 'success' : status === 'started' ? 'primary' : status === 'paused' ? 'warning' : 'default'
@@ -31,6 +35,7 @@ export default function TaskCard({
   timerDue = null,
   readOnly = false,
   now: nowProp = null,
+  onShowTools = null,
 }) {
   const [wallClock, setWallClock] = useState(Date.now())
   const now = nowProp ?? wallClock
@@ -47,6 +52,7 @@ export default function TaskCard({
   const isPaused = item.status === 'paused'
   const isAppointment = item.kind === 'appointment'
   const isBlocked = item.kind === 'blocked'
+  const waitTool = isBlocked && ['tool', 'station'].includes(item.waitedFor?.resource) ? item.waitedFor.type : null
   const perUnit = !!item.units
   const unitStream = item.context?.tool && /bun|cake|drink/.test(item.context.tool) ? item.context.tool : item.units && item.dishId ? dishTitle(session, item.dishId).toLowerCase() : 'units'
   const left = unitsLeft(item)
@@ -87,16 +93,30 @@ export default function TaskCard({
             </Stack>
 
             {isBlocked ? (
-              <Stack direction="row" spacing={1} alignItems="center">
-                <HourglassEmptyIcon color="disabled" />
-                <Typography>
-                  Waiting for {item.context?.tool ? `a free ${item.context.tool}` : 'an input'}
-                  {item.inputsFrom.length > 0 && ` from ${item.inputsFrom.map((h) => participantName(session, h.participantId)).join(', ')}`}
-                </Typography>
+              <Stack spacing={1}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <HourglassEmptyIcon color="disabled" />
+                  <Typography>
+                    Waiting for {waitTool ? `a free ${toolLabel(waitTool)}` : item.waitedFor?.type ? `the ${toolLabel(item.waitedFor.type)}` : item.context?.tool ? `a free ${item.context.tool}` : 'an input'}
+                    {item.inputsFrom.length > 0 && ` from ${item.inputsFrom.map((h) => participantName(session, h.participantId)).join(', ')}`}
+                  </Typography>
+                </Stack>
+                {waitTool && canAct && !isDone && onShowTools && (
+                  <Box>
+                    <Button variant="outlined" startIcon={<BuildIcon />} onClick={() => onShowTools(waitTool)}>
+                      Missing tools
+                    </Button>
+                  </Box>
+                )}
               </Stack>
             ) : null}
 
             {item.instructions && <Typography sx={{ whiteSpace: 'pre-line' }}>{item.instructions}</Typography>}
+            {item.after && !isDone && (
+              <Typography variant="body2" color="text.secondary">
+                {participantName(session, item.after.participantId)} should be done at {item.after.placeName} by {fmtClock(item.after.until)}.
+              </Typography>
+            )}
 
             <Typography variant="subtitle2" color="text.secondary">
               Planned {fmtClock(item.start)}–{fmtClock(item.end)} ({fmtMinutes((item.end - item.start) / 1000)})

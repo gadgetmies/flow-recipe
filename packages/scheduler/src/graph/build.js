@@ -1,11 +1,13 @@
 // Phases A and B (spec §5.1, §5.2): Session + Catalogue → Graph (README §5).
 
+import { applyFreshChoice } from './fresh.js'
 import { defaultInventory, toolCapacity, toolCount } from '../inventory.js'
-import { expandTasks } from './expand.js'
+import { expandTasks, inputName } from './expand.js'
 import { propagateQuantities, streamUnit } from './quantities.js'
 import { computeTaskDurations, optionCelsius } from './timing.js'
 import { renderInstructions } from './instructions.js'
 import { applyIngredientHandling } from './mise.js'
+import { planMeasuring } from './measuring.js'
 
 const APPLIANCE_STATIONS = new Set(['oven', 'microwave'])
 const HANDOFF_SECONDS = 10
@@ -91,8 +93,38 @@ function wirePairs(prod, cons) {
   return pairs
 }
 
+/**
+ * A streaming edge from producer instance `p` to consumer instance `c` (spec §3.4, §5.2). The consumer's units map onto
+ * the producer's units in proportion (`prodUnits`, `consUnits` are the recipe task totals); `units` is the part of the
+ * producer instance the consumer needs, as a half-open range [from, to) of the producer instance's own units. A batch
+ * covering units [a, b] may start once the producer has made unit a (plus the hand-off) and finish once it has made
+ * unit b (plus the consumer's own per-unit time), not the producer's last unit:
+ *   lag = perUnit_p · (from + 1) + hand-off,   ffLag = perUnit_c − perUnit_p · (of − to)   (may be negative)
+ * The planner and the simulator use the range against the producer's real progress; lag / ffLag are the nominal values
+ * the resource-free windows use.
+ */
+function streamEdge(p, c, prodUnits, consUnits, unitStream) {
+  const of = p.range.units
+  let from = 0
+  let to = of
+  if (prodUnits > 0 && consUnits > 0) {
+    const a = Math.max(p.range.start, (c.range.start / consUnits) * prodUnits)
+    const b = Math.min(p.range.end, (c.range.end / consUnits) * prodUnits)
+    if (b > a) {
+      from = Math.max(0, Math.min(of - 1, Math.floor(a - p.range.start + 1e-9)))
+      to = Math.max(from + 1, Math.min(of, Math.ceil(b - p.range.start - 1e-9)))
+    }
+  }
+  const pu = p.instance.perUnit || 0
+  return {
+    from: p.instance.id, to: c.instance.id, kind: 'stream',
+    lag: pu * (from + 1) + HANDOFF_SECONDS, ffLag: (c.instance.perUnit || 0) - pu * (of - to),
+    hold: null, unitStream, units: { from, to, of }, handoff: HANDOFF_SECONDS,
+  }
+}
+
 function batchWord(record) {
-  if (record.applianceBatched) return 'round'
+  if (record.batchedFrom) return batchWord(record.batchedFrom)
   if (record.carrier) return record.carrier.type.split('-').pop()
   return 'batch'
 }
@@ -112,6 +144,9 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     return operationWithDefaults(t.operation, op)
   }
   const counter = inventory.stations?.find((s) => s.type === 'counter') ?? null
+  // measuring steps: the instrument and container the kitchen offers, and the text that names them (graph/measuring.js)
+  const prefs = { units: policy.units ?? 'grams' }
+  const measuring = planMeasuring(recipe, tasks, inventory, prefs)
 
   // --- pass 1: operation, quantities, durations, tools, appliance, own carrier ---
   const records = new Map()
@@ -143,6 +178,12 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         capacity: toolCapacity(inventory, type) ?? def?.capacity ?? null,
         count: inInventory ? toolCount(inventory, type) : 1,
       })
+    }
+    // a measuring tool the recipe names gives way to the one the planner chose (graph/measuring.js)
+    const dropped = new Set(measuring.get(task.id)?.drop ?? [])
+    if (dropped.size) for (let i = tools.length - 1; i >= 0; i--) if (dropped.has(tools[i].type)) tools.splice(i, 1)
+    for (const t of measuring.get(task.id)?.add ?? []) {
+      tools.push({ ...t, capacity: toolCapacity(inventory, t.type), count: toolCount(inventory, t.type) })
     }
     const applianceType = APPLIANCE_STATIONS.has(op.station) ? op.station : applianceRefs[0] ?? null
     let appliance = null
@@ -196,24 +237,67 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
   }
   for (const task of tasks) carrierOf(task.id)
 
-  // --- pass 3: batch counts (spec §5.2 step 3) and instances ---
+  // --- pass 3: batch counts (spec §5.2 step 3) ---
   for (const task of tasks) {
     const record = records.get(task.id)
-    const { op, units, unitStream, timing, tools, appliance, carrier, returnsTools, hold } = record
+    const { unitStream, appliance, carrier } = record
     let cap = Infinity
     if (appliance) {
       if (carrier) {
-        cap = appliance.slots * carrier.cap
+        // one carrier per instance (a sheet goes in when it is ready); the appliance's slots limit how many are in at
+        // once (spec §3.3, §5.2): the dispatcher fills each free slot, and the windows stagger the carriers (below)
+        cap = carrier.cap
         record.applianceBatched = true
       } else if (unitStream) {
         pushDiagnostic(graph, seen, { code: 'NO_CAPACITY', message: `Task '${task.id}' uses the ${appliance.type} on stream '${unitStream}' without a carrier capacity; cannot derive rounds`, dish: dishId, task: task.id })
       }
     } else if (carrier) cap = carrier.cap
+    record.cap = cap
+  }
+  // Batch boundaries upstream (spec §5.2 step 3): a per-unit producer that only works the units (no tools of its own,
+  // nothing to hand back) and streams into a batched stage on the same stream is split at the same boundaries, so the
+  // first sheet's buns can be rolled, finished and moved on before the rest. The recipe keeps one task per step.
+  const streamConsumers = new Map()
+  for (const task of tasks) {
+    for (const input of task.inputs ?? []) {
+      const src = outputs.get(input.ref)
+      if (!src || src.task === task) continue
+      const prod = records.get(src.task.id)
+      const cons = records.get(task.id)
+      if (!isStreamLink(prod, cons, src.output)) continue
+      if (!streamConsumers.has(src.task.id)) streamConsumers.set(src.task.id, [])
+      streamConsumers.get(src.task.id).push(cons)
+    }
+  }
+  for (let changed = true; changed;) {
+    changed = false
+    for (const task of tasks) {
+      const record = records.get(task.id)
+      if (Number.isFinite(record.cap) || record.op.divisible !== 'units' || record.tools.length || record.returnsTools.length || record.appliance) continue
+      const caps = (streamConsumers.get(task.id) ?? []).filter((c) => Number.isFinite(c.cap) && c.cap < c.units && c.units === record.units && !c.applianceBatched)
+      if (!caps.length) continue
+      const from = caps.sort((a, b) => a.cap - b.cap)[0]
+      record.cap = from.cap
+      record.batchedFrom = from
+      changed = true
+    }
+  }
+
+  // --- pass 4: instances ---
+  for (const task of tasks) {
+    const record = records.get(task.id)
+    const { op, units, unitStream, timing, tools, appliance, returnsTools, hold, cap } = record
     const batches = Number.isFinite(cap) && cap < units ? Math.ceil(units / cap) : 1
     const ranges = batchRanges(units, cap, batches)
     const qi = q.tasks[task.id]
-    const baseText = renderInstructions(task, recipe, catalogue, tasks)
+    const baseText = renderInstructions(task, recipe, catalogue, tasks, { prefs, measuring: measuring.get(task.id)?.context ?? null })
     const word = batchWord(record)
+    // a title names what the step is about ("Measure: sugar", "Take out of oven: buns"): a list of twelve steps all
+    // titled "Measure" tells a cook nothing
+    const about = task.operation === 'take-out-of-oven' ? task.outputs?.[0]?.name : task.inputs?.[0] ? inputName(task.inputs[0].ref, recipe, tasks) : null
+    const known = (ref) => recipe.ingredients?.some((i) => i.id === ref) || tasks.some((t) => (t.outputs ?? []).some((o) => o.id === ref && o.name))
+    const named = about && (task.operation === 'take-out-of-oven' || known(task.inputs[0].ref)) && !/^baking |^oven at |^hot oven$/.test(about)
+    const title = named ? `${op.title}: ${about}` : op.title
 
     for (let b = 0; b < batches; b++) {
       const range = ranges[b]
@@ -227,7 +311,7 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         dishId,
         recipeTaskId: task.id,
         operation: task.operation,
-        title: op.title,
+        title,
         instructions: batch ? `${baseText} (${word} ${batch.index} of ${batch.of})` : baseText,
         units: batchUnits,
         unitStream,
@@ -249,8 +333,9 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
         context: { dish: dishId, station: op.station ?? 'counter', tool: tools[0]?.type ?? null },
         tedium: op.tedium ?? 1,
         requires: uniq([...(op.requires ?? []), ...(task.requires ?? [])]),
-        tools: tools.map(({ type, qty, mode, soil }) => ({ type, qty, mode, soil })),
-        appliance: appliance ? { ...appliance } : null,
+        tools: tools.map(({ type, qty, mode, soil, shared }) => ({ type, qty, mode, soil, ...(shared ? { shared: `${dishId}:${shared}` } : {}) })),
+        // `slots`: how many slots this instance needs (one per carrier); `of`: how many the appliance has
+        appliance: appliance ? (record.applianceBatched ? { ...appliance, slots: 1, of: appliance.slots } : { ...appliance }) : null,
         returnsTools,
         hold,
         outputs: qi.outputs.map((o) => ({ id: o.id, amount: o.amount != null ? o.amount * share : null, unit: o.unit })),
@@ -271,6 +356,11 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     edgeKeys.add(key)
     graph.edges.push(edge)
   }
+  // measuring steps that share a container go in recipe order, each told what is in it already (graph/measuring.js)
+  for (const [id, m] of measuring) {
+    const a = records.get(m.after)?.instances, b = records.get(id)?.instances
+    if (m.after && a?.length && b?.length) addEdge({ from: a[a.length - 1].instance.id, to: b[0].instance.id, kind: 'fs', lag: 0, ffLag: 0, hold: null, unitStream: null })
+  }
   for (const task of tasks) {
     const cons = records.get(task.id)
     for (const input of task.inputs ?? []) {
@@ -280,14 +370,32 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
       const stream = isStreamLink(prod, cons, src.output)
       for (const [p, c] of wirePairs(prod, cons)) {
         if (stream) {
-          addEdge({ from: p.instance.id, to: c.instance.id, kind: 'stream', lag: p.instance.perUnit + HANDOFF_SECONDS, ffLag: c.instance.perUnit, hold: null, unitStream: cons.unitStream })
+          addEdge(streamEdge(p, c, prod.units, cons.units, cons.unitStream))
         } else {
           addEdge({ from: p.instance.id, to: c.instance.id, kind: 'fs', lag: 0, ffLag: 0, hold: null, unitStream: null })
         }
-        if (src.output.hold != null && Number.isFinite(src.output.hold)) {
+        // a hot oven's hold counts to its first use: while the sheets follow each other it stays hot in use
+        const laterBatchOfSharedState = src.task.operation === 'preheat-oven' && c.instance.batch && c.instance.batch.index > 1
+        if (src.output.hold != null && Number.isFinite(src.output.hold) && !laterBatchOfSharedState) {
           addEdge({ from: p.instance.id, to: c.instance.id, kind: 'maxlag', lag: 0, ffLag: 0, hold: src.output.hold, unitStream: null })
         }
       }
+    }
+  }
+
+  // --- appliance sequences (spec §5.3): carriers that share an appliance's slots cannot all be in at once, so the
+  // latest starts of carrier k must leave room for carrier k + slots after it. Only the backward pass uses these: the
+  // dispatcher fills each slot as it frees, they are not precedences.
+  for (const task of tasks) {
+    const record = records.get(task.id)
+    if (!record.applianceBatched || !(record.timing.passive > 0)) continue
+    const list = record.instances.map((x) => x.instance)
+    const slots = Math.max(1, record.appliance.slots || 1)
+    for (let k = 0; k + slots < list.length; k++) {
+      const a = list[k]
+      const after = graph.edges.filter((e) => e.from === a.id && e.kind === 'fs').map((e) => graph.tasks[e.to]).find((x) => x && x.appliance && x.appliance.type === a.appliance.type)
+      const lag = (a.active || 0) + (a.passive || 0) + (after ? after.active || 0 : 0)
+      graph.sequences.push({ from: a.id, to: list[k + slots].id, lag, resource: a.appliance.type })
     }
   }
 
@@ -331,7 +439,8 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     outputs: [],
     inputs: [],
     kind: 'sink',
-    serveWindow: serveTime != null ? { earliest: serveTime - earlyTolerance, latest: serveTime + lateTolerance } : null,
+    // `target` is when the dish should be ready; the window around it is what still counts as on time
+    serveWindow: serveTime != null ? { earliest: serveTime - earlyTolerance, target: serveTime, latest: serveTime + lateTolerance } : null,
   }
   graph.tasks[sinkId] = sink
   for (const outputId of q.finalOutputs) {
@@ -344,6 +453,22 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
       if (Number.isFinite(outputHold)) addEdge({ from: instance.id, to: sinkId, kind: 'maxlag', lag: 0, ffLag: 0, hold: outputHold, unitStream: null })
     }
   }
+  // servings served fresh (spec §3.8): only the batches of the last steps that carry them keep the hold into the serve
+  const finals = []
+  for (const outputId of q.finalOutputs) {
+    const src = outputs.get(outputId)
+    const prod = records.get(src.task.id)
+    const outputHold = src.output.hold != null && Number.isFinite(src.output.hold) ? Math.min(src.output.hold, hold) : hold
+    for (const { instance } of prod.instances) {
+      if (!finals.some((f) => f.id === instance.id)) finals.push({ id: instance.id, step: src.task.id, index: instance.batch ? instance.batch.index : 0, units: instance.units || 1, outputHold, taskHold: instance.hold })
+    }
+  }
+  const freshServings = Number.isFinite(dish.freshServings) && dish.freshServings >= 0 ? dish.freshServings : null
+  const stepUnits = new Map()
+  for (const f of finals) stepUnits.set(f.step, (stepUnits.get(f.step) || 0) + f.units)
+  const fresh = freshServings !== null && Number.isFinite(hold) && finals.some((f) => f.index > 0) && freshServings < Math.max(...stepUnits.values())
+    ? { servings: freshServings, afterServing: !!dish.finishAfterServing, finals, choice: 'last' }
+    : null
   graph.dishes.push({
     id: dishId,
     recipeId: dish.recipeId ?? recipe.id,
@@ -354,7 +479,9 @@ function buildDish(dish, session, catalogue, inventory, policy, graph, seen) {
     temperature: recipe.serving?.temperature ?? 'ambient',
     hold,
     sinkId,
+    ...(fresh ? { fresh } : {}),
   })
+  if (fresh) applyFreshChoice(graph, dishId, 'last')
 
   // --- buffers for stream edges (spec §3.9, §5.2 step 2) ---
   const successors = new Map()
@@ -479,7 +606,7 @@ export function topologicalOrder(graph) {
 export function buildGraph(session, catalogue) {
   const inventory = session.inventory ?? defaultInventory()
   const policy = session.policy ?? {}
-  const graph = { tasks: {}, order: [], edges: [], buffers: [], dishes: [], diagnostics: [] }
+  const graph = { tasks: {}, order: [], edges: [], buffers: [], dishes: [], diagnostics: [], sequences: [] }
   const seen = new Set()
   const ids = new Set()
   for (const dish of session.dishes ?? []) {

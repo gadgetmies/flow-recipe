@@ -4,13 +4,13 @@
     <title>Tomato soup</title>
     <serving temperature="hot" hold="10" hold-unit="minutes"/>
     <ingredients>
-        <ingredient id="onion">onion</ingredient>
-        <ingredient id="garlic">garlic</ingredient>
+        <ingredient id="onion">onion<properties><property name="storage" value="counter"/></properties></ingredient>
+        <ingredient id="garlic">garlic<properties><property name="storage" value="counter"/></properties></ingredient>
         <ingredient id="olive-oil">olive oil</ingredient>
         <ingredient id="canned-tomatoes">canned chopped tomatoes</ingredient>
         <ingredient id="stock">vegetable stock</ingredient>
         <ingredient id="salt">salt</ingredient>
-        <ingredient id="black-pepper">black pepper</ingredient>
+        <ingredient id="black-pepper">black pepper<properties><property name="storage" value="spice-rack"/></properties></ingredient>
     </ingredients>
     <tools>
         <tool id="knife">knife</tool>

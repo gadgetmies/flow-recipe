@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Chocolate fondants, the dessert of the five-course menu (docs/five-course-menu.md).
+  Source: https://www.bbcgoodfoodme.com/recipes/chocolate-fondant/ (Gordon Ramsay for BBC Good Food; makes 8, with
+  "chill at least 20 minutes, or up to overnight" before baking), with three quarters of the amounts for 6. Bake time
+  and the one-minute rest are the source's (10-12 min at 200 C). Instruction text is our own.
+  Modelling:
+  - the filled moulds chill for one hour: within the source's range, and it lets the batter be made well before dinner;
+  - the source butters the moulds twice with a chill in between; here they are buttered once and dusted;
+  - the six ramekins are counted as units ("fondant") while they are filled, then travel as one tray: the oven has
+    two shelves and a shelf takes the tray, not a ramekin, so the tray step drops the unit and the bake is one load;
+  - the kitchen's baking sheet is the tray. Ice cream is served alongside (freezer, five minutes out).
+-->
+<recipe xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="recipe.xsd"
+        version="2" id="chocolate-fondant">
+    <title>Chocolate fondants</title>
+    <serving temperature="hot" hold="3" hold-unit="minutes"/>
+    <ingredients>
+        <ingredient id="butter">unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="cocoa">cocoa powder</ingredient>
+        <ingredient id="chocolate">dark chocolate (70% cocoa)</ingredient>
+        <ingredient id="sugar">golden caster sugar</ingredient>
+        <ingredient id="egg">egg<properties><property name="storage" value="fridge"/></properties></ingredient>
+        <ingredient id="flour">plain flour</ingredient>
+        <ingredient id="ice-cream">vanilla ice cream<properties><property name="storage" value="freezer"/><property name="out-of-storage"><numeric-value number="5" unit="minutes"/></property></properties></ingredient>
+    </ingredients>
+    <tools>
+        <tool id="ramekin">ramekin</tool>
+        <tool id="pastry-brush">pastry brush</tool>
+        <tool id="knife">knife</tool>
+        <tool id="saucepan">saucepan<properties><property name="capacity"><numeric-value number="2" unit="l"/></property></properties></tool>
+        <tool id="bowl">heatproof bowl<properties><property name="capacity"><numeric-value number="4" unit="l"/></property></properties></tool>
+        <tool id="large-bowl">large bowl<properties><property name="capacity"><numeric-value number="8" unit="l"/></property></properties></tool>
+        <tool id="cup">cup<properties><property name="capacity"><numeric-value number="0.3" unit="l"/></property></properties></tool>
+        <tool id="whisk">whisk</tool>
+        <tool id="sieve">sieve</tool>
+        <tool id="spatula">spatula</tool>
+        <tool id="jug">jug<properties><property name="capacity"><numeric-value number="1" unit="l"/></property></properties></tool>
+        <tool id="baking-sheet">baking sheet</tool>
+        <tool id="dessert-plate">dessert plate</tool>
+        <tool id="spoon">spoon</tool>
+    </tools>
+    <tasks>
+        <task operation="measure" id="measure-mould-butter">
+            <options><option name="amount"><numeric-value number="40" unit="g"/></option></options>
+            <tools><tool ref="cup" reserved="true" soil="rinse"/></tools>
+            <inputs><input ref="butter"/></inputs>
+            <outputs><output id="butter-for-moulds" hold="120" hold-unit="minutes">soft butter</output></outputs>
+        </task>
+        <task operation="measure" id="measure-butter">
+            <options><option name="amount"><numeric-value number="150" unit="g"/></option></options>
+            <inputs><input ref="butter"/></inputs>
+            <outputs><output id="butter-for-batter">butter</output></outputs>
+        </task>
+        <task operation="measure" id="measure-chocolate">
+            <options><option name="amount"><numeric-value number="150" unit="g"/></option></options>
+            <inputs><input ref="chocolate"/></inputs>
+            <outputs><output id="chocolate-for-batter">dark chocolate</output></outputs>
+        </task>
+        <task operation="measure" id="measure-sugar">
+            <options><option name="amount"><numeric-value number="150" unit="g"/></option></options>
+            <inputs><input ref="sugar"/></inputs>
+            <outputs><output id="sugar-for-batter">sugar</output></outputs>
+        </task>
+        <task operation="measure" id="measure-flour">
+            <options><option name="amount"><numeric-value number="150" unit="g"/></option></options>
+            <tools><tool ref="cup" reserved="true" soil="rinse"/></tools>
+            <inputs><input ref="flour"/></inputs>
+            <outputs><output id="flour-for-batter">flour</output></outputs>
+        </task>
+        <task operation="measure" id="measure-eggs">
+            <options><option name="amount"><numeric-value number="3" unit="pieces"/></option></options>
+            <inputs><input ref="egg"/></inputs>
+            <outputs><output id="whole-eggs">eggs</output></outputs>
+        </task>
+        <task operation="measure" id="measure-eggs-for-yolks">
+            <options><option name="amount"><numeric-value number="3" unit="pieces"/></option></options>
+            <inputs><input ref="egg"/></inputs>
+            <outputs><output id="eggs-for-yolks">eggs</output></outputs>
+        </task>
+        <task operation="grease" id="butter-moulds">
+            <inputs><input ref="butter-for-moulds"/></inputs>
+            <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/><tool ref="pastry-brush" soil="wash"/></tools>
+            <outputs><output id="buttered-mould" amount="6" unit="fondant">buttered ramekin</output></outputs>
+            <instructions>
+                Brush the inside of each <tool ref="ramekin" reserved="true" qty="6" soil="wash"/> generously with
+                the <input ref="butter-for-moulds"/>, in upward strokes, using a <tool ref="pastry-brush" soil="wash"/>.
+            </instructions>
+        </task>
+        <task operation="dust" id="dust-moulds">
+            <inputs><input ref="buttered-mould"/><input ref="cocoa"/></inputs>
+            <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/></tools>
+            <outputs><output id="lined-mould" amount="6" unit="fondant">cocoa-dusted ramekin</output></outputs>
+            <instructions>
+                Spoon a little <input ref="cocoa"/> into each <input ref="buttered-mould"/>, turn it to coat the
+                butter and tap the excess into the next one.
+            </instructions>
+        </task>
+        <task operation="slice" id="chop-chocolate" requires="knife">
+            <options><option name="parts"><numeric-value number="20"/></option></options>
+            <inputs><input ref="chocolate-for-batter"/></inputs>
+            <tools><tool ref="knife" soil="rinse"/><tool ref="bowl" reserved="true" soil="wash"/></tools>
+            <outputs><output id="chopped-chocolate">chopped chocolate</output></outputs>
+            <instructions>Chop the <input ref="chocolate-for-batter"/> with a <tool ref="knife" soil="rinse"/> into a <tool ref="bowl" reserved="true" soil="wash"/>.</instructions>
+        </task>
+        <task operation="melt-over-water" id="melt-chocolate" requires="hot-pan">
+            <inputs><input ref="chopped-chocolate"/><input ref="butter-for-batter"/></inputs>
+            <tools><tool ref="bowl" reserved="true" soil="wash"/><tool ref="saucepan" soil="rinse"/></tools>
+            <outputs><output id="melted-chocolate">melted chocolate and butter</output></outputs>
+            <instructions>
+                Melt the <input ref="chopped-chocolate"/> with the <input ref="butter-for-batter"/> in the bowl set
+                over a <tool ref="saucepan" soil="rinse"/> of barely simmering water, stirring occasionally until smooth.
+            </instructions>
+        </task>
+        <task operation="rest" id="cool-chocolate">
+            <options><option name="duration"><numeric-value number="10" unit="minutes"/></option></options>
+            <inputs><input ref="melted-chocolate"/></inputs>
+            <tools><tool ref="bowl" reserved="true" soil="wash"/></tools>
+            <outputs><output id="cooled-chocolate" hold="20" hold-unit="minutes">cooled melted chocolate</output></outputs>
+            <instructions>Take the <input ref="melted-chocolate"/> off the heat and leave it to cool for <option name="duration"/>.</instructions>
+        </task>
+        <task operation="separate" id="separate-yolks">
+            <inputs><input ref="eggs-for-yolks"/></inputs>
+            <tools><tool ref="cup" soil="wash"/><tool ref="large-bowl" reserved="true" soil="wash"/></tools>
+            <outputs><output id="yolks" hold="30" hold-unit="minutes">egg yolks</output></outputs>
+            <instructions>
+                Separate the <input ref="eggs-for-yolks"/> over a <tool ref="cup" soil="wash"/>, dropping the yolks
+                into a <tool ref="large-bowl" reserved="true" soil="wash"/>; the whites are not needed.
+            </instructions>
+        </task>
+        <task operation="whisk" id="whisk-eggs-and-sugar">
+            <inputs><input ref="yolks"/><input ref="whole-eggs"/><input ref="sugar-for-batter"/></inputs>
+            <tools><tool ref="large-bowl" reserved="true" soil="wash"/><tool ref="whisk" soil="wash"/></tools>
+            <outputs><output id="egg-foam" hold="15" hold-unit="minutes">thick egg and sugar foam</output></outputs>
+            <instructions>
+                Whisk the <input ref="whole-eggs"/> and the <input ref="sugar-for-batter"/> with the
+                <input ref="yolks"/> using a <tool ref="whisk" soil="wash"/> until thick, pale and leaving a trail.
+            </instructions>
+        </task>
+        <task operation="fold" id="fold-in-flour">
+            <inputs><input ref="egg-foam"/><input ref="flour-for-batter"/></inputs>
+            <tools><tool ref="large-bowl" reserved="true" soil="wash"/><tool ref="sieve" soil="rinse"/><tool ref="spatula" reserved="true" soil="wash"/></tools>
+            <outputs><output id="egg-and-flour" hold="15" hold-unit="minutes">egg mixture with flour</output></outputs>
+            <instructions>
+                Sift the <input ref="flour-for-batter"/> through a <tool ref="sieve" soil="rinse"/> onto the
+                <input ref="egg-foam"/> and beat it in with a <tool ref="spatula" reserved="true" soil="wash"/>.
+            </instructions>
+        </task>
+        <task operation="fold" id="fold-in-chocolate">
+            <inputs><input ref="egg-and-flour"/><input ref="cooled-chocolate"/></inputs>
+            <tools><tool ref="large-bowl" reserved="true" soil="wash"/><tool ref="spatula" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="batter" hold="20" hold-unit="minutes">fondant batter</output>
+                <tool ref="bowl"/>
+            </outputs>
+            <instructions>
+                Beat the <input ref="cooled-chocolate"/> into the <input ref="egg-and-flour"/> in three additions
+                with the <tool ref="spatula" reserved="true" soil="wash"/>, to a loose, glossy batter.
+            </instructions>
+        </task>
+        <task operation="pour" id="batter-to-jug">
+            <inputs><input ref="batter"/></inputs>
+            <tools><tool ref="jug" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="batter-in-jug" hold="20" hold-unit="minutes">batter in the jug</output>
+                <tool ref="large-bowl"/>
+                <tool ref="spatula"/>
+            </outputs>
+            <instructions>Pour the <input ref="batter"/> into a <tool ref="jug" reserved="true" soil="wash"/>.</instructions>
+        </task>
+        <task operation="split" id="portion-batter">
+            <options><option name="parts"><numeric-value number="6"/></option></options>
+            <inputs><input ref="batter-in-jug"/></inputs>
+            <tools><tool ref="jug" reserved="true" soil="wash"/></tools>
+            <outputs><output id="batter-portion" amount="6" unit="fondant">sixth of the batter</output></outputs>
+            <instructions>Plan on a sixth of the <input ref="batter-in-jug"/> for each ramekin, about three quarters full.</instructions>
+        </task>
+        <task operation="pour" id="fill-moulds">
+            <inputs><input ref="batter-portion"/><input ref="lined-mould"/></inputs>
+            <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/></tools>
+            <outputs>
+                <output id="filled-mould" amount="6" unit="fondant">filled ramekin</output>
+                <tool ref="jug"/>
+            </outputs>
+            <instructions>Pour a <input ref="batter-portion"/> into each <input ref="lined-mould"/>.</instructions>
+        </task>
+        <task operation="place" id="moulds-on-tray">
+            <inputs><input ref="filled-mould"/></inputs>
+            <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/><tool ref="baking-sheet" reserved="true" soil="none"/></tools>
+            <outputs><output id="tray-of-fondants">tray of filled ramekins</output></outputs>
+            <instructions>Stand the six <input ref="filled-mould"/> on a <tool ref="baking-sheet" reserved="true" soil="none"/>.</instructions>
+        </task>
+        <task operation="chill" id="chill-fondants">
+            <options><option name="duration"><numeric-value number="1" unit="hours"/></option></options>
+            <inputs><input ref="tray-of-fondants"/></inputs>
+            <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/><tool ref="baking-sheet" reserved="true" soil="none"/></tools>
+            <outputs><output id="chilled-fondants" hold="120" hold-unit="minutes">chilled fondants</output></outputs>
+            <instructions>Chill the <input ref="tray-of-fondants"/> in the fridge for <option name="duration"/>.</instructions>
+        </task>
+        <task operation="bake-in-oven" id="bake-fondants" requires="oven">
+            <options><option name="temperature"><numeric-value number="200" unit="celsius"/></option><option name="duration"><numeric-value number="12" unit="minutes"/></option></options>
+            <inputs><input ref="chilled-fondants"/></inputs>
+            <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/><tool ref="baking-sheet" reserved="true" soil="none"/></tools>
+            <outputs><output id="baked-fondants" hold="1" hold-unit="minutes">baked fondants</output></outputs>
+            <instructions>
+                Bake the <input ref="chilled-fondants"/> at <option name="temperature"/> for
+                <option name="duration"/>, until the tops have set to a crust and the edges begin to shrink from the ramekins.
+            </instructions>
+        </task>
+        <task operation="rest" id="rest-fondants">
+            <options><option name="duration"><numeric-value number="1" unit="minutes"/></option></options>
+            <inputs><input ref="baked-fondants"/></inputs>
+            <tools><tool ref="ramekin" reserved="true" qty="6" soil="wash"/><tool ref="baking-sheet" reserved="true" soil="none"/></tools>
+            <outputs><output id="rested-fondants" hold="2" hold-unit="minutes">rested fondants</output></outputs>
+            <instructions>Let the <input ref="baked-fondants"/> stand for <option name="duration"/>.</instructions>
+        </task>
+        <task operation="unmould" id="turn-out-fondants">
+            <inputs><input ref="rested-fondants"/></inputs>
+            <tools><tool ref="dessert-plate" reserved="true" qty="6" soil="none"/></tools>
+            <outputs>
+                <output id="fondant-on-plate" amount="6" unit="fondant" hold="3" hold-unit="minutes">fondant on a plate</output>
+                <tool ref="ramekin"/>
+                <tool ref="baking-sheet"/>
+            </outputs>
+            <instructions>
+                Loosen each of the <input ref="rested-fondants"/> and turn it out onto a
+                <tool ref="dessert-plate" reserved="true" qty="6" soil="none"/>.
+            </instructions>
+        </task>
+        <task operation="spoon" id="add-ice-cream">
+            <inputs><input ref="fondant-on-plate"/><input ref="ice-cream"/></inputs>
+            <tools><tool ref="dessert-plate" reserved="true" qty="6" soil="none"/><tool ref="spoon" soil="rinse"/></tools>
+            <outputs><output id="fondant-plate" amount="6" unit="fondant" hold="3" hold-unit="minutes" final="true">chocolate fondant with vanilla ice cream</output></outputs>
+            <instructions>Set a scoop of <input ref="ice-cream"/> beside each <input ref="fondant-on-plate"/> with a <tool ref="spoon" soil="rinse"/>.</instructions>
+        </task>
+    </tasks>
+</recipe>

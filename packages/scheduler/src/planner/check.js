@@ -1,5 +1,13 @@
 // Plan invariants (README §6, spec §12). Returns a list of violation strings; empty = sound.
 
+/**
+ * Two items may hold one tool instance at the same time when they belong together: parts of one task, the batches of
+ * one stage (carriers travel along the chain) and consecutive streaming stages. `streamPairs`: Set of 'from>to'.
+ */
+export function sharedByDesign(a, b, streamPairs) {
+  return a.taskId === b.taskId || a.taskId.split('#')[0] === b.taskId.split('#')[0] || streamPairs.has(`${a.taskId}>${b.taskId}`) || streamPairs.has(`${b.taskId}>${a.taskId}`)
+}
+
 export function checkPlan(plan, graph, { minPassive = 180 } = {}) {
   const errors = []
   const byLane = new Map()
@@ -26,7 +34,9 @@ export function checkPlan(plan, graph, { minPassive = 180 } = {}) {
     for (let i = 1; i < list.length; i++) {
       // carriers are shared along a batch chain and between consecutive streaming stages; flag only unrelated simultaneous use
       const a = list[i - 1], b = list[i]
-      const related = a.taskId === b.taskId || a.taskId.split('#')[0] === b.taskId.split('#')[0] || streamPairs.has(`${a.taskId}>${b.taskId}`) || streamPairs.has(`${b.taskId}>${a.taskId}`)
+      const related = sharedByDesign(a, b, streamPairs)
+      // what two done items shared is history (two late starts may really have shared a bowl)
+      if (a.status === 'done' && b.status === 'done') continue
       if (!related && a.participantId !== b.participantId && b.start < a.end - 1) {
         errors.push(`tool ${inst} used by '${a.uuid}' and '${b.uuid}' at the same time`)
       }
@@ -44,17 +54,28 @@ export function checkPlan(plan, graph, { minPassive = 180 } = {}) {
       if (e.kind !== 'fs' && e.kind !== 'maxlag') continue
       const a = itemByTask.get(e.from), b = itemByTask.get(e.to)
       if (!a || !b) continue
-      if (b.start < a.end - 1000) errors.push(`precedence: '${e.to}' starts before '${e.from}' ends`)
+      // (a timer may be attended to a little before it ends when its step says so: completion.early)
+      const early = (graph.tasks[e.from]?.completion?.early || 0) * 1000
+      if (b.start < a.end - early - 1000) errors.push(`precedence: '${e.to}' starts before '${e.from}' ends`)
     }
   }
   // every critical/timed completion has exactly one appointment item
   if (graph) {
     const appts = new Map()
-    for (const lane of plan.lanes) for (const it of lane.items) if (it.kind === 'appointment') appts.set(it.taskId, (appts.get(it.taskId) || 0) + 1)
+    const open = new Set() // tasks with an item nobody has started yet
+    const seen = new Set()
+    for (const lane of plan.lanes) for (const it of lane.items) {
+      if (it.kind === 'appointment') appts.set(it.taskId, (appts.get(it.taskId) || 0) + 1)
+      seen.add(it.taskId)
+      if (it.status !== 'done' && it.status !== 'started') open.add(it.taskId)
+    }
     for (const t of Object.values(graph.tasks)) {
       if (t.completion && t.passive >= (minPassive || 180) && t.completion.urgency !== 'relaxed') {
         const own = appts.get(t.id) || 0
-        const viaSucc = graph.edges.filter((e) => e.from === t.id && e.kind === 'fs').some((e) => appts.get(e.to))
+        const followUps = graph.edges.filter((e) => e.from === t.id && e.kind === 'fs')
+        // a timer whose follow-up steps are done or under way is history, however they were handled
+        if (seen.has(t.id) && !open.has(t.id) && followUps.some((e) => seen.has(e.to)) && followUps.every((e) => !seen.has(e.to) || !open.has(e.to))) continue
+        const viaSucc = followUps.some((e) => appts.get(e.to))
         if (own + (viaSucc ? 1 : 0) === 0 && !plan.diagnostics.some((d) => d.code === 'NO_APPOINTMENT_HOLDER' && d.task === t.id)) {
           errors.push(`task ${t.id} has a ${t.completion.urgency} completion but no appointment`)
         }

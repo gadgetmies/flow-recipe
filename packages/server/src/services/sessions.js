@@ -17,7 +17,7 @@ const DEFAULT_PROFILE = {
 // stores a complete policy object so that clients always see every field.
 const DEFAULT_POLICY = {
   weights: { fair: 10, idle: 8, switch: 3, interrupt: 5, robust: 2, span: 1, stable: 4 },
-  switchMatrix: { sameContext: 0, sameDishSameStation: 15, sameDishOtherStation: 30, otherDish: 60, afterCleaning: 30, any: 10 },
+  switchMatrix: { sameContext: 0, any: 10, otherTool: 15, otherStation: 30, afterCleaning: 30, measuring: 10 },
   minChunkSeconds: 180,
   maxIdleStretchSeconds: 480,
   slackBufferFraction: 0.1,

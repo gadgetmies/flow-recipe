@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Pommes puree (French-style mashed potatoes), the side to coq-au-vin.xml in the five-course menu
+  (docs/five-course-menu.md).
+  Source: https://www.pbssocal.org/food/weekend-recipe-french-style-mashed-potatoes-pommes-puree (Cook's Illustrated /
+  America's Test Kitchen recipe as published by PBS SoCal; serves 8 in small spoonfuls). Made in full for 6. The
+  potatoes cook in the milk and butter, not in water. Instruction text is our own.
+  Modelling: the puree goes to the table in one warm bowl, not on the coq au vin's plates (two recipes cannot share a
+  plate); the source says to serve at once, so the hold is ten minutes.
+-->
+<recipe xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="recipe.xsd"
+        version="2" id="pommes-puree">
+    <title>Pommes purée</title>
+    <serving temperature="hot" hold="10" hold-unit="minutes"/>
+    <ingredients>
+        <ingredient id="potatoes">Yukon Gold potatoes<properties><property name="storage" value="counter"/><property name="quantity"><numeric-value number="900" unit="g"/></property></properties></ingredient>
+        <ingredient id="butter">unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="milk">whole milk<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="30" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="salt">salt</ingredient>
+        <ingredient id="white-pepper">ground white pepper<properties><property name="storage" value="spice-rack"/></properties></ingredient>
+    </ingredients>
+    <tools>
+        <tool id="peeler">peeler</tool>
+        <tool id="knife">knife</tool>
+        <tool id="sieve">fine sieve</tool>
+        <tool id="pot">large saucepan<properties><property name="capacity"><numeric-value number="4" unit="l"/></property></properties></tool>
+        <tool id="spoon">spoon</tool>
+        <tool id="large-bowl">large bowl<properties><property name="capacity"><numeric-value number="8" unit="l"/></property></properties></tool>
+        <tool id="food-mill">food mill</tool>
+        <tool id="whisk">whisk</tool>
+        <tool id="bowl">serving bowl<properties><property name="capacity"><numeric-value number="4" unit="l"/></property></properties></tool>
+    </tools>
+    <tasks>
+        <task operation="peel" id="peel-potatoes" requires="knife">
+            <inputs><input ref="potatoes"/></inputs>
+            <tools><tool ref="peeler" soil="rinse"/></tools>
+            <outputs><output id="peeled-potato" amount="6" unit="potato" hold="20" hold-unit="minutes">peeled potato</output></outputs>
+            <instructions>Peel each of the <input ref="potatoes"/> with a <tool ref="peeler" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="slice" id="cut-potatoes" requires="knife">
+            <options><option name="parts"><numeric-value number="36"/></option></options>
+            <inputs><input ref="peeled-potato"/></inputs>
+            <tools><tool ref="knife" soil="rinse"/><tool ref="sieve" reserved="true" soil="rinse"/></tools>
+            <outputs><output id="potato-pieces" hold="15" hold-unit="minutes">potato pieces</output></outputs>
+            <instructions>
+                Cut the <input ref="peeled-potato"/> into 2.5 cm pieces with a <tool ref="knife" soil="rinse"/>
+                and drop them into a <tool ref="sieve" reserved="true" soil="rinse"/>.
+            </instructions>
+        </task>
+        <task operation="rinse" id="rinse-potatoes">
+            <inputs><input ref="potato-pieces"/></inputs>
+            <tools><tool ref="sieve" reserved="true" soil="rinse"/></tools>
+            <outputs><output id="rinsed-potatoes" hold="20" hold-unit="minutes">rinsed potato pieces</output></outputs>
+            <instructions>Rinse the <input ref="potato-pieces"/> in the sieve under cold running water until the water runs clear.</instructions>
+        </task>
+        <task operation="measure" id="measure-butter">
+            <options><option name="amount"><numeric-value number="280" unit="g"/></option></options>
+            <inputs><input ref="butter"/></inputs>
+            <outputs><output id="butter-for-puree">butter</output></outputs>
+        </task>
+        <task operation="measure" id="measure-milk">
+            <options><option name="amount"><numeric-value number="320" unit="ml"/></option></options>
+            <inputs><input ref="milk"/></inputs>
+            <outputs><output id="milk-for-puree" hold="30" hold-unit="minutes">milk</output></outputs>
+        </task>
+        <task operation="incorporate" id="fill-pot">
+            <inputs><input ref="butter-for-puree"/><input ref="milk-for-puree"/><input ref="salt"/></inputs>
+            <tools><tool ref="pot" reserved="true" soil="none"/></tools>
+            <outputs><output id="milk-and-butter">milk, butter and salt</output></outputs>
+            <instructions>
+                Put the <input ref="butter-for-puree"/>, the <input ref="milk-for-puree"/> and a teaspoon of
+                <input ref="salt"/> into a <tool ref="pot" reserved="true" soil="none"/>.
+            </instructions>
+        </task>
+        <task operation="melt" id="melt-butter-in-milk" requires="hot-pan">
+            <inputs><input ref="milk-and-butter"/></inputs>
+            <tools><tool ref="pot" reserved="true" soil="none"/></tools>
+            <outputs><output id="warm-milk-and-butter" hold="5" hold-unit="minutes">melted butter and milk</output></outputs>
+            <instructions>Warm the <input ref="milk-and-butter"/> over low heat until the butter has melted.</instructions>
+        </task>
+        <task operation="incorporate" id="add-potatoes">
+            <inputs><input ref="warm-milk-and-butter"/><input ref="rinsed-potatoes"/></inputs>
+            <tools><tool ref="pot" reserved="true" soil="none"/></tools>
+            <outputs>
+                <output id="potatoes-in-milk">potatoes in milk and butter</output>
+                <tool ref="sieve"/>
+            </outputs>
+            <instructions>Tip the <input ref="rinsed-potatoes"/> into the <input ref="warm-milk-and-butter"/>.</instructions>
+        </task>
+        <task operation="simmer" id="simmer-potatoes" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="35" unit="minutes"/></option></options>
+            <inputs><input ref="potatoes-in-milk"/></inputs>
+            <tools><tool ref="pot" reserved="true" soil="none"/><tool ref="spoon" reserved="true" soil="wash"/></tools>
+            <outputs><output id="tender-potatoes" hold="5" hold-unit="minutes">tender potatoes in milk and butter</output></outputs>
+            <instructions>
+                Bring the <input ref="potatoes-in-milk"/> just to the boil, turn the heat to low, half cover and
+                simmer gently for <option name="duration"/>, stirring with a
+                <tool ref="spoon" reserved="true" soil="wash"/> at every check, until a knife slips through a piece.
+            </instructions>
+        </task>
+        <task operation="drain" id="drain-potatoes">
+            <inputs><input ref="tender-potatoes"/></inputs>
+            <tools><tool ref="pot" reserved="true" soil="none"/><tool ref="sieve" reserved="true" soil="wash"/><tool ref="large-bowl" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="drained-potatoes" hold="5" hold-unit="minutes">drained potatoes</output>
+                <output id="cooking-liquid" hold="5" hold-unit="minutes">buttery cooking liquid</output>
+                <tool ref="spoon"/>
+            </outputs>
+            <instructions>
+                Drain the <input ref="tender-potatoes"/> through the <tool ref="sieve" reserved="true" soil="wash"/>
+                set over a <tool ref="large-bowl" reserved="true" soil="wash"/>, keeping the liquid.
+            </instructions>
+        </task>
+        <task operation="pour" id="return-liquid">
+            <inputs><input ref="cooking-liquid"/></inputs>
+            <tools><tool ref="pot" reserved="true" soil="none"/></tools>
+            <outputs>
+                <output id="liquid-in-pot" hold="10" hold-unit="minutes">cooking liquid in the pan</output>
+                <tool ref="large-bowl"/>
+            </outputs>
+            <instructions>Pour the <input ref="cooking-liquid"/> back into the wiped-out pan over low heat.</instructions>
+        </task>
+        <task operation="mill" id="mill-potatoes">
+            <inputs><input ref="drained-potatoes"/><input ref="liquid-in-pot"/></inputs>
+            <tools><tool ref="food-mill" soil="wash"/><tool ref="pot" reserved="true" soil="none"/></tools>
+            <outputs>
+                <output id="milled-potatoes" hold="3" hold-unit="minutes">milled potatoes on the liquid</output>
+                <tool ref="sieve"/>
+            </outputs>
+            <instructions>
+                Pass the <input ref="drained-potatoes"/> through a <tool ref="food-mill" soil="wash"/> fitted
+                with its finest disc, straight onto the <input ref="liquid-in-pot"/>.
+            </instructions>
+        </task>
+        <task operation="whisk" id="whisk-puree">
+            <inputs><input ref="milled-potatoes"/></inputs>
+            <tools><tool ref="pot" reserved="true" soil="none"/><tool ref="whisk" reserved="true" soil="wash"/></tools>
+            <outputs><output id="puree" hold="5" hold-unit="minutes">potato purée</output></outputs>
+            <instructions>
+                Whisk the <input ref="milled-potatoes"/> with a <tool ref="whisk" reserved="true" soil="wash"/>
+                just until smooth and almost pourable.
+            </instructions>
+        </task>
+        <task operation="sprinkle" id="season-puree">
+            <inputs><input ref="puree"/><input ref="salt"/><input ref="white-pepper"/></inputs>
+            <tools><tool ref="pot" reserved="true" soil="none"/><tool ref="whisk" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="seasoned-puree" hold="10" hold-unit="minutes">seasoned potato purée</output>
+                <tool ref="whisk"/>
+            </outputs>
+            <instructions>Whisk <input ref="salt"/> and <input ref="white-pepper"/> to taste into the <input ref="puree"/>.</instructions>
+        </task>
+        <task operation="transfer" id="dish-up-puree">
+            <inputs><input ref="seasoned-puree"/></inputs>
+            <tools><tool ref="bowl" reserved="true" soil="none"/><tool ref="pot" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="puree-in-bowl" hold="10" hold-unit="minutes" final="true">pommes purée</output>
+                <tool ref="pot"/>
+            </outputs>
+            <instructions>Scrape the <input ref="seasoned-puree"/> into a warm <tool ref="bowl" reserved="true" soil="none"/> for the table.</instructions>
+        </task>
+    </tasks>
+</recipe>

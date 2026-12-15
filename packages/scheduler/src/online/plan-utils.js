@@ -2,6 +2,7 @@
 // returns a plan returns a new object; lanes and items are copied, never mutated in place.
 
 import { mergePolicy, normaliseParticipant } from '../planner/policy.js'
+import { sharedByDesign } from '../planner/check.js'
 
 /** Item kinds that represent something a participant actually does. */
 export const WORK_KINDS = new Set(['work', 'resume', 'appointment', 'cleaning', 'check', 'setup'])
@@ -127,6 +128,13 @@ export function projectedEnd(state, item, now) {
   return item.end
 }
 
+/** When an appointment's window opens: window.earliest, else its timer, else its planned start (epoch ms). */
+export function appointmentOpensAt(item) {
+  if (item.window && item.window.earliest !== undefined && item.window.earliest !== null) return item.window.earliest
+  if (item.timer && item.timer.firesAt) return item.timer.firesAt
+  return item.start
+}
+
 /** Number of units an item covers. */
 export function unitsOf(state, item) {
   if (item.units) return item.units.to - item.units.from + 1
@@ -145,4 +153,59 @@ export function shiftItem(item, deltaMs) {
     window: item.window ? { earliest: item.window.earliest + deltaMs, latest: item.window.latest + deltaMs } : item.window,
     timer: item.timer ? { ...item.timer, firesAt: item.timer.firesAt + deltaMs } : item.timer,
   }
+}
+
+/**
+ * Derive the times from the order (docs/scheduler-review.md, proposal S2). The order is the plan: the sequence of each
+ * lane, the sequence of the steps that use one tool, and the steps each step waits for. A planned item starts no
+ * earlier than the item before it in its lane has ended, the tools it takes are free and the steps it depends on are
+ * over (their timers included); items only move later, done and started items stay where they are. A step held up by
+ * another lane or a tool takes its place in its own lane by its new time, so work behind it that is free to go goes. A delay then moves what follows from it and nothing else, and a step can never stand ahead of
+ * the step it waits for. Checks (a glance at the pot) keep their time.
+ * @returns {{ plan: object, lateAppointments: Item[] }} `lateAppointments`: timed follow-ups that no longer fit their
+ *   window, which is a reason to re-plan
+ */
+export function settle(plan, graph) {
+  const stream = new Set((graph?.edges || []).filter((e) => e.kind === 'stream').map((e) => `${e.from}>${e.to}`))
+  const sequenced = (it) => WORK_KINDS.has(it.kind) && it.kind !== 'check'
+  const ofTask = (it) => sequenced(it) && !/@done$/.test(it.uuid)
+  const moved = new Map() // uuid → item with its new times
+  const cur = (it) => moved.get(it.uuid) || it
+  for (let round = 0; round < 200; round++) {
+    let changed = false
+    const overAt = new Map() // taskId → when the task is over
+    const users = new Map() // tool instance → items that take it
+    for (const lane of plan.lanes) for (const raw of lane.items) {
+      const it = cur(raw)
+      if (ofTask(it)) overAt.set(it.taskId, Math.max(overAt.get(it.taskId) ?? -Infinity, it.passiveUntil ?? it.end))
+      if (sequenced(it)) for (const t of it.tools || []) { if (!users.has(t.instanceId)) users.set(t.instanceId, []); users.get(t.instanceId).push(it) }
+    }
+    for (const lane of plan.lanes) {
+      let free = -Infinity
+      for (const it of lane.items.filter(sequenced).map(cur).sort((a, b) => a.start - b.start)) {
+        if (it.status === 'planned') {
+          let at = it.start
+          for (const dep of it.dependencies || []) if (dep !== it.taskId && !stream.has(`${dep}>${it.taskId}`) && overAt.has(dep)) at = Math.max(at, overAt.get(dep))
+          for (const t of it.tools || []) for (const o of users.get(t.instanceId)) {
+            if (o.participantId !== it.participantId && (o.start < it.start || (o.start === it.start && o.uuid < it.uuid)) && !sharedByDesign(o, it, stream)) at = Math.max(at, o.end)
+          }
+          // moved by what it waits for: its place in the lane may be further back now, so the next round sequences it
+          const waits = at > it.start
+          if (!waits) at = Math.max(at, free)
+          if (at > it.start) {
+            const by = at - it.start
+            moved.set(it.uuid, { ...it, plannedStart: it.plannedStart ?? it.start, plannedEnd: it.plannedEnd ?? it.end, start: at, end: it.end + by, passiveUntil: it.passiveUntil ? it.passiveUntil + by : it.passiveUntil, timer: it.timer && it.kind !== 'appointment' ? { ...it.timer, firesAt: it.timer.firesAt + by } : it.timer })
+            changed = true
+          }
+          if (waits) continue
+        }
+        free = Math.max(free, cur(it).end)
+      }
+    }
+    if (!changed) break
+  }
+  if (!moved.size) return { plan, lateAppointments: [] }
+  const lanes = plan.lanes.map((lane) => (lane.items.some((it) => moved.has(it.uuid)) ? { ...lane, items: sortItems(lane.items.map(cur)) } : lane))
+  const lateAppointments = [...moved.values()].filter((it) => it.kind === 'appointment' && it.start > (it.window ? it.window.latest : it.plannedStart))
+  return { plan: { ...plan, lanes }, lateAppointments }
 }

@@ -1,0 +1,300 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Coq au vin, the main course of the five-course menu (docs/five-course-menu.md); served with pommes-puree.xml.
+  Source: https://www.onceuponachef.com/recipes/coq-au-vin.html (Jenn Segal, Once Upon a Chef; serves 4, cooked
+  entirely on the hob), scaled by 1.5 to 12 thighs for 6. Instruction text is our own.
+  Modelling:
+  - the casserole browns four thighs at a time (its capacity makes the three rounds); the browned thighs wait on a tray;
+  - after the braise the thighs are counted as "piece", not "thigh": the casserole's capacity is in thighs and would
+    otherwise split the lifting out and the skinning into rounds of four as well;
+  - the casserole stays reserved from the pancetta to the plates, so it is never washed between steps (soil "none"
+    on the steps that leave something in it for the next one);
+  - the source's "taste and adjust the seasoning" is part of the last stir.
+-->
+<recipe xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="recipe.xsd"
+        version="2" id="coq-au-vin">
+    <title>Coq au vin</title>
+    <serving temperature="hot" hold="5" hold-unit="minutes"/>
+    <ingredients>
+        <ingredient id="olive-oil">olive oil</ingredient>
+        <ingredient id="pancetta">diced pancetta<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property><property name="quantity"><numeric-value number="170" unit="g"/></property></properties></ingredient>
+        <ingredient id="chicken">bone-in, skin-on chicken thighs<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="30" unit="minutes"/></property><property name="quantity"><numeric-value number="12" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="salt">salt</ingredient>
+        <ingredient id="black-pepper">black pepper<properties><property name="storage" value="spice-rack"/></properties></ingredient>
+        <ingredient id="onion">yellow onions<properties><property name="storage" value="counter"/><property name="quantity"><numeric-value number="2" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="garlic">garlic<properties><property name="storage" value="counter"/><property name="quantity"><numeric-value number="6" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="carrots">carrots<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="240" unit="minutes"/></property><property name="quantity"><numeric-value number="5" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="cognac">Cognac<properties><property name="storage" value="bar"/></properties></ingredient>
+        <ingredient id="red-wine">red Burgundy or other Pinot Noir</ingredient>
+        <ingredient id="stock">chicken stock</ingredient>
+        <ingredient id="tomato-paste">tomato paste</ingredient>
+        <ingredient id="balsamic">balsamic vinegar</ingredient>
+        <ingredient id="sugar">sugar</ingredient>
+        <ingredient id="thyme">fresh thyme leaves<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="bay-leaf">bay leaves<properties><property name="storage" value="spice-rack"/></properties></ingredient>
+        <ingredient id="mushrooms">sliced cremini mushrooms<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property><property name="quantity"><numeric-value number="340" unit="g"/></property></properties></ingredient>
+        <ingredient id="butter">unsalted butter<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="flour">plain flour</ingredient>
+    </ingredients>
+    <tools>
+        <!-- four thighs fit the bottom of the casserole in one layer -->
+        <tool id="casserole">casserole<properties><property name="capacity"><numeric-value number="4" unit="thigh"/></property></properties></tool>
+        <tool id="pan">frying pan</tool>
+        <tool id="tray">tray</tool>
+        <tool id="tongs">tongs</tool>
+        <tool id="spoon">spoon</tool>
+        <tool id="fork">fork</tool>
+        <tool id="knife">knife</tool>
+        <tool id="cup">cup<properties><property name="capacity"><numeric-value number="0.3" unit="l"/></property></properties></tool>
+        <tool id="bowl">bowl<properties><property name="capacity"><numeric-value number="4" unit="l"/></property></properties></tool>
+        <tool id="ladle">ladle</tool>
+        <tool id="dinner-plate">dinner plate</tool>
+    </tools>
+    <tasks>
+        <task operation="saute" id="fry-pancetta" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="6" unit="minutes"/></option></options>
+            <inputs><input ref="pancetta"/><input ref="olive-oil"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/></tools>
+            <outputs><output id="pancetta-in-pot" hold="2" hold-unit="minutes">crisp pancetta</output></outputs>
+            <instructions>
+                Fry the <input ref="pancetta"/> in a tablespoon of <input ref="olive-oil"/> in a
+                <tool ref="casserole" reserved="true" soil="none"/> over medium heat for <option name="duration"/>,
+                until the fat has run and the pieces are crisp.
+            </instructions>
+        </task>
+        <task operation="transfer" id="lift-out-pancetta">
+            <inputs><input ref="pancetta-in-pot"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="cup" reserved="true" soil="wash"/><tool ref="spoon" soil="wash"/></tools>
+            <outputs>
+                <output id="crisp-pancetta">crisp pancetta</output>
+                <output id="pancetta-fat" hold="20" hold-unit="minutes">pancetta fat in the casserole</output>
+            </outputs>
+            <instructions>
+                Lift the <input ref="pancetta-in-pot"/> into a <tool ref="cup" reserved="true" soil="wash"/> with a
+                <tool ref="spoon" soil="wash"/>, leaving the fat behind in the casserole.
+            </instructions>
+        </task>
+        <task operation="sprinkle" id="season-chicken">
+            <inputs><input ref="chicken"/><input ref="salt"/><input ref="black-pepper"/></inputs>
+            <tools><tool ref="tray" reserved="true" soil="wash"/></tools>
+            <outputs><output id="seasoned-thigh" amount="12" unit="thigh" hold="30" hold-unit="minutes">seasoned chicken thigh</output></outputs>
+            <instructions>
+                Lay the <input ref="chicken"/> on a <tool ref="tray" reserved="true" soil="wash"/> and season each
+                thigh all over with <input ref="salt"/> and <input ref="black-pepper"/>.
+            </instructions>
+        </task>
+        <task operation="brown" id="brown-chicken" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="5" unit="minutes"/></option></options>
+            <inputs><input ref="seasoned-thigh"/><input ref="pancetta-fat"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="tongs" soil="wash"/><tool ref="tray" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="browned-thigh" amount="12" unit="thigh">browned chicken thigh</output>
+                <output id="fond">browned bits and fat in the casserole</output>
+            </outputs>
+            <instructions>
+                Brown four of the <input ref="seasoned-thigh"/> skin side down in the <input ref="pancetta-fat"/>
+                over medium-high heat for <option name="duration"/>, lifting them back onto the tray with
+                <tool ref="tongs" soil="wash"/> once the skin is deep golden.
+            </instructions>
+        </task>
+        <task operation="slice" id="chop-onions" requires="knife">
+            <options><option name="parts"><numeric-value number="16"/></option></options>
+            <outputs><output id="chopped-onion">chopped onion</output></outputs>
+            <instructions>Peel the <input ref="onion"/> and chop them roughly with a <tool ref="knife" soil="rinse"/> into a <tool ref="bowl" reserved="true" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="slice" id="chop-garlic" requires="knife">
+            <options><option name="parts"><numeric-value number="12"/></option></options>
+            <outputs><output id="chopped-garlic">chopped garlic</output></outputs>
+            <instructions>Peel the six cloves of <input ref="garlic"/> and chop them roughly with a <tool ref="knife" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="slice" id="cut-carrots" requires="knife">
+            <options><option name="parts"><numeric-value number="36"/></option></options>
+            <outputs><output id="carrot-chunks">carrot chunks</output></outputs>
+            <instructions>Peel the <input ref="carrots"/> and cut them on the slant into chunks a good centimetre thick with a <tool ref="knife" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="measure" id="measure-wine">
+            <options><option name="amount"><numeric-value number="900" unit="ml"/></option></options>
+            <inputs><input ref="red-wine"/></inputs>
+            <outputs><output id="wine-for-braise">red wine</output></outputs>
+        </task>
+        <task operation="measure" id="measure-stock">
+            <options><option name="amount"><numeric-value number="900" unit="ml"/></option></options>
+            <inputs><input ref="stock"/></inputs>
+            <outputs><output id="stock-for-braise">chicken stock</output></outputs>
+        </task>
+        <task operation="measure" id="measure-butter">
+            <options><option name="amount"><numeric-value number="85" unit="g"/></option></options>
+            <inputs><input ref="butter"/></inputs>
+            <outputs><output id="butter-for-paste" hold="90" hold-unit="minutes">soft butter</output></outputs>
+        </task>
+        <task operation="measure" id="measure-flour">
+            <options><option name="amount"><numeric-value number="45" unit="g"/></option></options>
+            <inputs><input ref="flour"/></inputs>
+            <outputs><output id="flour-for-paste">flour</output></outputs>
+        </task>
+        <task operation="saute" id="soften-onions" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="4" unit="minutes"/></option></options>
+            <inputs><input ref="chopped-onion"/><input ref="fond"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="spoon" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="softened-onion" hold="2" hold-unit="minutes">softened onion</output>
+                <tool ref="bowl"/>
+            </outputs>
+            <instructions>
+                Pour off all but two tablespoons of the <input ref="fond"/> and cook the
+                <input ref="chopped-onion"/> in it over medium-low heat for <option name="duration"/>, stirring
+                with a <tool ref="spoon" reserved="true" soil="wash"/>, until soft and just colouring.
+            </instructions>
+        </task>
+        <task operation="saute" id="cook-garlic" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="1" unit="minutes"/></option></options>
+            <inputs><input ref="softened-onion"/><input ref="chopped-garlic"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="spoon" reserved="true" soil="wash"/></tools>
+            <outputs><output id="aromatics" hold="1" hold-unit="minutes">onion and garlic</output></outputs>
+            <instructions>Stir the <input ref="chopped-garlic"/> into the <input ref="softened-onion"/> and cook for <option name="duration"/> until fragrant.</instructions>
+        </task>
+        <task operation="deglaze" id="deglaze-with-cognac" requires="hot-pan">
+            <inputs><input ref="aromatics"/><input ref="cognac"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="spoon" reserved="true" soil="wash"/></tools>
+            <outputs><output id="deglazed-base" hold="5" hold-unit="minutes">deglazed onion and garlic</output></outputs>
+            <instructions>
+                Pour 90 ml of <input ref="cognac"/> over the <input ref="aromatics"/> and scrape the browned bits
+                off the bottom with the <tool ref="spoon" reserved="true" soil="wash"/> until the liquid has boiled away.
+            </instructions>
+        </task>
+        <task operation="incorporate" id="add-braising-liquid">
+            <inputs>
+                <input ref="deglazed-base"/><input ref="wine-for-braise"/><input ref="stock-for-braise"/>
+                <input ref="tomato-paste"/><input ref="balsamic"/><input ref="sugar"/><input ref="thyme"/><input ref="bay-leaf"/><input ref="salt"/>
+            </inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/></tools>
+            <outputs><output id="braising-liquid">wine and stock in the casserole</output></outputs>
+            <instructions>
+                Add the <input ref="wine-for-braise"/>, the <input ref="stock-for-braise"/>, two tablespoons of
+                <input ref="tomato-paste"/>, a tablespoon of <input ref="balsamic"/>, two teaspoons of
+                <input ref="sugar"/>, a tablespoon and a half of <input ref="thyme"/>, two <input ref="bay-leaf"/>
+                and three quarters of a teaspoon of <input ref="salt"/> to the <input ref="deglazed-base"/>.
+            </instructions>
+        </task>
+        <task operation="reduce" id="reduce-wine" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="15" unit="minutes"/></option></options>
+            <inputs><input ref="braising-liquid"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/></tools>
+            <outputs><output id="reduced-liquid" hold="10" hold-unit="minutes">reduced wine and stock</output></outputs>
+            <instructions>Bring the <input ref="braising-liquid"/> to the boil and let it bubble gently, uncovered, over medium heat for <option name="duration"/>.</instructions>
+        </task>
+        <task operation="incorporate" id="add-chicken-and-carrots">
+            <inputs><input ref="reduced-liquid"/><input ref="browned-thigh"/><input ref="carrot-chunks"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/></tools>
+            <outputs>
+                <output id="chicken-in-liquid">chicken and carrots in the wine</output>
+                <tool ref="tray"/>
+            </outputs>
+            <instructions>
+                Nestle the <input ref="browned-thigh"/>, with the juices from the tray, and the
+                <input ref="carrot-chunks"/> into the <input ref="reduced-liquid"/>.
+            </instructions>
+        </task>
+        <task operation="simmer" id="braise-chicken" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="30" unit="minutes"/></option></options>
+            <inputs><input ref="chicken-in-liquid"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/></tools>
+            <outputs><output id="braised-chicken" hold="10" hold-unit="minutes">braised chicken</output></outputs>
+            <instructions>
+                Bring the <input ref="chicken-in-liquid"/> to a simmer, cover and cook over low heat for
+                <option name="duration"/>, until the chicken and the carrots are cooked through.
+            </instructions>
+        </task>
+        <task operation="saute" id="fry-mushrooms" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="5" unit="minutes"/></option></options>
+            <inputs><input ref="mushrooms"/><input ref="olive-oil"/><input ref="salt"/></inputs>
+            <tools><tool ref="pan" reserved="true" soil="wash"/></tools>
+            <outputs><output id="fried-mushrooms">golden mushrooms</output></outputs>
+            <instructions>
+                Fry the <input ref="mushrooms"/> with a pinch of <input ref="salt"/> in two tablespoons of
+                <input ref="olive-oil"/> in a <tool ref="pan" reserved="true" soil="wash"/> over medium heat for
+                <option name="duration"/>, until golden.
+            </instructions>
+        </task>
+        <task operation="mix" id="make-beurre-manie">
+            <inputs><input ref="butter-for-paste"/><input ref="flour-for-paste"/></inputs>
+            <tools><tool ref="fork" soil="wash"/></tools>
+            <outputs><output id="beurre-manie">butter and flour paste</output></outputs>
+            <instructions>Mash the <input ref="butter-for-paste"/> and the <input ref="flour-for-paste"/> to a smooth paste with a <tool ref="fork" soil="wash"/>.</instructions>
+        </task>
+        <task operation="transfer" id="lift-out-chicken">
+            <inputs><input ref="braised-chicken"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="tray" reserved="true" soil="wash"/><tool ref="tongs" soil="wash"/></tools>
+            <outputs>
+                <output id="cooked-thigh" amount="12" unit="piece" hold="20" hold-unit="minutes">braised chicken thigh</output>
+                <output id="cooking-liquid" hold="5" hold-unit="minutes">braising liquid and carrots</output>
+            </outputs>
+            <instructions>Lift the thighs out of the <input ref="braised-chicken"/> onto a <tool ref="tray" reserved="true" soil="wash"/> with <tool ref="tongs" soil="wash"/>.</instructions>
+        </task>
+        <task operation="incorporate" id="whisk-in-paste">
+            <inputs><input ref="cooking-liquid"/><input ref="beurre-manie"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="spoon" reserved="true" soil="wash"/></tools>
+            <outputs><output id="sauce-with-paste" hold="2" hold-unit="minutes">sauce with the paste stirred in</output></outputs>
+            <instructions>Stir three quarters of the <input ref="beurre-manie"/> into the <input ref="cooking-liquid"/> over medium heat until it has dissolved.</instructions>
+        </task>
+        <task operation="reduce" id="thicken-sauce" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="6" unit="minutes"/></option></options>
+            <inputs><input ref="sauce-with-paste"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/></tools>
+            <outputs><output id="thickened-sauce" hold="10" hold-unit="minutes">thickened sauce</output></outputs>
+            <instructions>Boil the <input ref="sauce-with-paste"/> gently for <option name="duration"/> until it coats the back of a spoon.</instructions>
+        </task>
+        <task operation="trim" id="skin-chicken">
+            <inputs><input ref="cooked-thigh"/></inputs>
+            <tools><tool ref="tray" reserved="true" soil="wash"/></tools>
+            <outputs><output id="skinned-thigh" amount="12" unit="piece" hold="15" hold-unit="minutes">skinned chicken thigh</output></outputs>
+            <instructions>Pull the skin off each <input ref="cooked-thigh"/> and discard it.</instructions>
+        </task>
+        <task operation="incorporate" id="return-chicken">
+            <inputs><input ref="thickened-sauce"/><input ref="skinned-thigh"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/></tools>
+            <outputs>
+                <output id="chicken-in-sauce">chicken in the sauce</output>
+                <tool ref="tray"/>
+            </outputs>
+            <instructions>Put the <input ref="skinned-thigh"/> and the juices from the tray back into the <input ref="thickened-sauce"/>.</instructions>
+        </task>
+        <task operation="simmer" id="finish-simmer" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="10" unit="minutes"/></option></options>
+            <inputs><input ref="chicken-in-sauce"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/></tools>
+            <outputs><output id="simmered-coq" hold="15" hold-unit="minutes">chicken simmered in the sauce</output></outputs>
+            <instructions>Simmer the <input ref="chicken-in-sauce"/> uncovered for <option name="duration"/>.</instructions>
+        </task>
+        <task operation="incorporate" id="add-mushrooms-and-pancetta">
+            <inputs><input ref="simmered-coq"/><input ref="fried-mushrooms"/><input ref="crisp-pancetta"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="none"/><tool ref="spoon" reserved="true" soil="wash"/></tools>
+            <outputs>
+                <output id="finished-coq" hold="15" hold-unit="minutes">coq au vin</output>
+                <tool ref="pan"/>
+                <tool ref="cup"/>
+                <tool ref="spoon"/>
+            </outputs>
+            <instructions>
+                Stir the <input ref="fried-mushrooms"/> and the <input ref="crisp-pancetta"/> into the
+                <input ref="simmered-coq"/>, tasting for salt and pepper.
+            </instructions>
+        </task>
+        <task operation="split" id="portion-coq">
+            <options><option name="parts"><numeric-value number="6"/></option></options>
+            <inputs><input ref="finished-coq"/></inputs>
+            <tools><tool ref="casserole" reserved="true" soil="wash"/></tools>
+            <outputs><output id="coq-portion" amount="6" unit="portion" hold="5" hold-unit="minutes">two thighs with sauce</output></outputs>
+            <instructions>Count two thighs with carrots, mushrooms and sauce from the <input ref="finished-coq"/> for each of the six plates.</instructions>
+        </task>
+        <task operation="plate" id="plate-coq">
+            <inputs><input ref="coq-portion"/></inputs>
+            <tools><tool ref="dinner-plate" reserved="true" qty="6" soil="none"/><tool ref="ladle" soil="wash"/></tools>
+            <outputs>
+                <output id="coq-plate" amount="6" unit="portion" hold="5" hold-unit="minutes" final="true">coq au vin</output>
+                <tool ref="casserole"/>
+            </outputs>
+            <instructions>Ladle each <input ref="coq-portion"/> onto a warm <tool ref="dinner-plate" reserved="true" qty="6" soil="none"/> with a <tool ref="ladle" soil="wash"/>.</instructions>
+        </task>
+    </tasks>
+</recipe>

@@ -17,10 +17,10 @@
         <ingredient id="cream-of-tartar">cream of tartar</ingredient>
         <ingredient id="salt">salt</ingredient>
         <ingredient id="raspberries">raspberries<properties><property name="storage" value="fridge"/></properties></ingredient>
-        <ingredient id="ground-coriander">ground coriander</ingredient>
-        <ingredient id="gin">gin</ingredient>
+        <ingredient id="ground-coriander">ground coriander<properties><property name="storage" value="spice-rack"/></properties></ingredient>
+        <ingredient id="gin">gin<properties><property name="storage" value="bar"/></properties></ingredient>
         <ingredient id="xanthan">xanthan</ingredient>
-        <ingredient id="lime">lime</ingredient>
+        <ingredient id="lime">lime<properties><property name="storage" value="fruit-bowl"/></properties></ingredient>
     </ingredients>
     <tools>
         <tool id="silicone-cake-mould" type="cake-mould">silicone cake mould<properties>

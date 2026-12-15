@@ -32,7 +32,7 @@ test('catalogue has every client operation plus clean and serve', () => {
 test('parsed attributes', () => {
   const spherify = catalogue.spherify
   assert.equal(spherify.title, 'Roll into balls')
-  assert.deepEqual(spherify.time, { model: 'per-unit', active: 0, perUnit: 15, passive: 0, passiveFrom: null })
+  assert.deepEqual(spherify.time, { model: 'per-unit', active: 0, perUnit: 15, passive: 0, passiveFrom: null, activeFrom: null })
   assert.equal(spherify.divisible, 'units')
   assert.equal(spherify.minChunk, 180)
   assert.equal(spherify.preemptible, 'units')
@@ -241,11 +241,11 @@ recipe.tasks[3].options = { duration: { number: 30, unit: 'seconds' } }
 const byId = (id) => recipe.tasks.find((t) => t.id === id)
 
 test('instruction text from templates', () => {
-  assert.equal(instructionText(byId('measure-flour'), recipe, catalogue), 'Measure 900 g white bread flour into bowl using kitchen scale')
+  assert.equal(instructionText(byId('measure-flour'), recipe, catalogue), 'Measure 900 g white bread flour into a bowl using a kitchen scale')
   assert.equal(instructionText(byId('measure-sugar'), recipe, catalogue), 'Measure 2 dl sugar')
-  assert.equal(instructionText(byId('mix-dough'), recipe, catalogue), 'Mix flour, sugar & 2 egg with whisk in bowl')
-  assert.equal(instructionText(byId('chill-dough'), recipe, catalogue), 'Chill dough for 1 hour')
-  assert.equal(instructionText(byId('chill-dough'), recipe, catalogue, { batch: { index: 2, of: 4 } }), 'Chill dough for 1 hour (batch 2 of 4)')
+  assert.equal(instructionText(byId('mix-dough'), recipe, catalogue), 'Mix the flour, the sugar & 2 eggs with a whisk in a bowl')
+  assert.equal(instructionText(byId('chill-dough'), recipe, catalogue), 'Chill the dough for 1 hour')
+  assert.equal(instructionText(byId('chill-dough'), recipe, catalogue, { batch: { index: 2, of: 4 } }), 'Chill the dough for 1 hour (batch 2 of 4)')
 })
 
 test('instruction text from <instructions> mixed content', () => {
@@ -269,7 +269,7 @@ test('instruction text for a join and for unresolved refs', () => {
     ],
   }
   const model = { ...recipe, tasks: [...recipe.tasks, join] }
-  assert.equal(instructionText(join, model, catalogue), 'Crumble yeast-50g. Incorporate crumbled yeast into warm-milk')
-  assert.equal(instructionText({ operation: 'nonsense', inputs: [{ ref: 'x' }] }, {}, catalogue), 'nonsense x')
+  assert.equal(instructionText(join, model, catalogue), 'Crumble the yeast-50g. Incorporate the crumbled yeast into the warm-milk')
+  assert.equal(instructionText({ operation: 'nonsense', inputs: [{ ref: 'x' }] }, {}, catalogue), 'nonsense the x')
   assert.equal(instructionText({ operation: 'whip', inputs: [] }, null, null), 'Whip')
 })

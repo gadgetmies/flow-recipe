@@ -1,21 +1,29 @@
 // Instruction text for a task (README §3), ported from the client's operations.js `instruction` functions to the
 // RecipeModel. Never throws on missing names: an unresolved ref renders as its id.
 
-import { isMass, isVolume, isTime, isCount, normaliseAmount, canonicalUnit } from '../units.js'
+import { isMass, isVolume, isTime, isCount, normaliseAmount, canonicalUnit, toBase } from '../units.js'
+
+/** Unit systems for amounts in instructions (policy.units): 'grams' (metric, and measuring weighs), 'metric', 'imperial'. */
+export const UNIT_SYSTEMS = ['grams', 'metric', 'imperial']
 
 /**
  * Human-readable amount with unit: mass/volume normalised ("250 g", "0.5 l"), time with singular/plural
- * ("1 hour", "20 minutes"), temperature as "30 °C", percent as "200 %", counts without a unit ("1").
+ * ("1 hour", "20 minutes"), temperature as "30 °C", percent as "200 %", counts without a unit ("1"). With
+ * `{ units: 'imperial' }` masses are given in oz and lb, volumes in tsp, tbsp and cups (fluid ounces stay fluid
+ * ounces) and temperatures in °F.
  *
  * @param {{ number?: number, unit?: string, text?: string }} value option or amount
+ * @param {{ units?: 'grams'|'metric'|'imperial' }} [prefs]
  * @returns {string}
  */
-export function formatAmount(value) {
+export function formatAmount(value, prefs = {}) {
   if (!value) return ''
   if (value.number === undefined || value.number === null) return value.text !== undefined ? String(value.text) : ''
   const number = Number(value.number)
   const unit = value.unit ? String(value.unit) : ''
   if (!unit) return `${number}`
+  if (prefs.units === 'imperial' && (isMass(unit) || isVolume(unit))) return imperial(number, unit)
+  if (prefs.units === 'imperial' && canonicalUnit(unit) === 'celsius') return `${Math.round((number * 9) / 5 / 5 + 32 / 5) * 5} °F`
   if (isMass(unit) || isVolume(unit)) {
     const n = normaliseAmount({ number, unit })
     return `${n.number} ${n.unit}`
@@ -30,6 +38,43 @@ export function formatAmount(value) {
   if (c === 'fahrenheit') return `${number} °F`
   if (c === 'percent') return `${number} %`
   return `${number} ${unit}`
+}
+
+const G_PER_OZ = 28.3495
+const ML_PER_TSP = 4.92892
+const ML_PER_CUP = 236.588
+const ML_PER_FL_OZ = 29.5735
+
+/** "2", "1/2", "1 1/4": the nearest of the given fractions of a whole. */
+function fraction(x, parts) {
+  const whole = Math.floor(x)
+  let best = { d: Infinity, f: 0 }
+  for (const f of [0, ...parts, 1]) {
+    const d = Math.abs(x - whole - f)
+    if (d < best.d - 1e-9) best = { d, f }
+  }
+  const w = best.f === 1 ? whole + 1 : whole
+  const f = best.f === 1 ? 0 : best.f
+  const names = { 0.25: '1/4', [1 / 3]: '1/3', 0.5: '1/2', [2 / 3]: '2/3', 0.75: '3/4' }
+  const frac = f ? names[f] : ''
+  return w && frac ? `${w} ${frac}` : frac || `${w}`
+}
+
+function imperial(number, unit) {
+  const base = toBase({ number, unit })
+  if (base.unit === 'g') {
+    const oz = base.number / G_PER_OZ
+    if (oz >= 16) return `${fraction(oz / 16, [0.25, 0.5, 0.75])} lb`
+    if (oz >= 1) return `${fraction(oz, [0.25, 0.5, 0.75])} oz`
+    return `${Math.max(0.05, Math.round(oz * 20) / 20)} oz`
+  }
+  const ml = base.number
+  const u = canonicalUnit(unit)
+  if (u === 'oz' || u === 'fl-oz' || u === 'floz') return `${fraction(ml / ML_PER_FL_OZ, [0.25, 0.5, 0.75])} fl oz`
+  if (ml < 3 * ML_PER_TSP - 1e-6) { const t = fraction(ml / ML_PER_TSP, [0.25, 0.5, 0.75]); return `${t === '0' ? '1/4' : t} tsp` }
+  if (ml < ML_PER_CUP / 4 - 1e-6) return `${fraction(ml / (3 * ML_PER_TSP), [0.5])} tbsp`
+  const cups = fraction(ml / ML_PER_CUP, [0.25, 1 / 3, 0.5, 2 / 3, 0.75])
+  return `${cups} ${cups === '1' || /^\d\/\d$/.test(cups) ? 'cup' : 'cups'}`
 }
 
 function collectNames(recipe) {
@@ -66,10 +111,13 @@ function joinList(items) {
 }
 
 class Context {
-  constructor(task, recipe, catalogue) {
+  constructor(task, recipe, catalogue, prefs = {}, measuring = null) {
     this.task = task || {}
     this.recipe = recipe || {}
     this.catalogue = catalogue || {}
+    this.prefs = prefs || {}
+    // a measuring step's instrument, container and amount as the planner chose them (graph/measuring.js)
+    this.measuring = measuring
     this.names = collectNames(recipe)
     this.operation = this.catalogue[this.task.operation] || null
   }
@@ -88,20 +136,31 @@ class Context {
     return input ? this.name(input.ref) : ''
   }
 
+  /** An input as the object of a sentence: "2 eggs" with an amount, otherwise "the dough". */
   input(i) {
     const input = this.inputs()[i]
     if (!input) return ''
     const name = this.name(input.ref)
-    return input.amount !== null && input.amount !== undefined ? `${input.amount} ${name}` : name
+    return input.amount !== null && input.amount !== undefined ? `${input.amount} ${plural(name, Number(input.amount))}` : the(name)
+  }
+
+  /** The first output as an object: "the buns" (the name in the plural when the step makes several). */
+  output(i) {
+    const output = (this.task.outputs || [])[i]
+    if (!output || !output.name) return ''
+    return the(Number(output.amount) > 1 ? plural(output.name, Number(output.amount)) : output.name)
   }
 
   inputList() {
     return this.inputs().map((_, i) => this.input(i))
   }
 
+  /** A tool as it is asked for: "a whisk", "an oven dish", "2 spoons". */
   tool(i) {
     const tool = (this.task.tools || [])[i]
-    return tool ? this.name(tool.ref) : ''
+    if (!tool) return ''
+    const name = this.name(tool.ref)
+    return Number(tool.qty) > 1 ? `${tool.qty} ${plural(name, Number(tool.qty))}` : a(name)
   }
 
   option(name) {
@@ -114,7 +173,7 @@ class Context {
     if (!value) return ''
     const declared = this.operation && this.operation.options && this.operation.options[name]
     const unit = value.unit || (declared && declared.defaultUnit) || undefined
-    return formatAmount(unit ? { ...value, unit } : value)
+    return formatAmount(unit ? { ...value, unit } : value, this.prefs)
   }
 
   optionNumber(name) {
@@ -132,10 +191,11 @@ const or = (...candidates) => candidates.find((c) => c) || ''
 // One function per operation; `c` is a Context. Order and wording follow operations.js.
 const TEMPLATES = {
   measure: (c) => {
+    if (c.measuring) return measuringText(c, c.measuring)
     const amount = c.optionText('amount')
     const what = `${amount ? `${amount} ` : ''}${c.inputName(0)}`
     const container = c.inputName(1)
-    if (container) return `Measure ${what} into ${container}`
+    if (container) return `Measure ${what} into ${the(container)}`
     const tool = c.tool(0)
     const second = c.tool(1)
     return `Measure ${what}${tool ? ` into ${tool}${second ? ` using ${second}` : ''}` : ''}`
@@ -144,6 +204,27 @@ const TEMPLATES = {
     c.option('temperature')
       ? `Heat ${c.input(0)} to ${c.optionText('temperature')}`
       : `Heat ${c.input(0)} for ${c.optionText('duration')}`,
+  rinse: (c) => `Rinse ${c.input(0)} under cold water`,
+  drain: (c) => `Drain ${c.input(0)}${c.tool(0) ? ` through ${c.tool(0)}` : ''}`,
+  trim: (c) => `Trim ${c.input(0)}`,
+  'pat-dry': (c) => `Pat ${c.input(0)} dry`,
+  sear: (c) => `Sear ${c.input(0)}${c.tool(0) ? ` in ${c.tool(0)}` : ''}`,
+  brown: (c) => `Brown ${c.input(0)} for ${c.optionText('duration')}`,
+  saute: (c) => `Sauté ${c.input(0)} for ${c.optionText('duration')}`,
+  deglaze: (c) => `Deglaze ${c.input(0)} with ${c.input(1)}`,
+  reduce: (c) => `Reduce ${c.input(0)} for ${c.optionText('duration')}`,
+  simmer: (c) => `Simmer ${c.input(0)} for ${c.optionText('duration')}`,
+  'cook-stirring': (c) => `Cook ${c.input(0)}, stirring all the time`,
+  'melt-over-water': (c) => `Melt ${joinList(c.inputList())} over barely simmering water`,
+  'mount-butter': (c) => `Whisk ${c.input(1)} into ${c.input(0)} a piece at a time`,
+  'whisk-emulsion': (c) => `Whisk ${joinList(c.inputList())} into an emulsion`,
+  whisk: (c) => `Whisk ${joinList(c.inputList())}`,
+  'beat-in': (c) => `Beat ${c.input(1)} into ${c.input(0)} a little at a time`,
+  mill: (c) => `Pass ${c.input(0)} through ${or(c.tool(0), 'a food mill')}`,
+  pipe: (c) => `Pipe ${c.input(0)} onto ${or(c.tool(0), c.input(1), 'a sheet')}`,
+  rest: (c) => `Leave ${c.input(0)} to rest for ${c.optionText('duration')}`,
+  unmould: (c) => `Turn ${c.input(0)} out onto ${or(c.tool(0), 'a plate')}`,
+  plate: (c) => `Put ${c.input(0)} on ${or(c.tool(0), 'a plate')}`,
   'preheat-oven': (c) => `Set the oven to ${c.optionText('temperature')}`,
   crumble: (c) => `Crumble ${c.input(0)}`,
   mix: (c) => {
@@ -158,21 +239,21 @@ const TEMPLATES = {
   },
   'mix-in-steps': (c) => `Mix ${c.input(1)} to ${c.input(0)} in steps`,
   wait: (c) => `Wait for ${c.optionText('duration')}`,
-  raise: (c) => `Raise ${c.inputName(0)} for ${c.optionText('duration')}`,
+  raise: (c) => `Raise ${the(c.inputName(0))} for ${c.optionText('duration')}`,
   batch: () => 'Process in batches',
   fill: (c) => `Fill ${or(c.input(0), c.tool(0))}`,
   pour: (c) => `Pour ${c.input(0)} into ${or(c.tool(0), c.input(1))}`,
-  strain: (c) => `Strain ${c.inputName(0)} into ${or(c.tool(1), c.tool(0), c.input(1))}`,
+  strain: (c) => `Strain ${the(c.inputName(0))} into ${or(c.tool(1), c.tool(0), c.input(1))}`,
   express: (c) => `Express oils from ${c.input(0)} over ${or(c.input(1), c.tool(0))}`,
   spherify: (c) => `Roll ${c.input(0)} into balls`,
-  separate: (c) => `Separate ${c.inputName(0)}`,
-  grease: (c) => `Grease ${c.tool(0)} with ${c.inputName(0)}`,
+  separate: (c) => `Separate ${the(c.inputName(0))}`,
+  grease: (c) => `Grease ${c.tool(0)} with ${the(c.inputName(0))}`,
   stir: (c) => `Stir ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   muddle: (c) => `Muddle ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   peel: (c) => `Peel ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   soften: (c) => `Soften ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   ball: (c) => `Carve out balls from ${c.input(0)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
-  enjoy: (c) => `Enjoy the ${c.input(0)}!`,
+  enjoy: (c) => `Enjoy ${c.input(0)}!`,
   decorate: (c) => `Decorate ${c.input(0)} with ${c.input(1)}`,
   cream: (c) => `Cream ${c.input(0)} and ${c.input(1)}${c.tool(0) ? ` with ${c.tool(0)}` : ''}`,
   stack: (c) => `Stack ${c.input(0)} on top of ${c.input(1)}`,
@@ -189,10 +270,12 @@ const TEMPLATES = {
   },
   'bake-in-oven': (c) =>
     `Bake ${c.input(0)} at ${c.optionText('temperature')}${c.option('duration') ? ` for ${c.optionText('duration')}` : ''}`,
-  'put-into-oven': (c) => `Put ${c.input(0)} into oven`,
-  'take-out-of-oven': (c) => `Take ${c.input(0)} out of oven`,
+  'put-into-oven': (c) => `Put ${c.input(0)} into the oven`,
+  // named after what comes out ("the buns"), not after the input, which is called "baking …" while it is inside
+  'take-out-of-oven': (c) => `Take ${or(c.output(0), c.input(0))} out of the oven`,
   brush: (c) => `Brush ${c.input(0)} with ${c.input(1)}`,
-  sprinkle: (c) => `Sprinkle ${c.input(0)} on ${c.input(1)}`,
+  // inputs: what is sprinkled on, then what is sprinkled (like spoon, cover and add-on-top)
+  sprinkle: (c) => `Sprinkle ${c.input(1)} on ${c.input(0)}`,
   dust: (c) => `Dust ${c.input(0)} with ${c.input(1)}${c.tool(0) ? ` using ${c.tool(0)}` : ''}`,
   slice: (c) => {
     const parts = c.optionNumber('parts')
@@ -215,8 +298,8 @@ const TEMPLATES = {
     const material = c.tool(0) ? c.input(0) : c.tool(1)
     return material ? `Line ${target} with ${material}` : `Line ${target}`
   },
-  melt: (c) => `Melt ${c.inputName(0)}`,
-  fold: (c) => `Fold ${c.inputName(1)} into ${c.inputName(0)}`,
+  melt: (c) => `Melt ${the(c.inputName(0))}`,
+  fold: (c) => `Fold ${the(c.inputName(1))} into ${the(c.inputName(0))}`,
   boil: (c) => `Boil ${c.input(0)}`,
   soak: (c) =>
     `Soak ${c.input(0)}${c.input(1) ? ` in ${c.input(1)}` : ''}${c.option('duration') ? ` for ${c.optionText('duration')}` : ''}`,
@@ -231,18 +314,80 @@ const TEMPLATES = {
   },
 }
 
+/**
+ * A measuring step as the planner set it up (graph/measuring.js): `m` = { amount: { number, unit } in the unit to
+ * show, count: bool, what, instrument: { name, kind: 'mass'|'volume', holds } | null, into: { name, article: 'a'|'the',
+ * forWhat, with: [names already in it] } | null }. Says what is in the container already, never what comes later.
+ */
+function measuringText(c, m) {
+  const n = Number(m.amount?.number)
+  const unit = m.amount ? canonicalUnit(m.amount.unit ?? 'pieces') : null
+  const into = m.into
+    ? m.into.with?.length
+      ? `the ${m.into.name} with the ${andList(m.into.with)}`
+      : m.into.article === 'the'
+        ? `the ${m.into.name}${m.into.forWhat ? ` for the ${m.into.forWhat}` : ''}`
+        : `a ${m.into.name}`
+    : null
+  if (m.count) {
+    const text = !unit || unit === 'pieces' || unit === 'units' || unit === 'unit'
+      ? `Count out ${n} ${plural(m.what, n)}`
+      : `Measure ${n} ${n === 1 ? unit.replace(/(e?s)$/, '') : unit} of ${m.what}`
+    return `${text}${into ? ` into ${into}` : ''}.`
+  }
+  const amt = formatAmount(m.amount, c.prefs)
+  const instr = m.instrument
+  if (instr && instr.kind === 'mass') return `Weigh ${amt} ${m.what}${into ? ` into ${into}` : ''} on the ${instr.name}.`
+  if (instr && instr.holds) return `Measure ${amt} ${m.what} in the ${instr.name}${into ? ` and pour it into ${into}` : ''}.`
+  if (instr) return `Measure ${amt} ${m.what} with the ${instr.name}${into ? ` and pour it into ${into}` : ''}.`
+  return `Measure ${amt} ${m.what}${into ? ` into ${into}` : ''}.`
+}
+
+function plural(name, n) {
+  if (n === 1 || !Number.isFinite(n) || /s$/.test(name)) return name
+  if (/(sh|ch|x)$/.test(name)) return `${name}es`
+  if (/[^aeiou]y$/.test(name)) return `${name.slice(0, -1)}ies`
+  if (/(?:^|[^a-z])(half|loaf|leaf|knife|shelf)$/.test(name)) return name.replace(/fe?$/, 'ves')
+  return `${name}s`
+}
+
+const HAS_DETERMINER = /^(the|a|an|some|all|both|each|every|any|no|your|its|\d)/i
+
+/** "the dough"; a name that brings its own article or number stays as it is. */
+function the(name) {
+  return !name || HAS_DETERMINER.test(name) ? name : `the ${name}`
+}
+
+/** "a whisk", "an oven dish". */
+function a(name) {
+  return !name || HAS_DETERMINER.test(name) ? name : `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`
+}
+
+// A name right after a number is in the plural: "two of the <baking sheet>" reads "two of the baking sheets".
+const COUNT_BEFORE = /\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|[2-9]|\d{2,}|both|each of)( of)?( the)?\s*$/i
+
+function andList(list) {
+  const uniq = [...new Set(list)]
+  if (uniq.length <= 1) return uniq.join('')
+  return `${uniq.slice(0, -1).join(', ')} and ${uniq[uniq.length - 1]}`
+}
+
 function renderInstructions(c, items) {
+  let before = ''
   const pieces = items.map((item) => {
     if (!item) return ''
-    if (item.text !== undefined) return String(item.text)
-    if (item.input !== undefined) {
+    const counted = COUNT_BEFORE.test(before) ? 2 : 1
+    const named = (name) => plural(name, counted)
+    let piece = ''
+    if (item.text !== undefined) piece = String(item.text)
+    else if (item.input !== undefined) {
       const name = c.name(item.input)
-      return item.amount !== undefined && item.amount !== null ? `${item.amount} ${name}` : name
-    }
-    if (item.tool !== undefined) return c.name(item.tool)
-    if (item.output !== undefined) return c.name(item.output)
-    if (item.option !== undefined) return c.optionText(item.option) || String(item.option)
-    return ''
+      piece = item.amount !== undefined && item.amount !== null ? `${item.amount} ${plural(name, Number(item.amount))}` : named(name)
+    } else if (item.tool !== undefined) piece = named(c.name(item.tool))
+    else if (item.output !== undefined) piece = named(c.name(item.output))
+    else if (item.option !== undefined) piece = c.optionText(item.option) || String(item.option)
+    before = piece
+    return piece
   })
   return tidy(pieces.join(' '))
 }
@@ -252,12 +397,12 @@ function generic(c) {
   return list ? `${c.title()} ${list}` : c.title()
 }
 
-function textFor(task, recipe, catalogue) {
-  const c = new Context(task, recipe, catalogue)
+function textFor(task, recipe, catalogue, prefs = {}, measuring = null) {
+  const c = new Context(task, recipe, catalogue, prefs, measuring)
   if (Array.isArray(task.instructions) && task.instructions.length > 0) return renderInstructions(c, task.instructions)
   if (task.operation === 'join' && Array.isArray(task.steps)) {
     return task.steps
-      .map((step) => textFor(step, recipe, catalogue))
+      .map((step) => textFor(step, recipe, catalogue, prefs))
       .filter(Boolean)
       .map((s) => s.replace(/[.!]\s*$/, ''))
       .join('. ')
@@ -279,12 +424,14 @@ function textFor(task, recipe, catalogue) {
  * @param {object} task RecipeModel Task
  * @param {object} recipe RecipeModel (for names of ingredients, tools and outputs)
  * @param {object} catalogue Catalogue (for titles and option default units)
- * @param {{ units?: number, batch?: { index: number, of: number } | null }} [extra] batch suffix ("sheet 2 of 4")
+ * @param {{ units?: number, batch?: { index: number, of: number } | null, prefs?: { units?: 'grams'|'metric'|'imperial' },
+ *   measuring?: object }} [extra] batch suffix ("sheet 2 of 4"); prefs: the unit system amounts are shown in; measuring:
+ *   a measuring step's instrument, container and amount (graph/measuring.js), rendered by the measure template
  * @returns {string}
  */
-export function instructionText(task, recipe, catalogue, { units, batch } = {}) {
+export function instructionText(task, recipe, catalogue, { units, batch, prefs, measuring } = {}) {
   if (!task) return ''
-  let text = textFor(task, recipe || {}, catalogue || {})
+  let text = textFor(task, recipe || {}, catalogue || {}, prefs || {}, measuring || null)
   if (batch && batch.of > 1) text = `${text} (batch ${batch.index} of ${batch.of})`
   return text
 }

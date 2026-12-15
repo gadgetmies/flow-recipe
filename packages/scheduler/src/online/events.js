@@ -5,16 +5,25 @@ import { normaliseParticipant } from '../planner/policy.js'
 import { mergeInventory } from '../inventory.js'
 import {
   WORK_KINDS, policyOf, participantOf, allItems, findItem, updateItem, moveItem, renameParticipant, addLane,
-  plannedActiveSeconds, unitsOf, shiftItem,
+  plannedActiveSeconds, unitsOf, shiftItem, settle,
 } from './plan-utils.js'
 
 const sec = (ms) => Math.round(ms / 1000)
 const lateOrEarly = (deltaMs) => (deltaMs >= 0 ? `${sec(deltaMs)} s late` : `${sec(-deltaMs)} s early`)
 
-function requireItem(state, event) {
-  const found = findItem(state.plan, event.uuid)
-  if (!found) throw new Error(`applyEvent(${event.type}): unknown item '${event.uuid}'`)
-  return found
+/**
+ * The item an event names, or null when the plan does not have it. An unknown uuid is not an error: a phone may
+ * report on an item the host's re-plan has just replaced, renamed or dropped (it acknowledges an appointment while
+ * the plan is being recomputed). Such an event is ignored (see `ignored`); an event without a uuid is malformed.
+ */
+function eventItem(state, event) {
+  if (!event.uuid) throw new Error(`applyEvent(${event.type}): uuid required`)
+  return findItem(state.plan, event.uuid)
+}
+
+/** Result for an event about an item the plan no longer has: state unchanged, no re-plan, `ignored: true`. */
+function ignored(state, event) {
+  return { state, replanNeeded: false, reason: `${event.type} ignored: unknown item '${event.uuid}' (stale after a re-plan?)`, ignored: true }
 }
 
 /** Shift the appointment item that follows a work item's timer (its take-out) together with the timer. */
@@ -25,14 +34,37 @@ function shiftLinkedAppointment(plan, item, deltaMs) {
   return updateItem(plan, found.item.uuid, (it) => shiftItem(it, deltaMs))
 }
 
-/** True when shifting `item` by deltaMs on its lane runs into a fixed (appointment/check) item. */
-function crossesFixedItem(lane, item, deltaMs) {
-  if (deltaMs <= 0) return false
-  const newEnd = item.end + deltaMs
-  return lane.items.some((it) => it !== item && it.status === 'planned' && (it.kind === 'appointment' || it.kind === 'check') && it.start >= item.start && it.start < newEnd)
+/**
+ * True when moving a work item's take-out later (shiftLinkedAppointment) makes it run past the next put-in into the
+ * same appliance, which needs the slot the take-out frees (review finding 1: sheet 1 goes in 85 s late, its take-out
+ * moves, the put-in of sheet 3 stays and now comes before it, into a full oven). Then the plan must be made again:
+ * the slots of an appliance are not part of the order `settle` keeps. (The steps that wait for the take-out itself
+ * move with it there.)
+ */
+function takeOutCrossesPutIn(before, after, item, deltaMs, graph) {
+  if (!(deltaMs > 0) || !item.timer || !item.timer.appointmentUuid || !graph) return false
+  const was = findItem(before, item.timer.appointmentUuid), now = findItem(after, item.timer.appointmentUuid)
+  if (!was || !now || now.item.status !== 'planned') return false
+  const appt = now.item
+  const appliance = (graph.tasks[appt.taskId]?.appliance ?? graph.tasks[item.taskId]?.appliance)?.type ?? null
+  if (!appliance) return false
+  return allItems(after).some((it) => {
+    if (it.uuid === appt.uuid || it.uuid === item.uuid || it.status !== 'planned' || !WORK_KINDS.has(it.kind)) return false
+    if (it.start < was.item.start || it.start >= appt.end) return false
+    return it.taskId !== item.taskId && graph.tasks[it.taskId]?.appliance?.type === appliance
+  })
 }
 
+/**
+ * The result of an event. Without a re-plan the times of what is still planned follow from the order (`settle`): what
+ * waits for a late step moves with it. A timed follow-up that no longer fits its window is a reason to re-plan.
+ */
 function finish(state, event, plan, session, graph, replanNeeded, reason) {
+  if (!replanNeeded && plan !== state.plan) {
+    const settled = settle(plan, graph)
+    plan = settled.plan
+    if (settled.lateAppointments.length) { replanNeeded = true; reason = `${reason}; '${settled.lateAppointments[0].title}' can no longer be handled in time` }
+  }
   const next = { ...state, plan, session, graph, events: [...state.events, event] }
   if (replanNeeded) next.lastReason = reason
   return { state: next, replanNeeded, reason }
@@ -85,12 +117,17 @@ function joinProfile(event) {
 // ---- the event handlers ----------------------------------------------------------------------------------------
 
 function onTaskStarted(state, event, threshold) {
-  const { item: orig, lane } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
+  // a step that is done cannot be started again (a phone racing a re-plan, a timer acknowledged twice)
+  if (orig.status === 'done') return finish(state, event, state.plan, state.session, state.graph, false, `'${orig.title}' is already done`)
   let plan = state.plan
   const pid = event.participantId || orig.participantId
   const moved = pid !== orig.participantId
   if (moved) plan = moveItem(plan, orig.uuid, pid)
   const delta = event.at - orig.start
+  const drift = event.at - (orig.plannedStart ?? orig.start) // against the time the planner gave it
   const patch = (it) => {
     const out = {
       ...shiftItem(it, delta), status: 'started', participantId: pid,
@@ -101,15 +138,18 @@ function onTaskStarted(state, event, threshold) {
     return out
   }
   plan = updateItem(plan, orig.uuid, patch)
+  const beforeShift = plan
   plan = shiftLinkedAppointment(plan, orig, delta)
   if (moved) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started by ${pid} instead of ${orig.participantId}`)
-  if (Math.abs(delta) > threshold) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(delta)}`)
-  if (crossesFixedItem(lane, orig, delta)) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(delta)} and runs into an appointment`)
+  if (Math.abs(drift) > threshold) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(drift)}`)
+  if (takeOutCrossesPutIn(beforeShift, plan, orig, delta, state.graph)) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' started ${lateOrEarly(delta)}; its take-out now comes after a step that waits for it`)
   return finish(state, event, plan, state.session, state.graph, false, `'${orig.title}' started on time`)
 }
 
 function onTaskDone(state, event, threshold) {
-  const { item: orig } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
   let plan = state.plan
   const pid = event.participantId || orig.participantId
   const moved = pid !== orig.participantId
@@ -127,14 +167,18 @@ function onTaskDone(state, event, threshold) {
     timer: it.timer ? { ...it.timer, firesAt: it.timer.firesAt + delta } : it.timer,
     progress: it.progress ? { ...it.progress, done: it.progress.of } : it.progress,
   }))
+  const beforeShift = plan
   plan = shiftLinkedAppointment(plan, orig, delta)
   if (moved) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' done by ${pid} instead of ${orig.participantId}`)
   if (Math.abs(delta) > threshold) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' done ${lateOrEarly(delta)}`)
+  if (takeOutCrossesPutIn(beforeShift, plan, orig, delta, state.graph)) return finish(state, event, plan, state.session, state.graph, true, `'${orig.title}' done ${lateOrEarly(delta)}; its take-out now comes after a step that waits for it`)
   return finish(state, event, plan, state.session, state.graph, false, `'${orig.title}' done on time`)
 }
 
 function onTaskPaused(state, event) {
-  const { item: orig } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
   const task = state.graph.tasks[orig.taskId]
   const p = participantOf(state.session, orig.participantId)
   const speed = p && p.speed > 0 ? p.speed : 1
@@ -164,7 +208,9 @@ function onTaskPaused(state, event) {
 }
 
 function onTaskProgress(state, event, threshold) {
-  const { item: orig } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
   const task = state.graph.tasks[orig.taskId]
   const p = participantOf(state.session, orig.participantId)
   const speed = p && p.speed > 0 ? p.speed : 1
@@ -185,9 +231,16 @@ function onTaskProgress(state, event, threshold) {
 }
 
 function onAppointmentAcknowledged(state, event) {
-  const { item: orig } = requireItem(state, event)
+  const found = eventItem(state, event)
+  if (!found) return ignored(state, event)
+  const { item: orig } = found
   const pid = event.participantId || orig.participantId
   let plan = state.plan
+  // the timer of a step with no follow-up item of its own: it is attended to now; the step stays whose it was
+  if (orig.kind !== 'appointment') {
+    plan = orig.timer ? updateItem(plan, orig.uuid, (it) => ({ ...it, timer: { ...it.timer, handledAt: event.at, handledBy: pid } })) : plan
+    return finish(state, event, plan, state.session, state.graph, false, `timer of '${orig.title}' attended to`)
+  }
   const moved = pid !== orig.participantId
   if (moved) plan = moveItem(plan, orig.uuid, pid)
   plan = updateItem(plan, orig.uuid, { acknowledgedAt: event.at, acknowledgedBy: pid, participantId: pid })
@@ -284,7 +337,7 @@ function onDeadlineChanged(state, event) {
   const session = { ...state.session, dishes: state.session.dishes.map((d) => (d === dish ? { ...d, serveTime } : d)) }
   const tasks = {}
   for (const [id, t] of Object.entries(state.graph.tasks)) {
-    tasks[id] = t.kind === 'sink' && t.dishId === dishId && t.serveWindow ? { ...t, serveWindow: { earliest: t.serveWindow.earliest + delta, latest: t.serveWindow.latest + delta } } : t
+    tasks[id] = t.kind === 'sink' && t.dishId === dishId && t.serveWindow ? { ...t, serveWindow: { ...t.serveWindow, earliest: t.serveWindow.earliest + delta, latest: t.serveWindow.latest + delta, ...(Number.isFinite(t.serveWindow.target) ? { target: t.serveWindow.target + delta } : {}) } } : t
   }
   const graph = { ...state.graph, tasks, dishes: state.graph.dishes.map((d) => (d.id === dishId ? { ...d, serveTime: d.serveTime + delta } : d)) }
   return finish(state, event, state.plan, session, graph, true, `serve time of ${dishId} moved ${lateOrEarly(delta)}`)
@@ -301,7 +354,8 @@ function onResourceChanged(state, event) {
  * Apply an event (README §7 Event) and decide whether a re-plan is needed (spec §6.0.2 table).
  * @param {object} state State from createState / replan
  * @param {object} event { type, at, participantId?, uuid?, units?, payload? }
- * @returns {{ state: object, replanNeeded: boolean, reason: string }}
+ * @returns {{ state: object, replanNeeded: boolean, reason: string, ignored?: true }} `ignored` when the event names
+ *   an item (uuid) the plan no longer has, e.g. a client racing a re-plan: the state is returned unchanged
  */
 export function applyEvent(state, event) {
   if (!event || typeof event.type !== 'string') throw new Error('applyEvent: event.type required')

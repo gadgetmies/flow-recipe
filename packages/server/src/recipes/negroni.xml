@@ -4,12 +4,12 @@
     <title>Rum Negroni</title>
     <serving temperature="cold" hold="5" hold-unit="minutes"/>
     <ingredients>
-        <ingredient id="rum">white or dark rum</ingredient>
-        <ingredient id="campari">Campari</ingredient>
+        <ingredient id="rum">white or dark rum<properties><property name="storage" value="bar"/></properties></ingredient>
+        <ingredient id="campari">Campari<properties><property name="storage" value="bar"/></properties></ingredient>
         <ingredient id="sweet-vermouth">sweet Vermouth<properties><property name="storage" value="fridge"/></properties></ingredient>
-        <ingredient id="orange-bitters">orange bitters</ingredient>
+        <ingredient id="orange-bitters">orange bitters<properties><property name="storage" value="bar"/></properties></ingredient>
         <ingredient id="ice-cubes">ice cubes<properties><property name="storage" value="freezer"/><property name="out-of-storage"><numeric-value number="5" unit="minutes"/></property></properties></ingredient>
-        <ingredient id="orange">orange</ingredient>
+        <ingredient id="orange">orange<properties><property name="storage" value="fruit-bowl"/></properties></ingredient>
         <ingredient id="large-ice-cube">large ice cube<properties><property name="storage" value="freezer"/><property name="out-of-storage"><numeric-value number="5" unit="minutes"/></property></properties></ingredient>
     </ingredients>
     <tools>

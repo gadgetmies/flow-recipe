@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Leeks vinaigrette (poireaux vinaigrette), the cold starter of the five-course menu (docs/five-course-menu.md).
+  Source: https://www.notquitenigella.com/2023/07/12/leek-recipe-vinaigrette/ (Lorraine Elliott, Not Quite Nigella),
+  scaled from 2 large leeks (4-6 as a side) to 3 leeks for 6 starters. Instruction text is our own.
+  Modelling: the source lets the dressed leeks sit "a few hours"; here they marinate for one hour in the fridge.
+-->
+<recipe xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="recipe.xsd"
+        version="2" id="leeks-vinaigrette">
+    <title>Leeks vinaigrette</title>
+    <serving temperature="cold" hold="15" hold-unit="minutes"/>
+    <ingredients>
+        <ingredient id="leeks">leeks<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="240" unit="minutes"/></property><property name="quantity"><numeric-value number="3" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="salt">salt</ingredient>
+        <ingredient id="olive-oil">extra virgin olive oil</ingredient>
+        <ingredient id="sherry-vinegar">sherry vinegar</ingredient>
+        <ingredient id="balsamic-glaze">balsamic glaze</ingredient>
+        <ingredient id="sugar">caster sugar</ingredient>
+        <ingredient id="mustard">Dijon mustard<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="120" unit="minutes"/></property></properties></ingredient>
+        <ingredient id="garlic">garlic<properties><property name="storage" value="counter"/><property name="quantity"><numeric-value number="2" unit="pieces"/></property></properties></ingredient>
+        <ingredient id="crispy-shallots">crispy fried shallots<properties><property name="quantity"><numeric-value number="4" unit="tbsp"/></property></properties></ingredient>
+        <ingredient id="chives">chives<properties><property name="storage" value="fridge"/><property name="out-of-storage"><numeric-value number="60" unit="minutes"/></property></properties></ingredient>
+    </ingredients>
+    <tools>
+        <tool id="knife">knife</tool>
+        <tool id="pot">pot<properties><property name="capacity"><numeric-value number="4" unit="l"/></property></properties></tool>
+        <tool id="colander">colander</tool>
+        <tool id="shallow-dish">shallow dish</tool>
+        <tool id="cover">cover</tool>
+        <tool id="bowl">bowl<properties><property name="capacity"><numeric-value number="4" unit="l"/></property></properties></tool>
+        <tool id="cup">cup<properties><property name="capacity"><numeric-value number="0.3" unit="l"/></property></properties></tool>
+        <tool id="whisk">whisk</tool>
+        <tool id="spoon">spoon</tool>
+        <tool id="side-plate">side plate</tool>
+    </tools>
+    <tasks>
+        <task operation="slice" id="trim-leeks" requires="knife">
+            <options><option name="parts"><numeric-value number="9"/></option></options>
+            <outputs><output id="leek-lengths">leek lengths</output></outputs>
+            <instructions>
+                Trim the roots and dark green tops off the <input ref="leeks"/>, strip the outer layer and cut each
+                leek into three equal lengths with a <tool ref="knife" soil="rinse"/>.
+            </instructions>
+        </task>
+        <task operation="rinse" id="rinse-leeks">
+            <outputs><output id="washed-leeks">washed leek lengths</output></outputs>
+            <instructions>Rinse the <input ref="leek-lengths"/> under cold running water, fanning the layers to wash out any grit.</instructions>
+        </task>
+        <task operation="heat" id="boil-leek-water" requires="hot-pan">
+            <options><option name="temperature"><numeric-value number="100" unit="celsius"/></option></options>
+            <outputs><output id="boiling-salted-water" hold="10" hold-unit="minutes">boiling salted water</output></outputs>
+            <instructions>
+                Fill a <tool ref="pot" reserved="true"/> two-thirds full with water, add a tablespoon of
+                <input ref="salt"/> and bring it to the boil on the hob.
+            </instructions>
+        </task>
+        <task operation="incorporate" id="add-leeks-to-water">
+            <outputs><output id="leeks-in-water">leeks in the pot</output></outputs>
+            <instructions>
+                Lower the <input ref="washed-leeks"/> into the <input ref="boiling-salted-water"/> in the
+                <tool ref="pot" reserved="true"/>.
+            </instructions>
+        </task>
+        <task operation="boil" id="simmer-leeks" requires="hot-pan">
+            <options><option name="duration"><numeric-value number="18" unit="minutes"/></option></options>
+            <inputs><input ref="leeks-in-water"/></inputs>
+            <tools><tool ref="pot" reserved="true"/></tools>
+            <outputs><output id="cooked-leeks" hold="3" hold-unit="minutes">cooked leeks</output></outputs>
+            <instructions>
+                Simmer the <input ref="leeks-in-water"/> for <option name="duration"/> until the layers come apart
+                easily when a piece is lifted out.
+            </instructions>
+        </task>
+        <task operation="drain" id="drain-leeks">
+            <outputs>
+                <output id="drained-leeks">drained leeks</output>
+                <tool ref="pot"/>
+            </outputs>
+            <instructions>Drain the <input ref="cooked-leeks"/> through a <tool ref="colander" reserved="true"/> in the sink.</instructions>
+        </task>
+        <task operation="transfer" id="lay-out-leeks">
+            <outputs>
+                <output id="leeks-in-dish">leeks in the dish</output>
+                <tool ref="colander"/>
+            </outputs>
+            <instructions>Lay the <input ref="drained-leeks"/> in a single layer in a <tool ref="shallow-dish" reserved="true"/>.</instructions>
+        </task>
+        <task operation="rest" id="cool-leeks">
+            <options><option name="duration"><numeric-value number="15" unit="minutes"/></option></options>
+            <inputs><input ref="leeks-in-dish"/></inputs>
+            <tools><tool ref="shallow-dish" reserved="true"/></tools>
+            <outputs><output id="cooled-leeks">cooled leeks</output></outputs>
+            <instructions>Leave the <input ref="leeks-in-dish"/> for <option name="duration"/> until cool enough to handle.</instructions>
+        </task>
+        <task operation="slice" id="halve-leeks" requires="knife">
+            <options><option name="parts"><numeric-value number="18"/></option></options>
+            <inputs><input ref="cooled-leeks"/></inputs>
+            <tools><tool ref="shallow-dish" reserved="true"/><tool ref="knife" soil="rinse"/></tools>
+            <outputs><output id="leek-halves">halved leeks</output></outputs>
+            <instructions>
+                Cut each piece of the <input ref="cooled-leeks"/> in half lengthways with a
+                <tool ref="knife" soil="rinse"/> and lay the halves cut side up in the dish.
+            </instructions>
+        </task>
+        <task operation="slice" id="crush-garlic" requires="knife">
+            <options><option name="parts"><numeric-value number="8"/></option></options>
+            <outputs><output id="crushed-garlic">crushed garlic</output></outputs>
+            <instructions>
+                Peel the two cloves of <input ref="garlic"/> and crush them to a paste with the flat of a
+                <tool ref="knife" soil="rinse"/> and a pinch of salt.
+            </instructions>
+        </task>
+        <task operation="measure" id="measure-oil">
+            <options><option name="amount"><numeric-value number="150" unit="ml"/></option></options>
+            <inputs><input ref="olive-oil"/></inputs>
+            <outputs><output id="oil-for-vinaigrette">olive oil</output></outputs>
+        </task>
+        <task operation="measure" id="measure-vinegar">
+            <options><option name="amount"><numeric-value number="60" unit="ml"/></option></options>
+            <inputs><input ref="sherry-vinegar"/></inputs>
+            <outputs><output id="vinegar-for-vinaigrette">sherry vinegar</output></outputs>
+        </task>
+        <task operation="incorporate" id="mix-vinaigrette-base">
+            <outputs><output id="vinaigrette-base">vinaigrette base</output></outputs>
+            <instructions>
+                Put the <input ref="vinegar-for-vinaigrette"/>, two teaspoons of <input ref="mustard"/>, four
+                teaspoons of <input ref="balsamic-glaze"/>, five teaspoons of <input ref="sugar"/> and the
+                <input ref="crushed-garlic"/> into a <tool ref="bowl" reserved="true"/>.
+            </instructions>
+        </task>
+        <task operation="whisk-emulsion" id="whisk-vinaigrette">
+            <outputs><output id="vinaigrette" amount="4">vinaigrette</output></outputs>
+            <instructions>
+                Whisk the <input ref="vinaigrette-base"/> with a <tool ref="whisk" soil="wash"/> while pouring in
+                the <input ref="oil-for-vinaigrette"/> in a thin stream, until the dressing is thick and holds
+                together, in the <tool ref="bowl" reserved="true"/>.
+            </instructions>
+        </task>
+        <task operation="spoon" id="dress-leeks">
+            <inputs><input ref="leek-halves"/><input ref="vinaigrette" amount="3"/></inputs>
+            <outputs><output id="dressed-leeks">leeks in vinaigrette</output></outputs>
+            <instructions>
+                Spoon three quarters of the <input ref="vinaigrette"/> over the <input ref="leek-halves"/>
+                in the <tool ref="shallow-dish" reserved="true"/> with a <tool ref="spoon" soil="rinse"/>.
+            </instructions>
+        </task>
+        <task operation="chill" id="marinate-leeks">
+            <options><option name="duration"><numeric-value number="1" unit="hours"/></option></options>
+            <inputs><input ref="dressed-leeks"/></inputs>
+            <tools><tool ref="shallow-dish" reserved="true"/><tool ref="cover" reserved="true" soil="none"/></tools>
+            <outputs><output id="marinated-leeks" hold="30" hold-unit="minutes">marinated leeks</output></outputs>
+            <instructions>
+                Cover the <input ref="dressed-leeks"/> with a <tool ref="cover" reserved="true" soil="none"/> and
+                chill them in the fridge for <option name="duration"/>.
+            </instructions>
+        </task>
+        <task operation="slice" id="snip-chives" requires="knife">
+            <options><option name="parts"><numeric-value number="16"/></option></options>
+            <outputs><output id="snipped-chives" hold="30" hold-unit="minutes">finely chopped chives</output></outputs>
+            <instructions>Chop the <input ref="chives"/> finely with a <tool ref="knife" soil="rinse"/> into a <tool ref="cup" reserved="true" soil="rinse"/>.</instructions>
+        </task>
+        <task operation="split" id="portion-leeks">
+            <options><option name="parts"><numeric-value number="6"/></option></options>
+            <inputs><input ref="marinated-leeks"/></inputs>
+            <tools><tool ref="shallow-dish" reserved="true"/></tools>
+            <outputs><output id="leek-portion" amount="6" unit="portion">three leek halves</output></outputs>
+            <instructions>Uncover the <input ref="marinated-leeks"/> and count three halves for each of the six plates.</instructions>
+        </task>
+        <task operation="plate" id="plate-leeks">
+            <outputs>
+                <output id="plated-leeks" amount="6" unit="portion">leeks on a plate</output>
+                <tool ref="shallow-dish"/>
+                <tool ref="cover"/>
+            </outputs>
+            <instructions>Arrange each <input ref="leek-portion"/> on a <tool ref="side-plate" reserved="true" qty="6" soil="none"/>.</instructions>
+        </task>
+        <task operation="spoon" id="sauce-leeks">
+            <inputs><input ref="plated-leeks"/><input ref="vinaigrette" amount="1"/></inputs>
+            <tools><tool ref="side-plate" reserved="true" qty="6" soil="none"/></tools>
+            <outputs>
+                <output id="sauced-leeks" amount="6" unit="portion" hold="15" hold-unit="minutes">leeks with vinaigrette</output>
+                <tool ref="bowl"/>
+            </outputs>
+            <instructions>
+                Spoon the rest of the <input ref="vinaigrette"/> over and around the
+                <input ref="plated-leeks"/> with a <tool ref="spoon" soil="rinse"/>.
+            </instructions>
+        </task>
+        <task operation="sprinkle" id="garnish-leeks">
+            <inputs><input ref="sauced-leeks"/><input ref="crispy-shallots"/><input ref="snipped-chives"/></inputs>
+            <tools><tool ref="side-plate" reserved="true" qty="6" soil="none"/></tools>
+            <outputs>
+                <output id="leeks-vinaigrette-plate" amount="6" unit="portion" hold="15" hold-unit="minutes" final="true">leeks vinaigrette</output>
+                <tool ref="cup"/>
+            </outputs>
+            <instructions>
+                Scatter the <input ref="crispy-shallots"/> and the <input ref="snipped-chives"/> over the
+                <input ref="sauced-leeks"/>.
+            </instructions>
+        </task>
+    </tasks>
+</recipe>

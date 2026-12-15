@@ -26,7 +26,7 @@ export function optionCelsius(task, name = 'temperature', op) {
 
 /**
  * Durations of one (non-join) task per README §3: time model applied to `units`, plus the passive part from
- * `passiveFrom` ('duration' option, 'formula:heat' = (°C − 10) × 5, 'formula:preheat' = (°C − 20) × 8).
+ * `activeFrom` ('duration': the cook attends for the whole duration option) and `passiveFrom` ('duration' option, 'formula:heat' = (°C − 10) × 5, 'formula:preheat' = (°C − 20) × 8).
  * @returns {{ active: number, passive: number, perUnit: number, timeModel: string }}
  */
 export function computeDurations(op, task, units) {
@@ -38,6 +38,7 @@ export function computeDurations(op, task, units) {
   let active = fixed
   if (timeModel === 'per-unit') active = fixed + perUnit * n
   else if (timeModel === 'sub-linear') active = fixed + perUnit * Math.sqrt(n)
+  if (time.activeFrom === 'duration') active += optionSeconds(task, 'duration', op)
   let passive = num(time.passive)
   const from = time.passiveFrom ?? null
   if (from === 'duration') passive += optionSeconds(task, 'duration', op)

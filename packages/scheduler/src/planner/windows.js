@@ -6,6 +6,50 @@
 
 const INF = Number.POSITIVE_INFINITY
 
+/** A follow-up this short is handled as the completion appointment of the passive task before it (spec §6.2). */
+export const APPOINTMENT_MAX_ACTIVE = 180
+
+/**
+ * Completion couplings: a passive task (bake) and the short follow-up the dispatcher pins to the moment its timer
+ * fires (take out). The follow-up cannot start on its own: it happens exactly `duration` after the passive task starts.
+ * @returns {Map<string, string>} passive task id → follow-up task id
+ */
+export function completionFollowUps(graph) {
+  const tasks = graph.tasks
+  const out = new Map()
+  for (const e of graph.edges) {
+    if (e.kind !== 'fs') continue
+    const t = tasks[e.from], f = tasks[e.to]
+    // (putting the ingredients back after a step is not taking care of its result)
+    if (!t || !f || !(t.passive > 0) || !t.completion || f.kind === 'sink' || f.putBack || (f.active || 0) > APPOINTMENT_MAX_ACTIVE) continue
+    const cur = out.get(e.from)
+    if (!cur || e.to < cur) out.set(e.from, e.to)
+  }
+  return out
+}
+
+/** Topological order over the edges plus the appliance sequences (Kahn; ties keep the graph's order). */
+function orderWith(graph, sequences) {
+  const ids = graph.order
+  const pos = new Map(ids.map((id, i) => [id, i]))
+  const indeg = new Map(ids.map((id) => [id, 0]))
+  const out = new Map(ids.map((id) => [id, []]))
+  for (const e of [...graph.edges, ...sequences]) {
+    if (!indeg.has(e.from) || !indeg.has(e.to)) continue
+    indeg.set(e.to, indeg.get(e.to) + 1)
+    out.get(e.from).push(e.to)
+  }
+  const ready = ids.filter((id) => indeg.get(id) === 0)
+  const order = []
+  while (ready.length) {
+    ready.sort((a, b) => pos.get(a) - pos.get(b))
+    const id = ready.shift()
+    order.push(id)
+    for (const n of out.get(id)) { indeg.set(n, indeg.get(n) - 1); if (indeg.get(n) === 0) ready.push(n) }
+  }
+  return order.length === ids.length ? order : ids
+}
+
 function toRel(ms, t0) {
   return (ms - t0) / 1000
 }
@@ -16,15 +60,24 @@ function toRel(ms, t0) {
  * @param {number} t0 origin in epoch ms (session.now or startTime)
  * @param {object} opts { slackBuffer: seconds subtracted from every latest finish (robustness),
  *   frozen: { [taskId]: { start, end } } relative seconds of done / in-progress tasks (online mode): their forward
- *   pass uses the actual start and end instead of the catalogue estimate and they never count as infeasible }
- * @returns {{ windows: Object<string, Window>, criticalPathInfeasible: boolean, suggestedStart: number }}
+ *   pass uses the actual start and end instead of the catalogue estimate and they never count as infeasible,
+ *   targetLead: { [dishId]: seconds } aim to have the dish ready this much before its serve window closes: used when
+ *   the resource-free latest starts (and the release times r = LS − hold that follow from them) turn out too late for
+ *   the people there are,
+ *   notBefore: { [taskId]: epoch ms } release a fresh producer no earlier than this (its output was ready too long
+ *   before it was actually used in an earlier try) }
+ * @returns {{ windows: Object<string, Window>, criticalPathInfeasible: boolean, criticalShortfall: number, suggestedStart: number }}
+ *  criticalPathInfeasible: a dish cannot be ready by the end of its serve window even with unlimited people, by
+ *  criticalShortfall seconds
  *  Window = { ES, LF, LS, r, anchored, duration, slack }
  */
 export function computeWindows(graph, t0, opts = {}) {
   const slack = opts.slackBuffer || 0
   const frozen = opts.frozen || {}
   const tasks = graph.tasks
-  const order = graph.order
+  // appliance sequences (carrier k before carrier k + slots) order the backward pass too
+  const sequences = (graph.sequences || []).filter((q) => tasks[q.from] && tasks[q.to])
+  const order = sequences.length ? orderWith(graph, sequences) : graph.order
   const succ = new Map()
   const pred = new Map()
   for (const id of order) { succ.set(id, []); pred.set(id, []) }
@@ -39,6 +92,9 @@ export function computeWindows(graph, t0, opts = {}) {
     return (t.active || 0) + (t.passive || 0)
   }
 
+  const seqSucc = new Map()
+  for (const q of sequences) { if (!seqSucc.has(q.from)) seqSucc.set(q.from, []); seqSucc.get(q.from).push(q) }
+
   // Backward pass
   const LF = {}
   const LS = {}
@@ -47,7 +103,10 @@ export function computeWindows(graph, t0, opts = {}) {
     const t = tasks[id]
     let lf = INF
     if (t.kind === 'sink' && t.serveWindow) {
-      lf = toRel(t.serveWindow.latest, t0)
+      // aim at the serve time itself (spec §1.1: ready at the time asked for); the late tolerance only decides when a
+      // plan is reported late. `targetLead` plans a dish as if it had to be ready that much earlier: latest starts and
+      // the release times derived from them move with it, while the serve window (and so lateness) stays where it is
+      lf = toRel(t.serveWindow.target ?? t.serveWindow.latest, t0) - (opts.targetLead?.[t.dishId] || 0)
     }
     for (const e of succ.get(id)) {
       if (e.kind === 'fs' || e.kind === 'maxlag') lf = Math.min(lf, LS[e.to])
@@ -59,7 +118,19 @@ export function computeWindows(graph, t0, opts = {}) {
     for (const e of succ.get(id)) {
       if (e.kind === 'stream') ls = Math.min(ls, LS[e.to] - (e.lag || 0))
     }
+    for (const q of seqSucc.get(id) || []) ls = Math.min(ls, LS[q.to] - q.lag)
+    if (seqSucc.has(id) && Number.isFinite(ls)) lf = Math.min(lf, ls + dur(id))
+    LF[id] = lf
     LS[id] = ls
+  }
+
+  // A passive task and its completion follow-up are one rigid piece: the follow-up happens when the timer fires, so its
+  // latest start is the passive task's latest finish (appliance sequences make that earlier than its own successors do)
+  const followUps = completionFollowUps(graph)
+  for (const [id, f] of followUps) {
+    if (!Number.isFinite(LS[id]) || frozen[f]) continue
+    const ls = LS[id] + dur(id)
+    if (ls < LS[f]) { LS[f] = ls; LF[f] = Math.min(LF[f], ls + dur(f)) }
   }
 
   // Forward pass (resource-free), origin = 0
@@ -67,7 +138,9 @@ export function computeWindows(graph, t0, opts = {}) {
   const fwdDur = (id) => (frozen[id] ? Math.max(0, frozen[id].end - frozen[id].start) : dur(id))
   for (const id of order) {
     if (frozen[id]) { ES[id] = frozen[id].start; continue }
-    let es = 0
+    // work cannot start before now (0); a serve is no work: the dish is served when its last steps are over, which in a
+    // re-plan after the meal was before now
+    let es = tasks[id].kind === 'sink' && pred.get(id).length ? -INF : 0
     for (const e of pred.get(id)) {
       if (e.kind === 'fs' || e.kind === 'maxlag') es = Math.max(es, ES[e.from] + fwdDur(e.from))
       else if (e.kind === 'stream') es = Math.max(es, ES[e.from] + (e.lag || 0))
@@ -77,7 +150,7 @@ export function computeWindows(graph, t0, opts = {}) {
 
   // Release times from freshness: a producer with finite hold may not start earlier than LS − hold.
   const windows = {}
-  let infeasible = false
+  let shortfall = 0 // seconds the worst dish is late with unlimited people
   let minLS = INF
   for (const id of order) {
     const t = tasks[id]
@@ -87,14 +160,46 @@ export function computeWindows(graph, t0, opts = {}) {
     // be released even later (`releaseLead`, e.g. taking things out of the fridge just in time)
     const lead = Number.isFinite(t.releaseLead) ? Math.min(t.releaseLead, hold) : hold
     if (Number.isFinite(lead) && Number.isFinite(LS[id])) r = LS[id] - lead
+    if (opts.notBefore && Number.isFinite(opts.notBefore[id])) r = Math.max(r, toRel(opts.notBefore[id], t0))
     const anchored = Number.isFinite(r)
     const w = { ES: ES[id], LF: LF[id], LS: LS[id], r, anchored, duration: dur(id), slack: Number.isFinite(LS[id]) ? LS[id] - ES[id] : INF }
     windows[id] = w
-    if (!frozen[id] && Number.isFinite(LS[id]) && ES[id] > LS[id] + 1e-9) infeasible = true
+    // "even with unlimited people a dish cannot be ready in time": its earliest finish without any waiting is past its
+    // serve window. (Not ES > LS of some step: latest starts carry the slack and the earlier internal targets, which a
+    // plan may use up and still be on time.)
+    if (t.kind === 'sink' && t.serveWindow) shortfall = Math.max(shortfall, ES[id] - toRel(t.serveWindow.latest, t0))
     if (t.kind !== 'sink' && Number.isFinite(LS[id])) minLS = Math.min(minLS, LS[id])
   }
 
-  return { windows, criticalPathInfeasible: infeasible, suggestedStart: minLS === INF ? 0 : minLS }
+  // ... and so is its release: a follow-up that may not start before r (its output has a hold) means the passive task
+  // may not start before r − duration, else the follow-up's release is never honoured (it is pinned to the timer)
+  for (let i = order.length - 1; i >= 0; i--) {
+    const id = order[i]
+    const f = followUps.get(id)
+    if (!f || frozen[id] || !Number.isFinite(windows[f].r)) continue
+    const r = windows[f].r - windows[id].duration
+    if (r > windows[id].r) { windows[id].r = r; windows[id].anchored = true }
+  }
+
+  // batches of one stage go in batch order (sheet 1 occupies the oven first): an earlier batch is never released after a
+  // later one, whatever tuned the later one's release (the just-in-time tries move each take-out on its own)
+  const byStage = new Map()
+  for (const id of order) {
+    const t = tasks[id]
+    if (!t.batch || frozen[id]) continue
+    const key = `${t.dishId}:${t.recipeTaskId || id}`
+    if (!byStage.has(key)) byStage.set(key, [])
+    byStage.get(key).push(id)
+  }
+  for (const ids of byStage.values()) {
+    ids.sort((a, b) => tasks[a].batch.index - tasks[b].batch.index)
+    for (let i = ids.length - 2; i >= 0; i--) {
+      const w = windows[ids[i]], next = windows[ids[i + 1]]
+      if (Number.isFinite(next.r) && w.r > next.r) w.r = next.r
+    }
+  }
+
+  return { windows, criticalPathInfeasible: shortfall > 1e-9, criticalShortfall: shortfall, suggestedStart: minLS === INF ? 0 : minLS }
 }
 
 /** Tighten a consumer's latest start once its producer is placed (spec §5.5 step 2). */
