@@ -66,7 +66,27 @@ export function frozenFromPlan(state, now) {
       }
     }
   }
+  frozen.washUps = washUpsUnderWay(state)
   return { frozen, graph: { ...state.graph, tasks }, paused }
+}
+
+/**
+ * Wash-ups under way (one of their items started or done, others still planned): the washer carries on with the
+ * rest, in order, rather than the re-plan scattering it. [{ participantId, washUp, instanceIds }]
+ */
+function washUpsUnderWay(state) {
+  const runs = new Map()
+  for (const it of allItems(state.plan)) {
+    if (it.kind !== 'cleaning' || !it.washUp) continue
+    const key = `${it.participantId}|${it.washUp.id}`
+    if (!runs.has(key)) runs.set(key, { participantId: it.participantId, washUp: it.washUp, begun: false, planned: [] })
+    const run = runs.get(key)
+    if (isFrozen(it)) { run.begun = true; if (it.washUp.index > run.washUp.index) run.washUp = it.washUp } else if (it.status === 'planned') run.planned.push(it)
+  }
+  return [...runs.values()].filter((r) => r.begun && r.planned.length).map((r) => ({
+    participantId: r.participantId, washUp: r.washUp,
+    instanceIds: r.planned.sort((a, b) => a.start - b.start).map((it) => String(it.uuid).replace(/^clean:/, '').replace(/:\d+$/, '')),
+  }))
 }
 
 /**

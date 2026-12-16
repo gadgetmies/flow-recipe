@@ -45,7 +45,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       id: p.id, name: p.name, speed: p.speed, caps: p.capabilities ? new Set(p.capabilities) : null, role: p.role,
       targetShare: p.targetShare, maxTimers: p.maxConcurrentTimers, placeholder: !!p.placeholder,
       avail: p.availabilityRel || [[-INF, INF]],
-      freeAt: now0, lastContext: null, load: 0, timers: [], blocked: [], items: [], lastItemEnd: now0,
+      freeAt: now0, lastContext: null, load: 0, timers: [], blocked: [], items: [], lastItemEnd: now0, washQueue: [], washRun: null, washPaused: false,
     }))
   if (participants.length === 0) {
     diagnostics.push({ code: 'NO_PARTICIPANTS', message: 'Nobody is cooking yet: add participants (or expected participants) to get a plan.' })
@@ -715,7 +715,24 @@ export function dispatch(graph, session, windows, opts = {}) {
     const task = r.task
     if ((task.passive || 0) > 0 || task.appliance || applianceNeed(task)) return true
     const keys = predKeys(r)
-    return (task.tools || []).some((need) => need.mode === 'reserved' && !tools.all(need.type).some((i) => i.binding && keys.has(i.binding)))
+    // a container of its own ties something up only when it is short: the result keeps, so it is made now unless the
+    // container is wanted by steps due before this one (the onions sit in a bowl the kitchen has plenty of)
+    return (task.tools || []).some((need) => need.mode === 'reserved' && !tools.all(need.type).some((i) => i.binding && keys.has(i.binding)) && containerShort(r, need))
+  }
+  /** Whether taking a fresh container of `need.type` now leaves too few for the pending steps due before `r`. */
+  function containerShort(r, need) {
+    const all = tools.all(need.type)
+    const free = all.filter((i) => i.binding === null).length
+    let wanted = 0
+    for (const x of rt.values()) {
+      if (x === r || x.status !== 'pending' || x.isCleaning || !(x.window.LS < r.window.LS)) continue
+      const n = (x.task.tools || []).find((u) => u.type === need.type && u.mode === 'reserved')
+      if (!n) continue
+      const keys = predKeys(x)
+      if (all.some((i) => i.binding && keys.has(i.binding))) continue
+      wanted += Math.max(1, n.qty || 1)
+    }
+    return free - Math.max(1, need.qty || 1) < wanted
   }
   /** When to look again at a task held back by its station: a place frees, or a pinned step there is over. */
   function stationRetryAt(task, t) {
@@ -747,7 +764,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     const needW = needingTask ? rt.get(needingTask.id).window : null
     const r = {
       id, task, status: 'pending', start: null, activeEnd: null, end: null, participant: null, chunks: null,
-      fixedStart: null, fixedParticipant: null, waitedFor: null, readySince: t, isCleaning: true, cleans: instance,
+      fixedStart: null, fixedParticipant: null, waitedFor: null, readySince: t, isCleaning: true, cleans: instance, needing: needingTask || null,
       window: { ES: t, LS: needW && Number.isFinite(needW.LS) ? needW.LS - active : t + 3600, LF: INF, r: -INF, anchored: false, duration: active, slack: INF },
       boundTools: [],
     }
@@ -756,6 +773,134 @@ export function dispatch(graph, session, windows, opts = {}) {
     rt.set(id, r)
     pred.set(id, []); succ.set(id, [])
     return r
+  }
+
+  // ---- wash-ups -------------------------------------------------------------------------------------------
+  // Whoever washes up washes everything that is waiting to be washed when they start (p.washQueue), one cleaning
+  // item per tool, back to back: nobody has to pick which dishes to do. A tool needed sooner, while a wash-up is under
+  // way, is added to it (washed next, and the item says so); anything dirtied meanwhile waits for the next wash-up.
+  const washable = (i, t) => i.binding === null && i.busyUntil <= t + 1e-9 && i.state !== 'clean'
+  function soonestNeed(type) {
+    let best = INF
+    for (const x of rt.values()) if (x.status === 'pending' && !x.isCleaning && (x.task.tools || []).some((u) => u.type === type)) best = Math.min(best, x.window.LS)
+    return best
+  }
+  const needBy = (e) => (e.needing ? rt.get(e.needing.id)?.window.LS ?? INF : INF)
+  function sortQueue(q) {
+    return q.sort((a, b) => needBy(a) - needBy(b) || soonestNeed(a.inst.type) - soonestNeed(b.inst.type) || a.inst.dirtySince - b.inst.dirtySince || byId(a.inst.id, b.inst.id))
+  }
+  // "the bowl, 4 spoons and the saucepan", in washing order
+  const PLURAL = { knife: 'knives' }
+  const toolList = (list) => {
+    const counts = new Map()
+    for (const i of list) counts.set(i.type, (counts.get(i.type) || 0) + 1)
+    const names = [...counts].map(([type, n]) => {
+      const name = type.replace(/-/g, ' ')
+      return n === 1 ? `the ${name}` : `${n} ${PLURAL[name] || (/(s|sh|ch|x)$/.test(name) ? `${name}es` : `${name}s`)}`
+    })
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]
+  }
+  /** `r` (a cleaning task just placed on p) starts a wash-up: everything else waiting to be washed joins it. */
+  function startWashUp(r, p, item) {
+    const run = { id: `wash-up:${r.id}`, count: 1 }
+    r.washUp = run
+    item.washUp = { id: run.id, index: 1 }
+    const queue = []
+    // washing-up somebody asked for that nobody has started yet goes into this one
+    for (const x of [...rt.values()]) {
+      if (x === r || !x.isCleaning || x.status !== 'pending') continue
+      queue.push({ inst: x.cleans, needing: x.needing, added: false })
+      rt.delete(x.id); pred.delete(x.id); succ.delete(x.id)
+      const k = extra.indexOf(x)
+      if (k >= 0) extra.splice(k, 1)
+    }
+    for (const i of tools.dirtyInstances()) if (i !== r.cleans && washable(i, r.start) && !i.cleaningScheduled) { i.cleaningScheduled = true; queue.push({ inst: i, needing: null, added: false }) }
+    p.washQueue = sortQueue(queue)
+    p.washRun = run
+    if (queue.length) {
+      item.title = 'Wash up'
+      item.instructions = `Wash up what is waiting by the sink: ${toolList([r.cleans, ...queue.map((e) => e.inst)])}. First: ${item.instructions.charAt(0).toLowerCase()}${item.instructions.slice(1)}`
+    }
+  }
+  function endWashUp(p) {
+    for (const e of p.washQueue || []) e.inst.cleaningScheduled = false
+    p.washQueue = []
+    p.washRun = null
+  }
+  const washingUp = (p, t) => !!p.washRun && (p.washQueue.length > 0 || p.freeAt > t + 1e-9)
+  /** Ask for a tool to be washed for `needingTask`: added to a wash-up under way, else a cleaning task of its own. */
+  function requestCleaning(inst, needingTask, t) {
+    const p = participants.find((q) => washingUp(q, t))
+    if (!p) return makeCleaningTask(inst, needingTask, t)
+    // (one tool per waiting step: it asks again each round until the one it got is washed)
+    if (needingTask && (p.washQueue.some((e) => e.needing === needingTask && e.inst.type === inst.type) || [...rt.values()].some((x) => x.isCleaning && x.needing === needingTask && x.cleans.type === inst.type && x.status === 'placed' && x.activeEnd > t + 1e-9))) return null
+    inst.cleaningScheduled = true
+    p.washQueue = sortQueue([...p.washQueue.filter((e) => e.inst !== inst), { inst, needing: needingTask, added: true }])
+    return null
+  }
+  /** A tool `task` waits for is in a wash-up's queue, behind others: it goes to the front. */
+  function promoteQueued(type, task, t) {
+    for (const p of participants) {
+      if (!washingUp(p, t)) continue
+      const e = p.washQueue.find((x) => x.inst.type === type)
+      if (!e || e.needing) continue
+      e.needing = task
+      sortQueue(p.washQueue)
+    }
+  }
+  /** Ready work that would be late if it waited `d` seconds (a wash-up item): its latest start is that close. */
+  function dueWithin(t, d) {
+    for (const x of rt.values()) {
+      if (x.status !== 'pending' || x.isCleaning || x.task.kind === 'sink' || x.fixedStart !== null) continue
+      // (food for an appliance that is free now goes in now: the hot oven does not wait for the washing-up)
+      const an = applianceNeed(x.task)
+      if (!(x.window.LS <= t + d + 1e-9) && !(an && x.task.operation !== 'preheat-oven' && applianceSlotsFor(x, an, t))) continue
+      if (Number.isFinite(x.window.r) && x.window.r > t + 1e-9) continue
+      const pr = predsSatisfiedAt(x)
+      if (pr !== null && pr <= t + 1e-9) return true
+    }
+    return false
+  }
+  /**
+   * Washers whose last item is over take the next tool in their queue. A washer with work due that cannot wait for
+   * the next item steps away (`washPaused`, free for other work this round) and comes back to the wash-up after.
+   */
+  function continueWashUps(t, { yieldToDue = true } = {}) {
+    let placed = false
+    for (const p of participants) {
+      if (!p.washRun || p.freeAt > t + 1e-9) continue
+      if (!yieldToDue && !p.washPaused) continue
+      p.washPaused = false
+      while (p.washQueue.length) {
+        const e = p.washQueue[0]
+        if (!washable(e.inst, t)) { p.washQueue.shift(); if (e.inst.state !== 'clean') e.inst.cleaningScheduled = false; continue }
+        break
+      }
+      if (!p.washQueue.length) { p.washRun = null; continue }
+      const e = p.washQueue[0]
+      const next = cleanSeconds[e.inst.state === 'wash' ? 'wash' : 'rinse'] / p.speed + (policy.switchMatrix?.any ?? 10)
+      if (yieldToDue && !e.needing && dueWithin(t, next)) { p.washPaused = true; continue }
+      const c = makeCleaningTask(e.inst, e.needing, t)
+      // one wash after another at the sink is one activity: only picking up the next thing
+      const setup = policy.switchMatrix?.any ?? 10
+      // a timer of theirs, or a step pinned to the sink, ends the wash-up: what is left waits for the next one
+      if (laneBlockOverlap(p, t, t + setup + (c.task.active || 0) / p.speed) || freeStationPlaces(c.task, t, c) < 1) {
+        rt.delete(c.id); pred.delete(c.id); succ.delete(c.id); extra.splice(extra.indexOf(c), 1)
+        endWashUp(p)
+        continue
+      }
+      p.washQueue.shift()
+      c.washUp = p.washRun
+      const item = place(c, p, t, { setupSeconds: setup })
+      item.washUp = { id: p.washRun.id, index: ++p.washRun.count }
+      if (e.added) {
+        const why = e.needing ? ` for ${e.needing.title.toLowerCase()}` : ''
+        item.instructions = `Added to your wash-up: the ${e.inst.type.replace(/-/g, ' ')} is needed${why}, wash it next. ${item.instructions}`
+        item.addedToWashUp = true
+      }
+      placed = true
+    }
+    return placed
   }
 
   function chooseHolder(r, endTime, dur, appointmentUuid = null, lead = policy.leadSeconds) {
@@ -950,9 +1095,9 @@ export function dispatch(graph, session, windows, opts = {}) {
     return toolRefs
   }
 
-  function place(r, p, t, { units = null, chunkIndex = null, chunkOf = null, fixed = false } = {}) {
+  function place(r, p, t, { units = null, chunkIndex = null, chunkOf = null, fixed = false, setupSeconds = null } = {}) {
     const task = r.task
-    const setup = fixed ? 0 : switchSeconds(p.lastContext, contextOf(task), policy.switchMatrix)
+    const setup = fixed ? 0 : setupSeconds ?? switchSeconds(p.lastContext, contextOf(task), policy.switchMatrix)
     const s = fixed ? t : t + setup
     const unitsHere = units ?? task.units
     let active = task.active || 0
@@ -1024,6 +1169,7 @@ export function dispatch(graph, session, windows, opts = {}) {
     }
     items.push(item)
     r.item = item
+    if (r.isCleaning && !r.washUp && policy.washUps !== false) startWashUp(r, p, item)
     return item
   }
 
@@ -1148,6 +1294,16 @@ export function dispatch(graph, session, windows, opts = {}) {
   }
 
   replayFrozenTools()
+  // a wash-up under way carries on with the tools it had left (online re-plan)
+  for (const w of frozen.washUps || []) {
+    const p = pById.get(w.participantId)
+    if (!p) continue
+    const queue = w.instanceIds.map((id) => tools.all(id.split('#')[0]).find((i) => i.id === id)).filter((i) => i && i.state !== 'clean' && !i.cleaningScheduled)
+    if (!queue.length) continue
+    for (const i of queue) i.cleaningScheduled = true
+    p.washRun = { id: w.washUp.id, count: w.washUp.index }
+    p.washQueue = queue.map((inst) => ({ inst, needing: null, added: false }))
+  }
   // frozen tasks whose passive phase is still running, or over with the follow-up not started, need their completion
   // appointment (take-out) pinned
   for (const r of rt.values()) if (r.frozenItem && r.task.passive > 0) placeAppointment(r)
@@ -1175,8 +1331,8 @@ export function dispatch(graph, session, windows, opts = {}) {
           if (usable.length >= Math.max(1, need.qty || 1)) continue
           const dirty = tools.dirtyCandidate(need.type, t)
           if (!dirty) continue
-          const c = makeCleaningTask(dirty, x.task, t)
-          c.window.LS = Math.min(c.window.LS, x.fixedStart - (c.task.active || 0))
+          const c = requestCleaning(dirty, x.task, t)
+          if (c) c.window.LS = Math.min(c.window.LS, x.fixedStart - (c.task.active || 0))
         }
       }
     }
@@ -1224,7 +1380,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       }
     }
 
-    let placedAny = false
+    let placedAny = continueWashUps(t)
     for (const r of ready) {
       const task = r.task
       if (r.status !== 'pending') continue // placed earlier in this round as a filler
@@ -1258,8 +1414,8 @@ export function dispatch(graph, session, windows, opts = {}) {
         const p = pById.get(r.fixedParticipant)
         if (!p) continue
         const bind = requiredToolBindings(r, t)
-        if (!bind.ok && bind.needsCleaning) { makeCleaningTask(bind.needsCleaning, task, t); continue }
-        if (!bind.ok) { waitFor(bind.missingType, 'tool'); continue }
+        if (!bind.ok && bind.needsCleaning) { requestCleaning(bind.needsCleaning, task, t); continue }
+        if (!bind.ok) { waitFor(bind.missingType, 'tool'); promoteQueued(bind.missingType, task, t); continue }
         // at its booked time the holder's lane is kept free for it; a follow-up that missed that time (it waited for
         // a tool) goes when its holder is free again, never on top of their other work
         if (t > r.fixedStart + 1e-9) {
@@ -1284,8 +1440,9 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (pinned) { waitFor(pinned.type, 'tool'); waitingTimes.push(pinned.retry); continue }
       const bind = requiredToolBindings(r, t)
       if (!bind.ok) {
-        if (bind.needsCleaning && policy.cleaning !== 'never') { makeCleaningTask(bind.needsCleaning, task, t); placedAny = true }
+        if (bind.needsCleaning && policy.cleaning !== 'never') { requestCleaning(bind.needsCleaning, task, t); placedAny = true }
         waitFor(bind.missingType, 'tool')
+        if (!bind.needsCleaning) promoteQueued(bind.missingType, task, t)
         if (Number.isFinite(bind.waitUntil)) waitingTimes.push(bind.waitUntil)
         continue
       }
@@ -1294,6 +1451,7 @@ export function dispatch(graph, session, windows, opts = {}) {
       let cands = []
       for (const p of participants) {
         if (p.freeAt > t + 1e-9) continue
+        if (p.washQueue && p.washQueue.length && !p.washPaused) continue
         if (p.role === 'cleaner' && !r.isCleaning && policy.cleaning === 'dedicated' && participants.some((q) => q.role !== 'cleaner')) { /* still allowed, cost penalised */ }
         if (task.requires && task.requires.length && p.caps && !task.requires.every((c) => p.caps.has(c))) continue
         const setup = switchSeconds(p.lastContext, contextOf(task), policy.switchMatrix)
@@ -1444,11 +1602,15 @@ export function dispatch(graph, session, windows, opts = {}) {
       if (task.passive > 0) placeAppointment(r)
     }
 
+    // a washer who stepped away for due work that somebody else took goes back to the wash-up now
+    if (continueWashUps(t, { yieldToDue: false })) placedAny = true
+
     // fillers: end-of-session cleaning for idle participants
     if (policy.endOfSessionCleaning && policy.cleaning !== 'deferred') {
       for (const p of participants) {
         if (p.freeAt > t + 1e-9) continue
         if (p.role === 'spectator') continue
+        if (p.washRun) continue
         if (policy.cleaning === 'dedicated' && p.role !== 'cleaner' && participants.some((q) => q.role === 'cleaner' && q.freeAt <= t + 1e-9)) continue
         const hasReadyWork = ready.some((r) => r.status === 'pending')
         if (hasReadyWork) continue
