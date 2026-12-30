@@ -98,7 +98,9 @@ export default function PlanLanes({
   if (lanes.length === 0) {
     return (
       <Box sx={{ p: 2 }}>
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" sx={{
+          color: 'text.secondary'
+        }}>
           No plan yet.
         </Typography>
       </Box>

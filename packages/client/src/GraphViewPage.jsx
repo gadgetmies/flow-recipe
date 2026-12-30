@@ -50,7 +50,9 @@ function GraphViewPage() {
     return (
       <Page>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '80vh' }}>
-          <Typography color={recipeName ? 'text.primary' : 'error'} textAlign="center">
+          <Typography color={recipeName ? 'text.primary' : 'error'} sx={{
+            textAlign: 'center'
+          }}>
             {recipeName
               ? `Graphs are built from sessions now: create a session with recipe "${recipeName}" and open /graph?session=<id>.`
               : 'Session parameter is required. Use ?session=<session id>'}
@@ -81,7 +83,9 @@ function GraphViewPage() {
         <Typography variant="h4" gutterBottom>
           {title || 'Session graph'}
         </Typography>
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" sx={{
+          color: 'text.secondary'
+        }}>
           Session: {sessionId} · {data?.plan ? `${data.plan.mode} ${data.plan.status}` : 'no plan yet'}
         </Typography>
       </Box>

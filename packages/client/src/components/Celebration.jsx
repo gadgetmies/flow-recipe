@@ -66,7 +66,9 @@ export function CelebrationPopup({ open, onClose, onRestartAnimation }) {
     onClose()
   }
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 4, textAlign: 'center', padding: 2, position: 'relative', zIndex: 1500 } }}>
+    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth slotProps={{
+      paper: { sx: { borderRadius: 4, textAlign: 'center', padding: 2, position: 'relative', zIndex: 1500 } }
+    }}>
       <DialogTitle>
         <Typography component="div" sx={{ fontWeight: 'bold', color: 'primary.main', fontSize: { xs: '1.1rem', sm: '2rem', md: '2.5rem' }, whiteSpace: 'nowrap', px: { xs: 0.5, sm: 2 } }}>
           🎉 Congratulations! 🎉
@@ -79,7 +81,9 @@ export function CelebrationPopup({ open, onClose, onRestartAnimation }) {
         <Typography variant="body1" sx={{ mb: 3 }}>
           Great teamwork! You've successfully completed the meal together.
         </Typography>
-        <Stack direction="row" spacing={2} justifyContent="center">
+        <Stack direction="row" spacing={2} sx={{
+          justifyContent: 'center'
+        }}>
           <Button variant="contained" color="primary" onClick={() => onRestartAnimation && onRestartAnimation()} size="large">
             Celebrate!
           </Button>
@@ -98,23 +102,24 @@ export function GoPopup({ open }) {
       open={open}
       maxWidth="sm"
       fullWidth
-      disableEscapeKeyDown
-      PaperProps={{
-        sx: {
-          borderRadius: 4,
-          textAlign: 'center',
-          padding: 4,
-          position: 'relative',
-          zIndex: 1500,
-          background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-          animation: open ? 'goBounce 0.6s ease-out' : 'none',
-          '@keyframes goBounce': {
-            '0%': { transform: 'scale(0.3)', opacity: 0 },
-            '50%': { transform: 'scale(1.1)' },
-            '70%': { transform: 'scale(0.9)' },
-            '100%': { transform: 'scale(1)', opacity: 1 },
+      slotProps={{
+        paper: {
+          sx: {
+            borderRadius: 4,
+            textAlign: 'center',
+            padding: 4,
+            position: 'relative',
+            zIndex: 1500,
+            background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+            animation: open ? 'goBounce 0.6s ease-out' : 'none',
+            '@keyframes goBounce': {
+              '0%': { transform: 'scale(0.3)', opacity: 0 },
+              '50%': { transform: 'scale(1.1)' },
+              '70%': { transform: 'scale(0.9)' },
+              '100%': { transform: 'scale(1)', opacity: 1 },
+            },
           },
-        },
+        }
       }}
     >
       <DialogContent sx={{ padding: 0 }}>

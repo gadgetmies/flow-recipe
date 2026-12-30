@@ -39,9 +39,12 @@ function holdToSeconds(number, unit) {
 }
 
 function parseHeader(id, xml) {
-  const doc = new DOMParser({
-    errorHandler: { warning: () => {}, error: () => {}, fatalError: () => {} },
-  }).parseFromString(xml, 'text/xml');
+  let doc = null;
+  try {
+    doc = new DOMParser({ onError: () => {} }).parseFromString(xml, 'text/xml');
+  } catch (error) {
+    // not well-formed: list the recipe under its id rather than hiding it
+  }
   const root = doc && doc.documentElement;
   let title = id;
   let serving = null;

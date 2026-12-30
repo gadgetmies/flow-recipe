@@ -16,7 +16,9 @@ export default function DraftPlan({ plan, session, ownParticipantId, selectedUui
   if (!plan) {
     return (
       <Box sx={{ p: 2 }}>
-        <Typography color="text.secondary">Waiting for the plan…</Typography>
+        <Typography sx={{
+          color: 'text.secondary'
+        }}>Waiting for the plan…</Typography>
       </Box>
     )
   }
@@ -24,13 +26,17 @@ export default function DraftPlan({ plan, session, ownParticipantId, selectedUui
   const maxLoad = Math.max(1, ...Object.values(loads).flatMap((l) => [l.load || 0, l.expected || 0]))
 
   return (
-    <Box paddingBottom={9}>
+    <Box sx={{
+      paddingBottom: 9
+    }}>
       <Stack spacing={2}>
         <Typography variant="h6">
           {plan.status === 'draft' ? 'Draft plan' : 'Plan'}
           <Chip size="small" sx={{ ml: 1 }} label={`${plan.mode} · ${plan.status}`} />
         </Typography>
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" sx={{
+          color: 'text.secondary'
+        }}>
           {fmtClock(plan.startTime)} → {fmtClock(plan.endTime)} · {plan.report ? `fairness ${Math.round((plan.report.fairness || 0) * 100)}%` : ''}
           {plan.report?.switches !== undefined && ` · ${plan.report.switches} switches`}
           {plan.report?.interruptsRisk !== undefined && ` · interrupt risk ${plan.report.interruptsRisk}`}
@@ -43,7 +49,15 @@ export default function DraftPlan({ plan, session, ownParticipantId, selectedUui
             </Typography>
             <Stack spacing={1}>
               {(plan.dishes || []).map((d) => (
-                <Stack key={d.dishId} direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Stack
+                  key={d.dishId}
+                  direction="row"
+                  spacing={1}
+                  useFlexGap
+                  sx={{
+                    alignItems: 'center',
+                    flexWrap: 'wrap'
+                  }}>
                   <Typography sx={{ minWidth: 120, fontWeight: 500 }}>{dishTitle(session, d.dishId)}</Typography>
                   <Typography variant="body2">
                     target {fmtClock(d.serveTarget)} · planned {fmtClock(d.plannedServe)}
@@ -68,11 +82,15 @@ export default function DraftPlan({ plan, session, ownParticipantId, selectedUui
                 const own = lane.participantId === ownParticipantId
                 return (
                   <Box key={lane.participantId}>
-                    <Stack direction="row" justifyContent="space-between">
+                    <Stack direction="row" sx={{
+                      justifyContent: 'space-between'
+                    }}>
                       <Typography variant="body2" sx={{ fontWeight: own ? 700 : 400 }}>
                         {participantName(session, lane.participantId)}
                       </Typography>
-                      <Typography variant="body2" color="text.secondary">
+                      <Typography variant="body2" sx={{
+                        color: 'text.secondary'
+                      }}>
                         {fmtMinutes(l.load)} of {fmtMinutes(l.expected)} expected
                         {lane.report?.switches !== undefined && ` · ${lane.report.switches} switches`}
                         {lane.report?.timersHeld > 0 && ` · ${lane.report.timersHeld} timers`}

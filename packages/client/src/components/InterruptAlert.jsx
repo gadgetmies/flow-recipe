@@ -28,9 +28,17 @@ export default function InterruptAlert({ interrupt, plan, onAcknowledge }) {
   const overdue = interrupt.deadline <= now
 
   return (
-    <Dialog open fullScreen PaperProps={{ sx: { bgcolor: '#d32f2f', color: 'white' } }}>
+    <Dialog open fullScreen slotProps={{
+      paper: { sx: { bgcolor: '#d32f2f', color: 'white' } }
+    }}>
       <DialogContent sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Stack spacing={3} alignItems="center" textAlign="center" sx={{ maxWidth: 520 }}>
+        <Stack
+          spacing={3}
+          sx={{
+            alignItems: 'center',
+            textAlign: 'center',
+            maxWidth: 520
+          }}>
           <NotificationsActiveIcon className="wiggle" sx={{ fontSize: 72 }} />
           <Typography variant="h3" component="div" sx={{ fontWeight: 'bold' }}>
             {interrupt.title}

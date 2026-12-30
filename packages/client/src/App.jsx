@@ -288,11 +288,15 @@ function MainApp() {
                       {plan && !isRunning && (
                         <Card>
                           <CardContent>
-                            <Stack spacing={1} alignItems="center">
+                            <Stack spacing={1} sx={{
+                              alignItems: 'center'
+                            }}>
                               <Typography variant="h5" gutterBottom>
                                 {isHost ? 'This is the draft plan' : 'Waiting for the host to start the session…'}
                               </Typography>
-                              <Typography variant="body1" color="text.secondary">
+                              <Typography variant="body1" sx={{
+                                color: 'text.secondary'
+                              }}>
                                 {isHost ? 'Press Start in Settings when everyone is here.' : 'You can already read your tasks below.'}
                               </Typography>
                               <Chip size="small" label="draft" />
@@ -323,7 +327,9 @@ function MainApp() {
                       {ownAllDone && (
                         <Card sx={{ bgcolor: 'success.light', color: 'success.contrastText' }}>
                           <CardContent>
-                            <Stack direction="row" spacing={2} alignItems="center">
+                            <Stack direction="row" spacing={2} sx={{
+                              alignItems: 'center'
+                            }}>
                               <CheckCircleIcon sx={{ fontSize: 40 }} />
                               <Typography variant="h5">You've completed all your tasks!</Typography>
                             </Stack>

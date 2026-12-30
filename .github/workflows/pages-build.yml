@@ -19,10 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -41,6 +41,7 @@ jobs:
       - name: Verify publication tree updates
         run: python3 .github/scripts/test_pages_tree.py
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run lint --workspace=client
       - name: Build static client
         env:
           CI: 'true'
@@ -57,7 +58,7 @@ jobs:
           cp "$BUILD_PATH/index.html" "$BUILD_PATH/404.html"
         env:
           BUILD_PATH: ${{ runner.temp }}/pages-build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pages-client
           path: ${{ runner.temp }}/pages-build

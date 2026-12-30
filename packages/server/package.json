@@ -4,13 +4,13 @@
   "private": true,
   "homepage": ".",
   "dependencies": {
-    "@xmldom/xmldom": "^0.8.10",
-    "better-sqlite3": "^11.0.0",
-    "cors": "^2.8.5",
-    "express": "^4.18.2",
-    "socket.io": "^4.7.2",
-    "socket.io-client": "^4.7.2",
-    "uuid": "^9.0.0"
+    "@xmldom/xmldom": "^0.9.12",
+    "better-sqlite3": "^13.2.0",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
+    "uuid": "^14.0.3"
   },
   "scripts": {
     "start": "node src/index.js",
@@ -18,8 +18,8 @@
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2",
-    "nodemon": "^3.0.2",
-    "prettier": "^2.5.1"
+    "concurrently": "^10.1.0",
+    "nodemon": "^3.1.15",
+    "prettier": "^3.10.3"
   }
 }

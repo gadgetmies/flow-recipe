@@ -34,14 +34,22 @@ function AddRow({ placeholder, label, onAdd }) {
     setName('')
   }
   return (
-    <Stack direction="row" spacing={1} alignItems="center" sx={{ pt: 1 }}>
+    <Stack
+      direction="row"
+      spacing={1}
+      sx={{
+        alignItems: 'center',
+        pt: 1
+      }}>
       <TextField
         size="small"
         placeholder={placeholder}
         value={name}
         onChange={(e) => setName(e.target.value)}
         sx={{ flex: 1 }}
-        inputProps={{ 'aria-label': label }}
+        slotProps={{
+          htmlInput: { 'aria-label': label }
+        }}
       />
       <Button startIcon={<AddIcon />} onClick={add} disabled={!name.trim()} aria-label={`add ${label.replace(/^new /, '')}`}>
         Add
@@ -55,13 +63,19 @@ function ToolRow({ type, count, note, highlight, onChange }) {
     <Stack
       direction="row"
       spacing={1}
-      alignItems="center"
-      sx={{ py: 0.5, px: 1, borderRadius: 1, bgcolor: highlight ? 'warning.light' : 'transparent' }}
-    >
+      sx={{
+        alignItems: 'center',
+        py: 0.5,
+        px: 1,
+        borderRadius: 1,
+        bgcolor: highlight ? 'warning.light' : 'transparent'
+      }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography sx={{ textTransform: 'capitalize' }}>{toolLabel(type)}</Typography>
         {note && (
-          <Typography variant="caption" color="text.secondary">
+          <Typography variant="caption" sx={{
+            color: 'text.secondary'
+          }}>
             {note}
           </Typography>
         )}
@@ -134,7 +148,9 @@ export default function ToolsDialog({ open, inventory, shortages = [], focusType
           {missing.length > 0 && (
             <>
               <Typography variant="subtitle2">Waited for</Typography>
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" sx={{
+                color: 'text.secondary'
+              }}>
                 Found another one? Add it here and the plan is redone around it. If one is missing or broken, take it
                 away.
               </Typography>
@@ -161,7 +177,9 @@ export default function ToolsDialog({ open, inventory, shortages = [], focusType
             placeholder="Filter"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            inputProps={{ 'aria-label': 'filter tools' }}
+            slotProps={{
+              htmlInput: { 'aria-label': 'filter tools' }
+            }}
           />
           {others.map((type) => (
             <ToolRow key={type} type={type} count={counts[type] ?? 0} onChange={(n) => set(type, n)} />
@@ -169,7 +187,9 @@ export default function ToolsDialog({ open, inventory, shortages = [], focusType
           <AddRow placeholder="Another tool, e.g. paring knife" label="new tool" onAdd={(type) => set(type, (counts[type] ?? 0) + 1)} />
           <Divider />
           <Typography variant="subtitle2">Stations</Typography>
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" sx={{
+            color: 'text.secondary'
+          }}>
             Places to work at the same time, such as a second sink.
           </Typography>
           {stations.map((type) => (

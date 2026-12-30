@@ -103,7 +103,9 @@ function DishesEditor({ dishes, recipes, onChange, readOnly }) {
     <Stack spacing={2}>
       {local.map((d, i) => (
         <Stack key={d.id || `${d.recipeId}-${i}`} spacing={1}>
-          <Stack direction="row" spacing={1} alignItems="center">
+          <Stack direction="row" spacing={1} sx={{
+            alignItems: 'center'
+          }}>
             <FormControl size="small" sx={{ flex: 1 }}>
               <InputLabel id={`dish-${i}-label`}>Recipe</InputLabel>
               <Select
@@ -126,48 +128,58 @@ function DishesEditor({ dishes, recipes, onChange, readOnly }) {
               <DeleteIcon />
             </IconButton>
           </Stack>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <Stack direction="row" spacing={1} useFlexGap sx={{
+            flexWrap: 'wrap'
+          }}>
             <TextField
               size="small"
               label="Scale"
               type="number"
-              inputProps={{ min: 0.25, step: 0.25 }}
               value={d.scale}
               onChange={(e) => {
                 const v = parseFloat(e.target.value)
                 if (!Number.isNaN(v) && v > 0) update(i, { scale: v })
               }}
               sx={{ width: 90 }}
+              slotProps={{
+                htmlInput: { min: 0.25, step: 0.25 }
+              }}
             />
             <TextField
               size="small"
               label="Serve at"
               type="time"
-              InputLabelProps={{ shrink: true }}
               value={msToTimeInput(d.serveTime)}
               onChange={(e) => {
                 const ms = timeInputToMs(e.target.value, d.serveTime || Date.now())
                 if (ms) update(i, { serveTime: ms })
               }}
               sx={{ width: 130 }}
+              slotProps={{
+                inputLabel: { shrink: true }
+              }}
             />
             <TextField
               size="small"
               label="Early (min)"
               type="number"
-              inputProps={{ min: 0 }}
               value={Math.round((d.earlyTolerance || 0) / 60_000)}
               onChange={(e) => update(i, { earlyTolerance: Math.max(0, parseInt(e.target.value, 10) || 0) * 60_000 })}
               sx={{ width: 100 }}
+              slotProps={{
+                htmlInput: { min: 0 }
+              }}
             />
             <TextField
               size="small"
               label="Late (min)"
               type="number"
-              inputProps={{ min: 0 }}
               value={Math.round((d.lateTolerance || 0) / 60_000)}
               onChange={(e) => update(i, { lateTolerance: Math.max(0, parseInt(e.target.value, 10) || 0) * 60_000 })}
               sx={{ width: 100 }}
+              slotProps={{
+                htmlInput: { min: 0 }
+              }}
             />
           </Stack>
         </Stack>
@@ -191,7 +203,9 @@ function ProfileEditor({ participant, onChange, canEdit }) {
 
   if (!canEdit) {
     return (
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+      <Stack direction="row" spacing={1} useFlexGap sx={{
+        flexWrap: 'wrap'
+      }}>
         <Chip size="small" variant="outlined" label={`speed ${profile.speed ?? 1}`} />
         <Chip size="small" variant="outlined" label={profile.role || 'cook'} />
         {caps.map((c) => (
@@ -203,7 +217,9 @@ function ProfileEditor({ participant, onChange, canEdit }) {
 
   return (
     <Stack spacing={1} sx={{ width: '100%' }}>
-      <Stack direction="row" spacing={2} alignItems="center">
+      <Stack direction="row" spacing={2} sx={{
+        alignItems: 'center'
+      }}>
         <Typography variant="body2" sx={{ width: 90 }}>
           Speed {speed.toFixed(2)}
         </Typography>
@@ -219,7 +235,9 @@ function ProfileEditor({ participant, onChange, canEdit }) {
           aria-label="speed"
         />
       </Stack>
-      <Stack direction="row" spacing={2} alignItems="center">
+      <Stack direction="row" spacing={2} sx={{
+        alignItems: 'center'
+      }}>
         <Typography variant="body2" sx={{ width: 90 }}>
           Share {share.toFixed(2)}
         </Typography>
@@ -235,7 +253,14 @@ function ProfileEditor({ participant, onChange, canEdit }) {
           aria-label="target share"
         />
       </Stack>
-      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={{
+          alignItems: 'center',
+          flexWrap: 'wrap'
+        }}>
         <FormControl size="small" sx={{ minWidth: 120 }}>
           <InputLabel id={`role-${participant.id}`}>Role</InputLabel>
           <Select labelId={`role-${participant.id}`} label="Role" value={profile.role || 'cook'} onChange={(e) => onChange({ role: e.target.value })}>
@@ -273,7 +298,14 @@ function ParticipantsEditor({ session, ownParticipantId, isHost, name, onNameCha
           const canEdit = own || isHost
           return (
             <ListItem key={p.id} divider sx={{ flexDirection: 'column', alignItems: 'stretch', gap: 1 }}>
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Stack
+                direction="row"
+                spacing={1}
+                useFlexGap
+                sx={{
+                  alignItems: 'center',
+                  flexWrap: 'wrap'
+                }}>
                 {own ? (
                   <TextField size="small" label="your name" value={name} onChange={(e) => onNameChange(e.target.value)} />
                 ) : (
@@ -318,7 +350,11 @@ function InventoryEditor({ inventory, shortages = [], onChange }) {
   const [local, setLocal] = useState(inventory)
   useEffect(() => setLocal(inventory), [inventory])
   const emit = useDebounced(onChange)
-  if (!local) return <Typography color="text.secondary">Loading inventory…</Typography>
+  if (!local) return (
+    <Typography sx={{
+      color: 'text.secondary'
+    }}>Loading inventory…</Typography>
+  )
 
   const updateTool = (type, patch) => {
     const tools = local.tools.map((t) => (t.type === type ? { ...t, ...patch } : t))
@@ -356,7 +392,9 @@ function InventoryEditor({ inventory, shortages = [], onChange }) {
             <TableRow key={a.type}>
               <TableCell>{a.type}</TableCell>
               <TableCell align="right">
-                <TextField size="small" type="number" inputProps={{ min: 0, 'aria-label': `${a.type} slots` }} value={a.slots} onChange={(e) => updateAppliance(a.type, { slots: num(e.target.value) })} sx={{ width: 80 }} />
+                <TextField size="small" type="number" value={a.slots} onChange={(e) => updateAppliance(a.type, { slots: num(e.target.value) })} sx={{ width: 80 }} slotProps={{
+                  htmlInput: { min: 0, 'aria-label': `${a.type} slots` }
+                }} />
               </TableCell>
             </TableRow>
           ))}
@@ -375,7 +413,9 @@ function InventoryEditor({ inventory, shortages = [], onChange }) {
             <TableRow key={s.type}>
               <TableCell>{s.type}</TableCell>
               <TableCell align="right">
-                <TextField size="small" type="number" inputProps={{ min: 0, 'aria-label': `${s.type} count` }} value={s.count} onChange={(e) => updateStation(s.type, { count: num(e.target.value) })} sx={{ width: 80 }} />
+                <TextField size="small" type="number" value={s.count} onChange={(e) => updateStation(s.type, { count: num(e.target.value) })} sx={{ width: 80 }} slotProps={{
+                  htmlInput: { min: 0, 'aria-label': `${s.type} count` }
+                }} />
               </TableCell>
             </TableRow>
           ))}
@@ -397,32 +437,49 @@ function InventoryEditor({ inventory, shortages = [], onChange }) {
               <TableCell>
                 {t.type}
                 {wait && (
-                  <Typography variant="caption" display="block" color="text.secondary">
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      display: 'block',
+                      color: 'text.secondary'
+                    }}>
                     waited for {Math.round(wait.minutes)} min
                   </Typography>
                 )}
               </TableCell>
               <TableCell align="right">
-                <TextField size="small" type="number" inputProps={{ min: 0, 'aria-label': `${t.type} count` }} value={t.count} onChange={(e) => updateTool(t.type, { count: num(e.target.value) })} sx={{ width: 80 }} />
+                <TextField size="small" type="number" value={t.count} onChange={(e) => updateTool(t.type, { count: num(e.target.value) })} sx={{ width: 80 }} slotProps={{
+                  htmlInput: { min: 0, 'aria-label': `${t.type} count` }
+                }} />
               </TableCell>
               <TableCell align="right">
                 {t.capacity ? (
-                  <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                  <Stack
+                    direction="row"
+                    spacing={0.5}
+                    sx={{
+                      alignItems: 'center',
+                      justifyContent: 'flex-end'
+                    }}>
                     <TextField
                       size="small"
                       type="number"
-                      inputProps={{ min: 0, step: 'any', 'aria-label': `${t.type} capacity` }}
                       value={t.capacity.number}
                       onChange={(e) => {
                         const n = parseFloat(e.target.value)
                         if (!Number.isNaN(n)) updateTool(t.type, { capacity: { ...t.capacity, number: n } })
                       }}
                       sx={{ width: 80 }}
+                      slotProps={{
+                        htmlInput: { min: 0, step: 'any', 'aria-label': `${t.type} capacity` }
+                      }}
                     />
                     <Typography variant="body2">{t.capacity.unit}</Typography>
                   </Stack>
                 ) : (
-                  <Typography variant="body2" color="text.secondary">
+                  <Typography variant="body2" sx={{
+                    color: 'text.secondary'
+                  }}>
                     –
                   </Typography>
                 )}
@@ -443,7 +500,9 @@ function PolicyEditor({ policy, onChange, readOnly }) {
   if (!policy) return null
   if (readOnly) {
     return (
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+      <Stack direction="row" spacing={1} useFlexGap sx={{
+        flexWrap: 'wrap'
+      }}>
         <Chip size="small" variant="outlined" label={`cleaning: ${policy.cleaning}`} />
         <Chip size="small" variant="outlined" label={`end-of-session cleaning: ${policy.endOfSessionCleaning ? 'on' : 'off'}`} />
         <Chip size="small" variant="outlined" label={`mise en place: ${policy.miseEnPlace ? 'on' : 'off'}`} />
@@ -470,7 +529,9 @@ function PolicyEditor({ policy, onChange, readOnly }) {
       />
       <Typography variant="subtitle2">Weights</Typography>
       {WEIGHTS.map((w) => (
-        <Stack key={w} direction="row" spacing={2} alignItems="center">
+        <Stack key={w} direction="row" spacing={2} sx={{
+          alignItems: 'center'
+        }}>
           <Typography variant="body2" sx={{ width: 90 }}>
             {w} {weights[w] ?? 0}
           </Typography>
@@ -534,7 +595,9 @@ export default function HostSettings({
   const title = (session?.dishes || []).map((d) => d.title || d.recipeId).join(' + ') || 'Flow Recipe'
 
   return (
-    <Box paddingBottom={9}>
+    <Box sx={{
+      paddingBottom: 9
+    }}>
       <Stack spacing={2}>
         <Typography variant="h6">
           {title}
@@ -613,7 +676,9 @@ export default function HostSettings({
                 Status: {session?.status || 'connecting'}
                 {plan?.dishes?.length > 0 && isDraft && ` · planned serve ${plan.dishes.map((d) => fmtClock(d.plannedServe)).join(', ')}`}
               </Typography>
-              <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+              <Stack direction="row" spacing={2} useFlexGap sx={{
+                flexWrap: 'wrap'
+              }}>
                 <Button variant="contained" color="primary" startIcon={<PlayArrowIcon />} disabled={!isDraft || cooks.length < 1} onClick={onStart}>
                   {isDraft ? 'Start session' : 'Session started'}
                 </Button>

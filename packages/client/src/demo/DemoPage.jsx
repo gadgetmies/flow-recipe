@@ -120,7 +120,9 @@ function LogLine({ entry }) {
 function Metric({ label, value }) {
   return (
     <Box sx={{ minWidth: 72 }}>
-      <Typography variant="caption" color="text.secondary" component="div">
+      <Typography variant="caption" component="div" sx={{
+        color: 'text.secondary'
+      }}>
         {label}
       </Typography>
       <Typography variant="subtitle1" component="div" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
@@ -335,7 +337,9 @@ export default function DemoPage() {
       <CssBaseline />
       <Container sx={{ minHeight: '100vh', py: 2 }}>
         <Stack spacing={2}>
-          <Stack direction="row" spacing={1} alignItems="center">
+          <Stack direction="row" spacing={1} sx={{
+            alignItems: 'center'
+          }}>
             <InsightsIcon color="primary" />
             <Typography variant="h5" component="h1">
               Scheduler demo
@@ -348,7 +352,9 @@ export default function DemoPage() {
               />
             )}
           </Stack>
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" sx={{
+            color: 'text.secondary'
+          }}>
             Simulated participants cook several dishes at once. The plan is computed in your browser and re-planned live
             as the simulated cooks run early, late or get interrupted by timers.
           </Typography>
@@ -368,14 +374,18 @@ export default function DemoPage() {
                 Setup
               </Typography>
               {!source ? (
-                <Typography color="text.secondary">Loading recipes…</Typography>
+                <Typography sx={{
+                  color: 'text.secondary'
+                }}>Loading recipes…</Typography>
               ) : (
                 <Stack spacing={2}>
                   <Box>
                     <Typography variant="subtitle2" gutterBottom>
                       Recipes
                     </Typography>
-                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    <Stack direction="row" spacing={1} useFlexGap sx={{
+                      flexWrap: 'wrap'
+                    }}>
                       {recipesList.map((r) => {
                         const on = selected.includes(r.id)
                         return (
@@ -392,22 +402,33 @@ export default function DemoPage() {
                     </Stack>
                   </Box>
                   {selected.length > 0 && (
-                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    <Stack direction="row" spacing={1} useFlexGap sx={{
+                      flexWrap: 'wrap'
+                    }}>
                       {selected.map((id, i) => (
                         <TextField
                           key={id}
                           size="small"
                           type="time"
                           label={`Serve ${recipesList.find((r) => r.id === id)?.title || id}`}
-                          InputLabelProps={{ shrink: true }}
                           value={serveValue(id, i)}
                           onChange={(e) => setServeAt((s) => ({ ...s, [id]: e.target.value }))}
                           sx={{ width: 170 }}
+                          slotProps={{
+                            inputLabel: { shrink: true }
+                          }}
                         />
                       ))}
                     </Stack>
                   )}
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    useFlexGap
+                    sx={{
+                      flexWrap: 'wrap',
+                      alignItems: 'center'
+                    }}>
                     <FormControl size="small" sx={{ width: 130 }}>
                       <InputLabel id="demo-count-label">Participants</InputLabel>
                       <Select
@@ -434,7 +455,14 @@ export default function DemoPage() {
                       />
                     ))}
                   </Stack>
-                  <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap alignItems="center">
+                  <Stack
+                    direction="row"
+                    spacing={2}
+                    useFlexGap
+                    sx={{
+                      flexWrap: 'wrap',
+                      alignItems: 'center'
+                    }}>
                     <ToggleButtonGroup
                       size="small"
                       exclusive
@@ -471,11 +499,15 @@ export default function DemoPage() {
                       type="number"
                       value={seed}
                       onChange={(e) => setSeed(e.target.value)}
-                      inputProps={{ min: 0, step: 1 }}
                       sx={{ width: 90 }}
+                      slotProps={{
+                        htmlInput: { min: 0, step: 1 }
+                      }}
                     />
                     <Box sx={{ width: 180, px: 1 }}>
-                      <Typography variant="caption" color="text.secondary">
+                      <Typography variant="caption" sx={{
+                        color: 'text.secondary'
+                      }}>
                         Speed noise {Math.round(noise * 100)}%
                       </Typography>
                       <Slider
@@ -508,7 +540,14 @@ export default function DemoPage() {
             <Card>
               <CardContent>
                 <Stack spacing={2}>
-                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    useFlexGap
+                    sx={{
+                      alignItems: 'center',
+                      flexWrap: 'wrap'
+                    }}>
                     <Typography variant="h6">Live</Typography>
                     <Chip size="small" color="primary" label={fmtClock(live.clock)} />
                     {live.done ? (
@@ -517,7 +556,14 @@ export default function DemoPage() {
                       <Chip size="small" variant="outlined" label={playing ? 'playing' : 'paused'} />
                     )}
                   </Stack>
-                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    useFlexGap
+                    sx={{
+                      alignItems: 'center',
+                      flexWrap: 'wrap'
+                    }}>
                     {playing ? (
                       <Button variant="contained" startIcon={<PauseIcon />} onClick={pause}>
                         Pause
@@ -564,7 +610,9 @@ export default function DemoPage() {
                     />
                   </Box>
 
-                  <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+                  <Stack direction="row" spacing={2} useFlexGap sx={{
+                    flexWrap: 'wrap'
+                  }}>
                     <Metric label="replans" value={live.counters.replans} />
                     <Metric label="interrupts" value={live.counters.interrupts} />
                     <Metric label="events" value={live.counters.events} />
@@ -586,10 +634,11 @@ export default function DemoPage() {
                           key={d.dishId}
                           direction="row"
                           spacing={1}
-                          alignItems="center"
-                          flexWrap="wrap"
                           useFlexGap
-                        >
+                          sx={{
+                            alignItems: 'center',
+                            flexWrap: 'wrap'
+                          }}>
                           <Typography sx={{ minWidth: 100, fontWeight: 500 }}>
                             {dishTitle(viewSession, d.dishId)}
                           </Typography>
@@ -611,7 +660,9 @@ export default function DemoPage() {
                         const item = currentItem(lane)
                         return (
                           <Box key={lane.participantId}>
-                            <Typography variant="caption" color="text.secondary">
+                            <Typography variant="caption" sx={{
+                              color: 'text.secondary'
+                            }}>
                               {participantName(viewSession, lane.participantId)} ·{' '}
                               {item
                                 ? item.status === 'started' || item.status === 'paused'
@@ -674,7 +725,12 @@ export default function DemoPage() {
                       }}
                     >
                       {live.entries.length === 0 ? (
-                        <Typography variant="body2" color="text.secondary" sx={{ px: 0.5 }}>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            color: 'text.secondary',
+                            px: 0.5
+                          }}>
                           Press Play or Step.
                         </Typography>
                       ) : (
