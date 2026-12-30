@@ -132,7 +132,7 @@ const clientBuildPath = path.join(__dirname, '../../client/build');
 if (fs.existsSync(clientBuildPath)) {
   app.use(express.static(clientBuildPath));
 
-  app.get('*', (req, res) => {
+  app.get('/{*path}', (req, res) => {
     if (req.path.startsWith('/api/')) {
       return res.status(404).json({ error: 'API endpoint not found' });
     }

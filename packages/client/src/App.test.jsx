@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 
@@ -32,7 +32,6 @@ test('renders the task list from the mock plan', async () => {
 })
 
 test('host can start the mock session and complete a task', async () => {
-  const { fireEvent } = require('@testing-library/react')
   render(
     <MemoryRouter initialEntries={['/?mock=1']}>
       <App />

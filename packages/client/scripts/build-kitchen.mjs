@@ -68,7 +68,7 @@ try {
 } catch {
   /* not installed */
 }
-const r = esbuildBin ? spawnSync(process.execPath, [esbuildBin, ...args], { stdio: 'inherit' }) : spawnSync('npx', ['--yes', 'esbuild@0.24.2', ...args], { stdio: 'inherit' })
+const r = esbuildBin ? spawnSync(process.execPath, [esbuildBin, ...args], { stdio: 'inherit' }) : spawnSync('npx', ['--yes', 'esbuild@0.28.2', ...args], { stdio: 'inherit' })
 if (r.status !== 0) {
   console.error('esbuild failed')
   process.exit(1)

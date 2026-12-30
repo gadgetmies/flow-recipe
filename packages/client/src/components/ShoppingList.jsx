@@ -3,9 +3,15 @@ import { Box, List, ListItem, Typography } from '@mui/material'
 export default function ShoppingList({ shoppingList }) {
   const items = shoppingList || []
   return (
-    <Box paddingBottom={9}>
+    <Box sx={{
+      paddingBottom: 9
+    }}>
       {items.length === 0 ? (
-        <Typography color="text.secondary" sx={{ p: 2 }}>
+        <Typography
+          sx={{
+            color: 'text.secondary',
+            p: 2
+          }}>
           The shopping list appears once the plan is ready.
         </Typography>
       ) : (

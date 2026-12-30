@@ -22,7 +22,7 @@ const blocked = {
 }
 
 test('a wait for a tool opens the kitchen list with that tool first', () => {
-  const onShowTools = jest.fn()
+  const onShowTools = vi.fn()
   render(<TaskCard item={blocked} session={session} ownParticipantId="p1" laneParticipantId="p1" canAct onShowTools={onShowTools} />)
   expect(screen.getAllByText(/Waiting for a free knife/).length).toBeGreaterThan(0)
   expect(screen.queryByRole('button', { name: /Look for another/ })).toBeNull()
@@ -38,7 +38,7 @@ test('a wait for an oven offers no kitchen shortcut', () => {
 })
 
 test('the tools list puts the tools waited for first and sends count changes', () => {
-  const onChange = jest.fn()
+  const onChange = vi.fn()
   const inventory = { tools: [{ type: 'bowl', count: 4 }, { type: 'grater', count: 1 }, { type: 'knife', count: 2 }] }
   const shortages = [{ type: 'grater', waits: 2, minutes: 4.5, count: 1 }]
   render(<ToolsDialog open inventory={inventory} shortages={shortages} focusType="knife" onChange={onChange} onClose={() => {}} />)
@@ -56,7 +56,7 @@ test('the tools list puts the tools waited for first and sends count changes', (
 })
 
 test('stations can be counted and added, and a waited-for station comes first', () => {
-  const onChange = jest.fn()
+  const onChange = vi.fn()
   const inventory = { tools: [{ type: 'bowl', count: 4 }], stations: [{ type: 'counter', count: 2 }, { type: 'sink', count: 1 }] }
   render(<ToolsDialog open inventory={inventory} shortages={[]} focusType="sink" onChange={onChange} onClose={() => {}} />)
   const dialog = screen.getByRole('dialog')

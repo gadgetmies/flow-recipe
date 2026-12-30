@@ -1,11 +1,18 @@
 import { useState } from 'react'
-import { Button, Card, CardContent, FormControl, FormControlLabel, FormLabel, Grid2, Radio, RadioGroup, Stack, TextField, Typography } from '@mui/material'
+import { Button, Card, CardContent, FormControl, FormControlLabel, FormLabel, Grid, Radio, RadioGroup, Stack, TextField, Typography } from '@mui/material'
 
 export default function InitDialog({ name, setName, isSpectator: defaultIsSpectator, onJoin }) {
   const [isSpectator, setIsSpectator] = useState(defaultIsSpectator)
   return (
-    <Grid2 container padding={2} direction="column" alignItems="center" style={{ minHeight: '100vh' }}>
-      <Grid2>
+    <Grid
+      container
+      direction="column"
+      style={{ minHeight: '100vh' }}
+      sx={{
+        padding: 2,
+        alignItems: 'center'
+      }}>
+      <Grid>
         <Card>
           <CardContent>
             <Stack spacing={2}>
@@ -30,7 +37,7 @@ export default function InitDialog({ name, setName, isSpectator: defaultIsSpecta
             </Stack>
           </CardContent>
         </Card>
-      </Grid2>
-    </Grid2>
+      </Grid>
+    </Grid>
   )
 }

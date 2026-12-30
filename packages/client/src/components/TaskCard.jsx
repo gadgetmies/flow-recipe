@@ -65,13 +65,22 @@ export default function TaskCard({
   const timerOverdue = firesAt !== null && firesAt <= now
 
   const header = (
-    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+    <Stack
+      direction="row"
+      spacing={1}
+      useFlexGap
+      sx={{
+        alignItems: 'center',
+        flexWrap: 'wrap'
+      }}>
       <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: itemColor(item), flex: 'none' }} />
       <Typography variant={expanded ? 'h5' : 'subtitle1'} component="div" sx={{ flex: 1, minWidth: 0 }}>
         {item.kind === 'resume' && left !== null ? `${item.title}: ${left} left` : item.title} {isCurrent && '👈'}
         {isDone && <CheckCircleIcon sx={{ verticalAlign: 'middle', ml: 1, color: 'success.main' }} />}
       </Typography>
-      <Typography variant="caption" color="text.secondary">
+      <Typography variant="caption" sx={{
+        color: 'text.secondary'
+      }}>
         {fmtClock(item.start)}–{fmtClock(item.end)}
       </Typography>
       <StatusChip status={item.status} />
@@ -84,7 +93,9 @@ export default function TaskCard({
         {header}
         {expanded && (
           <Stack spacing={1.5} sx={{ mt: 1.5 }}>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Stack direction="row" spacing={1} useFlexGap sx={{
+              flexWrap: 'wrap'
+            }}>
               <Chip size="small" label={kindLabel(item)} sx={{ bgcolor: itemColor(item), color: 'white' }} />
               {item.dishId && <Chip size="small" variant="outlined" label={dishTitle(session, item.dishId)} />}
               {laneName && <Chip size="small" color="secondary" variant="outlined" label={laneName} />}
@@ -94,7 +105,9 @@ export default function TaskCard({
 
             {isBlocked ? (
               <Stack spacing={1}>
-                <Stack direction="row" spacing={1} alignItems="center">
+                <Stack direction="row" spacing={1} sx={{
+                  alignItems: 'center'
+                }}>
                   <HourglassEmptyIcon color="disabled" />
                   <Typography>
                     Waiting for {waitTool ? `a free ${toolLabel(waitTool)}` : item.waitedFor?.type ? `the ${toolLabel(item.waitedFor.type)}` : item.context?.tool ? `a free ${item.context.tool}` : 'an input'}
@@ -113,12 +126,16 @@ export default function TaskCard({
 
             {item.instructions && <Typography sx={{ whiteSpace: 'pre-line' }}>{item.instructions}</Typography>}
             {item.after && !isDone && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" sx={{
+                color: 'text.secondary'
+              }}>
                 {participantName(session, item.after.participantId)} should be done at {item.after.placeName} by {fmtClock(item.after.until)}.
               </Typography>
             )}
 
-            <Typography variant="subtitle2" color="text.secondary">
+            <Typography variant="subtitle2" sx={{
+              color: 'text.secondary'
+            }}>
               Planned {fmtClock(item.start)}–{fmtClock(item.end)} ({fmtMinutes((item.end - item.start) / 1000)})
               {item.window && ` · window ${fmtClock(item.window.earliest)}–${fmtClock(item.window.latest)}`}
             </Typography>
@@ -155,7 +172,14 @@ export default function TaskCard({
             )}
 
             {item.tools.length > 0 && (
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+              <Stack
+                direction="row"
+                spacing={1}
+                useFlexGap
+                sx={{
+                  flexWrap: 'wrap',
+                  alignItems: 'center'
+                }}>
                 <Typography variant="subtitle2">Tools:</Typography>
                 {item.tools.map((tool, i) => (
                   <Chip key={`${tool.instanceId}-${i}`} size="small" label={tool.instanceId || tool.type} />
@@ -171,7 +195,13 @@ export default function TaskCard({
                 </Typography>
                 <LinearProgress variant="determinate" value={total ? (progress / total) * 100 : 0} sx={{ mt: 0.5 }} />
                 {canAct && !isDone && (isStarted || isPaused) && (
-                  <Stack direction="row" spacing={1} sx={{ mt: 1 }} alignItems="center">
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    sx={{
+                      alignItems: 'center',
+                      mt: 1
+                    }}>
                     <Button size="small" variant="outlined" disabled={progress <= 0} onClick={() => emit('taskProgress', { units: progress - 1 })}>
                       −1
                     </Button>
@@ -188,7 +218,9 @@ export default function TaskCard({
             )}
 
             {item.timer && !isDone && (
-              <Stack direction="row" spacing={1} alignItems="center">
+              <Stack direction="row" spacing={1} sx={{
+                alignItems: 'center'
+              }}>
                 <AlarmIcon color={timerOverdue ? 'error' : 'action'} />
                 <Typography variant="h6" color={timerOverdue ? 'error' : 'text.primary'}>
                   {item.timer.title}: {timerOverdue ? 'now!' : fmtCountdown(firesAt, now)}
@@ -197,13 +229,22 @@ export default function TaskCard({
               </Stack>
             )}
             {item.passiveUntil && isStarted && !item.timer && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" sx={{
+                color: 'text.secondary'
+              }}>
                 Passive until {fmtClock(item.passiveUntil)}
               </Typography>
             )}
 
             {!isDone && canAct && (
-              <Stack direction="row" spacing={1} justifyContent="center" flexWrap="wrap" useFlexGap>
+              <Stack
+                direction="row"
+                spacing={1}
+                useFlexGap
+                sx={{
+                  justifyContent: 'center',
+                  flexWrap: 'wrap'
+                }}>
                 {isAppointment ? (
                   <>
                     {!isStarted && (

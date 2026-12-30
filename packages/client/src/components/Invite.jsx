@@ -1,14 +1,26 @@
 import { useState } from 'react'
 import { Box, Button, Card, CardContent, Stack, Typography } from '@mui/material'
-import QRCodeSVG from 'qrcode.react'
+import { QRCodeSVG } from 'qrcode.react'
 
 export default function Invite({ joinSessionLink }) {
   const [copied, setCopied] = useState(false)
   return (
-    <Box paddingBottom={9} sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 'calc(100vh - 200px)' }}>
+    <Box
+      sx={{
+        paddingBottom: 9,
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        minHeight: 'calc(100vh - 200px)'
+      }}>
       <Card sx={{ borderRadius: 2, width: 'fit-content', backgroundColor: 'primary.main' }}>
         <CardContent>
-          <Stack justifyContent="center" alignItems="center" spacing={2}>
+          <Stack
+            spacing={2}
+            sx={{
+              justifyContent: 'center',
+              alignItems: 'center'
+            }}>
             <Typography variant="h6" color="white">
               Join the fun!
             </Typography>

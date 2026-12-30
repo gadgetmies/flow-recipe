@@ -20,12 +20,14 @@ export function graphFromPlan(plan) {
 }
 
 export default function GraphView({ plan, onSelect }) {
-  const graphRef = useRef()
+  const graphRef = useRef(null)
   const graph = useMemo(() => graphFromPlan(plan), [plan])
 
   if (graph.nodes.length === 0) {
     return (
-      <Box padding={2}>
+      <Box sx={{
+        padding: 2
+      }}>
         <Typography>No graph data available</Typography>
       </Box>
     )
